@@ -20,13 +20,35 @@ final class RemoteArtworkTests: XCTestCase {
         }
     }
 
+    func testMappingRowsAndArtworkFitTheDiagramAtMinimumAndExpandedSizes() {
+        for size in [CGSize(width: 728, height: 532), CGSize(width: 871, height: 554),
+                     CGSize(width: 1120, height: 900)] {
+            let reference = MappingLayout(size: size, profile: RemoteProfiles.googleG9N9N)
+            for profile in RemoteProfiles.all {
+                let layout = MappingLayout(size: size, profile: profile)
+                let lastRow = max(layout.leftInputs.count, layout.rightInputs.count) - 1
+
+                XCTAssertGreaterThanOrEqual(layout.cardHeight, 58)
+                XCTAssertLessThanOrEqual(layout.cardHeight, 68)
+                XCTAssertEqual(layout.rowCenter(lastRow) + layout.cardHeight / 2, layout.gridHeight, accuracy: 0.01)
+                XCTAssertLessThanOrEqual(layout.gridHeight, layout.diagramHeight)
+                XCTAssertLessThanOrEqual(layout.diagramHeight + MappingLayout.directionSectionHeight, size.height)
+                XCTAssertEqual(layout.remoteHeight, reference.remoteHeight, accuracy: 0.01)
+                XCTAssertEqual(layout.remoteTop, reference.remoteTop, accuracy: 0.01)
+                XCTAssertGreaterThan(layout.remoteHeight, 290)
+                XCTAssertLessThanOrEqual(layout.remoteTop + layout.remoteHeight + 24, layout.diagramHeight)
+            }
+        }
+    }
+
     func testGoogleConnectorsFollowPhysicalOrderWithoutOverlappingLeaders() throws {
         for profile in [RemoteProfiles.googleG9N9N] {
             for size in [CGSize(width: 700, height: 468), CGSize(width: 1120, height: 620)] {
                 let layout = MappingLayout(size: size, profile: profile)
                 let positions = RemoteArtworkView.connectorPositions(for: profile.artwork)
-                XCTAssertEqual(Set(layout.leftInputs + layout.rightInputs), Set(profile.inputs))
-                XCTAssertEqual(layout.leftInputs.count + layout.rightInputs.count, profile.inputs.count)
+                let allInputs = layout.leftInputs + layout.rightInputs + MappingLayout.directionInputs
+                XCTAssertEqual(Set(allInputs), Set(profile.inputs))
+                XCTAssertEqual(allInputs.count, profile.inputs.count)
                 for inputs in [layout.leftInputs, layout.rightInputs] {
                     for (upper, lower) in zip(inputs, inputs.dropFirst()) {
                         let upperPoint = try XCTUnwrap(positions[upper])

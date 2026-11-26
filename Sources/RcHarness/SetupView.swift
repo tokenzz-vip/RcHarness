@@ -51,7 +51,8 @@ struct SetupView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(Color(nsColor: .controlBackgroundColor))
         .frame(minWidth: SettingsStyle.minimumWindowSize.width, minHeight: SettingsStyle.minimumWindowSize.height)
-        .tint(.blue)
+        .accentColor(model.colorMode.tint)
+        .tint(model.colorMode.actionTint)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .topTrailing) {
             if let notice = model.actionNotices.first {

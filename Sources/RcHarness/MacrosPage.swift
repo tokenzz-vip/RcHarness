@@ -10,6 +10,7 @@ struct MacrosPage: View {
     @Binding var actionFilter: ActionFilter
     @State private var selectedMacroID: UUID?
     @State private var macroNameDraft: String
+    @State private var query = ""
     @State private var selectedTagIDs: Set<String> = []
     @State private var showsTagManager = false
     @State private var stepScrollTarget: ScrollTarget?
@@ -17,8 +18,10 @@ struct MacrosPage: View {
     @State private var keyboardShortcut: Binding<RecordedShortcut?>?
 
     private var visibleMacros: [SavedMacro] {
-        model.macros.filter { macro in
-            selectedTagIDs.isEmpty || !macro.tagIDs.isDisjoint(with: selectedTagIDs)
+        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
+        return model.macros.filter { macro in
+            (selectedTagIDs.isEmpty || !macro.tagIDs.isDisjoint(with: selectedTagIDs)) &&
+                (term.isEmpty || macro.name.localizedStandardContains(term))
         }
     }
 
@@ -30,22 +33,17 @@ struct MacrosPage: View {
     }
 
     var body: some View {
-        GeometryReader { geometry in
-            let columnsWidth = max(0, geometry.size.width - SettingsStyle.Spacing.groups)
-            // Widen the library with the window, while reserving room for step editing.
-            let listWidth = min(min(360, max(260, columnsWidth * 0.32)), max(0, columnsWidth - 520))
-            HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
-                macroList.frame(width: listWidth)
+        SettingsWorkspace {
+            macroList
+        } detail: {
+            Group {
                 if let index = model.macros.firstIndex(where: { $0.id == selectedMacroID }) {
                     editor(index).id(model.macros[index].id)
                 } else {
-                    SettingsPanel {
-                        SettingsEmpty(symbol: "point.3.connected.trianglepath.dotted", title: "一次按键，依次完成", detail: "添加键盘、应用和媒体操作，再回到按键映射绑定单击、双击或长按。")
-                        Spacer(minLength: 0)
-                    }
+                    SettingsEmpty(symbol: SettingsPage.macros.symbol, title: "选择一个组合动作", detail: "选择后可编辑执行步骤和遥控器绑定。")
                 }
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            .padding(SettingsStyle.pagePadding)
         }
         .onChange(of: selectedMacroID) { _, id in
             keyboardShortcut = nil
@@ -55,6 +53,11 @@ struct MacrosPage: View {
         }
         .onChange(of: model.macros.map(\.id)) { _, ids in
             if !ids.contains(where: { $0 == selectedMacroID }) {
+                selectedMacroID = visibleMacros.first?.id
+            }
+        }
+        .onChange(of: query) { _, _ in
+            if !visibleMacros.contains(where: { $0.id == selectedMacroID }) {
                 selectedMacroID = visibleMacros.first?.id
             }
         }
@@ -69,75 +72,72 @@ struct MacrosPage: View {
         .sheet(isPresented: $showsTagManager) {
             MacroTagManagementSheet(model: model)
         }
-        .modifier(ShortcutKeyboardOverlay(shortcut: $keyboardShortcut))
+        .modifier(ShortcutKeyboardOverlay(shortcut: $keyboardShortcut, colorMode: model.colorMode))
     }
 
     private var macroList: some View {
-        SettingsPanel(contentPadding: EdgeInsets(top: SettingsStyle.panelPadding, leading: SettingsStyle.panelPadding,
-                                               bottom: SettingsStyle.controlPadding, trailing: SettingsStyle.compactControlPadding)) {
-            HStack(spacing: SettingsStyle.Spacing.inline) {
-                Text("我的组合动作").font(SettingsStyle.Typography.panelTitle)
-                Spacer(minLength: 4)
-                Button("管理标签") { showsTagManager = true }
-                    .controlSize(.small)
-                    .fixedSize()
-                if !model.macros.isEmpty {
-                    Button { addMacro() } label: { Label("新建", systemImage: "plus") }
-                        .buttonStyle(.borderedProminent)
-                        .controlSize(.small)
-                        .fixedSize()
-                        .accessibilityLabel("新建组合动作")
-                }
+        let macros = visibleMacros
+        let tags = model.macroTags
+        return VStack(spacing: 0) {
+            SettingsLibraryHeader(title: "组合动作") {
+                Button("管理标签", systemImage: "tag") { showsTagManager = true }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
+                    .help("管理标签")
+                Button("新建组合动作", systemImage: "plus") { addMacro() }
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
+                    .help("新建组合动作")
             }
-            .padding(.trailing, SettingsStyle.panelPadding - SettingsStyle.compactControlPadding)
-            tagFilterPicker
-                .accessibilityLabel("按标签筛选组合动作")
-                .padding(.trailing, SettingsStyle.panelPadding - SettingsStyle.compactControlPadding)
-            Divider().padding(.trailing, SettingsStyle.panelPadding - SettingsStyle.compactControlPadding)
+            VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
+                SettingsSearchField(colorMode: model.colorMode, prompt: "搜索组合动作", query: $query)
+                tagFilterPicker
+            }
+            .padding(.horizontal, SettingsStyle.Spacing.groups)
+            .padding(.bottom, SettingsStyle.Spacing.controls)
+            Divider()
             ScrollViewReader { proxy in
                 ScrollView {
-                    // The preset library has hundreds of rows; only lay out the visible ones on entry.
                     LazyVStack(alignment: .leading, spacing: 4) {
                         if model.macros.isEmpty {
                             SettingsEmpty(symbol: SettingsPage.macros.symbol, title: "还没有组合动作", detail: "把多个本机操作连成一次顺手的按键。")
                             Button { addMacro() } label: {
                                 Text("创建第一个组合动作").frame(maxWidth: .infinity)
-                            }.buttonStyle(.borderedProminent)
+                            }
+                            .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
+                        } else if macros.isEmpty {
+                            SettingsEmpty(symbol: "magnifyingglass", title: "没有匹配的组合动作", detail: "试试其他名称或标签。")
+                            Button("显示全部动作") {
+                                query = ""
+                                selectedTagIDs.removeAll()
+                            }
+                            .buttonStyle(.link)
                         }
-                        if !model.macros.isEmpty && visibleMacros.isEmpty {
-                            SettingsEmpty(symbol: "tag", title: "此标签下还没有动作", detail: "切换标签，或新建一个组合动作。")
-                            Button("显示全部动作") { selectedTagIDs.removeAll() }
-                                .buttonStyle(.link)
-                        }
-                        ForEach(visibleMacros) { macro in
+                        ForEach(macros) { macro in
+                            let summary = tags.filter { macro.tagIDs.contains($0.id) }.map(\.name).joined(separator: " · ")
                             Button { selectedMacroID = macro.id } label: {
-                                HStack {
-                                    VStack(alignment: .leading, spacing: 3) {
-                                        Text(macro.name).font(.system(size: 13, weight: .medium))
-                                            .lineLimit(2)
-                                        Text("\(macro.steps.count) 个步骤").font(.caption).foregroundStyle(.secondary)
-                                        if !macro.tagIDs.isEmpty {
-                                            Text(tagSummary(macro))
-                                                .font(SettingsStyle.Typography.caption)
-                                                .foregroundStyle(.secondary)
-                                                .lineLimit(2)
-                                                .help(tagSummary(macro))
-                                        }
-                                    }
-                                    Spacer(minLength: 4)
-                                    Image(systemName: "chevron.right").foregroundStyle(.tertiary)
+                                VStack(alignment: .leading, spacing: 3) {
+                                    Text(macro.name)
+                                        .font(SettingsStyle.Typography.listTitle)
+                                        .lineLimit(1)
+                                        .help(macro.name)
+                                    Text(summary.isEmpty ? "\(macro.steps.count) 个步骤" : "\(macro.steps.count) 个步骤 · \(summary)")
+                                        .font(SettingsStyle.Typography.caption)
+                                        .foregroundStyle(Color.secondary)
+                                        .lineLimit(1)
+                                        .help(summary)
                                 }
-                                .padding(.horizontal, SettingsStyle.controlPadding).padding(.vertical, 6)
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(selectedMacroID == macro.id ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+                                .padding(.horizontal, SettingsStyle.controlPadding)
+                                .frame(maxWidth: .infinity, minHeight: 48, alignment: .leading)
                                 .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                             }
-                            .buttonStyle(.plain)
+                            .buttonStyle(SettingsSidebarRowStyle(selected: selectedMacroID == macro.id, colorMode: model.colorMode))
                             .accessibilityAddTraits(selectedMacroID == macro.id ? .isSelected : [])
                             .id(macro.id)
                         }
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(SettingsStyle.Spacing.inline)
                 }
                 .onChange(of: selectedMacroID) { _, id in
                     if let id { proxy.scrollTo(id) }
@@ -148,15 +148,12 @@ struct MacrosPage: View {
     }
 
     private func addMacro() {
+        query = ""
         selectedMacroID = model.addMacro(tagIDs: selectedTagIDs.isEmpty ? [MacroTag.general.id] : selectedTagIDs)
     }
 
     private var tagFilterPicker: some View {
         MacroTagFilter(selection: $selectedTagIDs, tags: model.macroTags)
-    }
-
-    private func tagSummary(_ macro: SavedMacro) -> String {
-        model.macroTags.filter { macro.tagIDs.contains($0.id) }.map(\.name).joined(separator: " · ")
     }
 
     private func tagEditor(_ macro: SavedMacro) -> some View {
@@ -213,7 +210,7 @@ struct MacrosPage: View {
                                     Text("步骤 \((macro.steps.firstIndex(where: { $0.id == step.id }) ?? 0) + 1)")
                                         .font(SettingsStyle.Typography.body.weight(.semibold))
                                     Spacer()
-                                    Button { steps.wrappedValue.removeAll { $0.id == step.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("移除步骤")
+                                    Button { steps.wrappedValue.removeAll { $0.id == step.id } } label: { Image(systemName: "minus.circle") }.buttonStyle(.plain).help("移除步骤").accessibilityLabel("移除步骤")
                                 }
                                 ActionMappingEditor(value: editedStep.mapping, model: model, filter: .all, parentMacroID: macro.id,
                                                     onChooseKeyboard: { keyboardShortcut = $0 })
@@ -258,10 +255,16 @@ struct MacrosPage: View {
             HStack {
                 Button("删除组合动作", role: .destructive) {
                     model.requestDeletion(.macro(macro.id))
-                }.buttonStyle(.link)
+                }
+                .buttonStyle(.borderless)
+                .foregroundStyle(.red)
                 Spacer()
-                Button("绑定到遥控器") { model.page = .mapping; model.editorVisible = true; actionFilter = .custom }
-                    .buttonStyle(.borderedProminent).disabled(macro.steps.isEmpty)
+                Button("绑定到遥控器") {
+                    actionFilter = .custom
+                    model.requestMacroBinding(macro.id)
+                }
+                .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
+                .disabled(macro.steps.isEmpty)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)

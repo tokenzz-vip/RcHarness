@@ -21,7 +21,7 @@ final class MacrosLayoutTests: XCTestCase {
         await flushUI()
         let count = model.macros.count
         // The trailing header button in the fixed-width library pane.
-        let point = NSPoint(x: 260, y: host.isFlipped ? 28 : host.bounds.height - 28)
+        let point = NSPoint(x: SettingsStyle.libraryWidth - 34, y: host.isFlipped ? 24 : host.bounds.height - 24)
         try clickInTestWindow(point, in: host)
         await flushUI()
         host.layoutSubtreeIfNeeded()
@@ -37,8 +37,76 @@ final class MacrosLayoutTests: XCTestCase {
         XCTAssertGreaterThan(list.contentView.bounds.minY, 0,
                              "Creating a macro must scroll past the offscreen preset rows")
         let document = try XCTUnwrap(list.documentView)
-        XCTAssertEqual(list.contentView.bounds.maxY, document.bounds.maxY, accuracy: 2,
+        XCTAssertEqual(list.contentView.bounds.maxY, document.bounds.maxY, accuracy: SettingsStyle.Spacing.inline + 2,
                        "The new last row must be visible after lazy layout settles")
+    }
+
+    func testSearchSelectsMatchingMacroAndNewMacroClearsSearch() async throws {
+        let suite = "RcHarness.MacrosSearch." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        let target = try XCTUnwrap(model.macros.last)
+        let host = NSHostingView(rootView: MacrosPage(model: model, actionFilter: .constant(.all)))
+        let window = NSWindow(contentRect: CGRect(x: 0, y: 0, width: 960, height: 650),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        await flushUI()
+        let search = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSTextField }.first {
+            $0.placeholderString == "搜索组合动作"
+        })
+        XCTAssertTrue(window.makeFirstResponder(search))
+        let searchEditor = try XCTUnwrap(window.firstResponder as? NSTextView)
+        searchEditor.insertText(target.name, replacementRange: NSRange(location: 0, length: 0))
+        await flushUI()
+        host.layoutSubtreeIfNeeded()
+        let nameField = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSTextField }.first {
+            $0.placeholderString == "组合动作名称"
+        })
+        XCTAssertEqual(nameField.stringValue, target.name)
+
+        try clickInTestWindow(NSPoint(x: SettingsStyle.libraryWidth - 34,
+                                     y: host.isFlipped ? 24 : host.bounds.height - 24), in: host)
+        await flushUI()
+        XCTAssertEqual(search.stringValue, "")
+        let newNameField = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSTextField }.first {
+            $0.placeholderString == "组合动作名称"
+        })
+        XCTAssertEqual(newNameField.stringValue, model.macros.last?.name)
+    }
+
+    func testBindingOpensMappingDraftWithSelectedMacro() async throws {
+        let suite = "RcHarness.MacroBinding." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        let macro = try XCTUnwrap(model.macros.first)
+        model.page = .macros
+        let host = NSHostingView(rootView: RemoteDashboardView(model: model))
+        let window = NSWindow(contentRect: CGRect(origin: .zero, size: SettingsStyle.minimumWindowSize),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        await flushUI()
+        let original = model.effectiveMapping
+        model.requestMacroBinding(macro.id)
+        await flushUI()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(model.page, .mapping)
+        XCTAssertTrue(model.editorVisible)
+        let draft = MappingEditorDraft(model: model)
+        XCTAssertEqual(draft.mapping[draft.input, draft.trigger].referenceID, macro.id.uuidString)
+        XCTAssertEqual(model.effectiveMapping, original)
+        model.editorVisible = false
+        await flushUI()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertNil(model.macroBindingRequest)
     }
 
     func testMacroPageNavigationBenchmark() throws {

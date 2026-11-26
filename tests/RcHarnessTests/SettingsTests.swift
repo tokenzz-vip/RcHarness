@@ -33,6 +33,22 @@ final class SettingsTests: XCTestCase {
         XCTAssertEqual(appliedModes, [.light, .dark, .system])
     }
 
+    func testColorModePersistsIndependentlyOfAppearance() {
+        let suite = "RcHarness.ColorModeTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        defaults.set("unknown", forKey: SettingsKeys.colorMode)
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        XCTAssertEqual(model.colorMode, .iris)
+
+        model.colorMode = .teal
+        model.themeMode = .dark
+
+        let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        XCTAssertEqual(restored.colorMode, .teal)
+        XCTAssertEqual(restored.themeMode, .dark)
+    }
+
     @MainActor
     func testFreshSettingsOpenTheMainPanelAtLaunch() {
         let suite = "RcHarness.LaunchTests." + UUID().uuidString

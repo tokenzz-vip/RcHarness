@@ -65,22 +65,24 @@ private struct ShortcutOverview: View {
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
+                if model.mouseModeEnabled {
+                    Label("鼠标模式", systemImage: "cursorarrow")
+                        .font(SettingsStyle.Typography.caption)
+                        .foregroundStyle(Color.accentColor)
+                }
                 Button("关闭", action: onClose)
                     .controlSize(.large)
             }
             .padding(.horizontal, 20)
             .padding(.vertical, 14)
             Divider()
-            GeometryReader { proxy in
-                ScrollView {
-                    MappingCanvas(model: model, live: model.live, readOnly: true)
-                        .frame(height: max(model.remoteProfile.adapter == .chromecast ? 600 : 510, proxy.size.height - 32))
-                        .padding(16)
-                }
-            }
+            MappingCanvas(model: model, live: model.live, readOnly: true)
+                .padding(16)
         }
-        .background(Color(nsColor: .windowBackgroundColor))
+        .background(SettingsStyle.pageBackground)
         .clipShape(.rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12)).allowsHitTesting(false) }
+        .accentColor(model.colorMode.tint)
+        .tint(model.colorMode.actionTint)
     }
 }

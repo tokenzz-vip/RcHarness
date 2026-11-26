@@ -11,6 +11,7 @@ enum SettingsKeys {
     static let showDockIcon = "RcHarness.showDockIcon"
     static let showKeyProfilePrefix = "RcHarness.showKeyProfilePrefix"
     static let themeMode = "RcHarness.themeMode"
+    static let colorMode = "RcHarness.colorMode"
     static let openAtLaunch = "RcHarness.openAtLaunch"
     static let selectedProfileID = "RcHarness.selectedProfileID"
     static let selectedHarnessID = "RcHarness.selectedHarnessID"

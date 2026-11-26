@@ -311,7 +311,7 @@ enum RemoteAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .volumeDown: "系统音量 −"
         case .recordedShortcut: "录制的快捷键"
         case .openApplication: "打开应用"
-        case .disabled: "禁用"
+        case .disabled: "未设置"
         case .leftCommand: "按住左侧 Command"
         case .fn: "按住 Fn / 地球键"
         case .leftOption: "按住左侧 Option"

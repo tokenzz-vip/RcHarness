@@ -7,37 +7,60 @@ enum ActionFilter: String, CaseIterable, Identifiable {
 }
 
 struct MappingLayout {
-    static let xiaomiLeftInputs: [ControllerInput] = [.dpadUp, .dpadLeft, .buttonB, .home, .menu]
-    static let xiaomiRightInputs: [ControllerInput] = [.buttonA, .dpadRight, .dpadDown, .rightShoulder, .leftShoulder, .buttonY]
-    // Keep the binding status in a stable slot so changing the binding does not
-    // move the status label or the controls that follow it.
-    static let profileBindingStatusWidth: CGFloat = 245
+    static let directionInputs: [ControllerInput] = [.dpadUp, .dpadDown, .dpadLeft, .dpadRight]
+    static let directionCardHeight: CGFloat = 72
+    static let directionSectionHeight: CGFloat = 144
     let size: CGSize
     let profile: RemoteProfile
-    var compactText = false
+    static let maximumWidth: CGFloat = 1120
+
+    // Chromecast has six cards in its longer column.
+    private static let maximumRows: CGFloat = 6
+    private static let maximumCardHeight: CGFloat = 68
+    private static let widestArtworkAspectRatio = RemoteProfiles.all
+        .map { RemoteArtworkView.artworkAspectRatio(for: $0.artwork) }.max()!
+    private static let artworkLabelSpace: CGFloat = 24
 
     var leftInputs: [ControllerInput] {
         if profile.adapter == .chromecast {
-            return [.dpadUp, .dpadLeft, .dpadDown, .buttonB, .home, .youtube, .power]
+            return [.buttonA, .buttonB, .home, .youtube, .power]
         }
-        return [.power] + Self.xiaomiLeftInputs
+        return [.power, .buttonB, .home, .menu]
     }
     var rightInputs: [ControllerInput] {
         if profile.adapter == .chromecast {
-            return [.buttonA, .dpadRight, .rightShoulder, .leftShoulder, .options, .mute, .netflix, .inputSource]
+            return [.rightShoulder, .leftShoulder, .options, .mute, .netflix, .inputSource]
         }
-        return [.options] + Self.xiaomiRightInputs
+        return [.options, .buttonA, .rightShoulder, .leftShoulder, .buttonY]
     }
     private var rows: CGFloat { CGFloat(max(leftInputs.count, rightInputs.count)) }
 
-    var cardSpacing: CGFloat { 6 * contentScale }
-    var cardHeight: CGFloat { (size.height - cardSpacing * (rows - 1)) / rows }
-    var centerColumnWidth: CGFloat { min(240, max(180, size.width * 0.18)) }
-    var remoteHeight: CGFloat { min(size.height - 28, (centerColumnWidth - 44) / RemoteArtworkView.artworkAspectRatio(for: profile.artwork)) }
+    private var gaps: CGFloat { rows - 1 }
+    var diagramHeight: CGFloat {
+        min(max(0, size.height - Self.directionSectionHeight),
+            Self.maximumRows * Self.maximumCardHeight + (Self.maximumRows - 1) * SettingsStyle.Spacing.controls)
+    }
+    var gridHeight: CGFloat {
+        min(diagramHeight, rows * Self.maximumCardHeight + gaps * SettingsStyle.Spacing.controls)
+    }
+    var cardSpacing: CGFloat {
+        let extraSpace = gridHeight - rows * Self.maximumCardHeight
+        return min(SettingsStyle.Spacing.controls, max(SettingsStyle.Spacing.inline, extraSpace / gaps))
+    }
+    var cardHeight: CGFloat { max(0, (gridHeight - cardSpacing * gaps) / rows) }
+    var centerColumnWidth: CGFloat { min(224, max(164, size.width * 0.21)) }
+    var cardColumnWidth: CGFloat { (size.width - centerColumnWidth) / 2 }
+    var remoteHeight: CGFloat {
+        let availableHeight = min(diagramHeight - Self.artworkLabelSpace, diagramHeight * 0.83)
+        let availableWidth = centerColumnWidth - 64
+        return max(0, min(availableHeight, availableWidth / Self.widestArtworkAspectRatio))
+    }
     var remoteWidth: CGFloat { remoteHeight * RemoteArtworkView.artworkAspectRatio(for: profile.artwork) }
-    var remoteTop: CGFloat { (size.height - remoteHeight - 28) / 2 }
-    // Grow the controls and text together, while keeping large windows readable.
-    var contentScale: CGFloat { min(compactText ? 1 : 1.25, max(1, size.height / 468)) * (profile.adapter == .xiaomi ? 1 : 0.88) }
+    var remoteTop: CGFloat { max(0, (diagramHeight - remoteHeight - Self.artworkLabelSpace) / 2) }
+
+    func rowCenter(_ index: Int) -> CGFloat {
+        CGFloat(index) * (cardHeight + cardSpacing) + cardHeight / 2
+    }
 }
 
 @MainActor
@@ -47,25 +70,44 @@ struct MappingPage: View {
 
     var body: some View {
         VStack(spacing: SettingsStyle.Spacing.controls) {
-            SettingsPanel {
-                HStack(spacing: SettingsStyle.Spacing.controls) {
-                    Picker("按键方案", selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
-                        ForEach(model.profiles) { profile in Text(model.profileDisplayName(profile)).tag(Optional(profile.id)) }
-                    }
-                    .frame(maxWidth: 360)
-                    .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
-                    if let id = model.selectedProfileID, id != SavedKeyProfile.defaultID {
-                        Button(action: onRenameProfile) { Image(systemName: "pencil") }
-                            .buttonStyle(.bordered)
-                            .help("重命名当前按键方案")
-                    }
-                    ProfileBindingStatus(harnesses: model.selectedProfileID.map { model.boundHarnesses(for: $0) } ?? [])
-                    Spacer(minLength: 0)
-                    Button("管理绑定") { model.page = .harness }
+            HStack(spacing: SettingsStyle.Spacing.controls) {
+                Picker("编辑方案", selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
+                    ForEach(model.profiles) { profile in Text(model.profileDisplayName(profile)).tag(Optional(profile.id)) }
                 }
+                .font(SettingsStyle.Typography.body)
+                .tint(model.colorMode.actionTint)
+                .frame(minWidth: 195, idealWidth: 270, maxWidth: 300)
+                .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
+                Button(action: onRenameProfile) { Image(systemName: "pencil") }
+                    .accessibilityLabel("重命名当前按键方案")
+                    .help(model.selectedProfileID == SavedKeyProfile.defaultID
+                          ? "默认方案不能重命名" : "重命名当前按键方案")
+                    .disabled(model.selectedProfileID == nil || model.selectedProfileID == SavedKeyProfile.defaultID)
+                Divider().frame(height: 20)
+                let enabled = model.operationMode == .mapping
+                Label(enabled ? "当前生效" : "映射已暂停",
+                      systemImage: enabled ? "checkmark.circle.fill" : "pause.circle")
+                    .font(SettingsStyle.Typography.body.weight(.medium))
+                    .help(enabled ? model.activeMappingName : "遥控器按原生方式工作")
+                    .foregroundStyle(enabled ? model.colorMode.tint : .secondary)
+                    .fixedSize()
+                Spacer(minLength: 0)
+                ProfileBindingStatus(harnesses: model.selectedProfileID.map { model.boundHarnesses(for: $0) } ?? [])
+                Button("管理绑定") { model.page = .harness }
+                    .fixedSize()
+            }
+            .buttonStyle(MappingToolbarButtonStyle())
+            .padding(.horizontal, SettingsStyle.controlPadding)
+            .padding(.vertical, SettingsStyle.Spacing.inline)
+            .background(SettingsStyle.panelBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
+                    .strokeBorder(SettingsStyle.workspaceDivider)
+                    .allowsHitTesting(false)
             }
             MappingCanvas(model: model, live: model.live)
         }
+        .frame(maxWidth: MappingLayout.maximumWidth, maxHeight: .infinity, alignment: .top)
     }
 }
 
@@ -100,45 +142,51 @@ struct MappingCanvas: View {
 
     var body: some View {
         GeometryReader { proxy in
-            let layout = MappingLayout(size: proxy.size, profile: model.remoteProfile,
-                                       compactText: readOnly && proxy.size.width < 820)
-            let columnWidth = (proxy.size.width - layout.centerColumnWidth) / 2
-            ZStack {
-                HStack(alignment: .top, spacing: 0) {
-                    VStack(spacing: layout.cardSpacing) {
-                        ForEach(layout.leftInputs, id: \.self) { mappingCard($0, layout: layout) }
-                    }.frame(width: columnWidth)
-                    VStack(spacing: SettingsStyle.Spacing.controls) {
-                        LiveRemoteArtwork(
-                            live: live,
-                            highlightedInput: previewInput,
-                            onHoverInput: { input in
-                                guard !model.editorVisible else { return }
-                                hoveredArtworkInput = input
-                            },
-                            onSelectInput: readOnly ? nil : { input in
-                                clearHover()
-                                model.openButtonEditor(input)
-                            },
-                            focusedInput: $focusedArtworkInput,
-                            profile: model.remoteProfile
-                        )
-                            .frame(width: layout.remoteWidth, height: layout.remoteHeight)
-                            .shadow(color: .black.opacity(0.12), radius: 10, x: 3, y: 6)
-                        Text(model.remoteProfile.model).font(.system(size: 10, design: .monospaced)).foregroundStyle(.tertiary)
+            let layout = MappingLayout(size: proxy.size, profile: model.remoteProfile)
+            VStack(spacing: 0) {
+                ZStack(alignment: .topLeading) {
+                    HStack(alignment: .top, spacing: 0) {
+                        VStack(spacing: layout.cardSpacing) {
+                            ForEach(layout.leftInputs, id: \.self) { mappingCard($0, height: layout.cardHeight) }
+                        }.frame(width: layout.cardColumnWidth)
+                        VStack(spacing: SettingsStyle.Spacing.inline) {
+                            LiveRemoteArtwork(
+                                live: live,
+                                highlightedInput: previewInput,
+                                onHoverInput: { input in
+                                    guard !model.editorVisible else { return }
+                                    hoveredArtworkInput = input
+                                },
+                                onSelectInput: readOnly ? nil : { input in
+                                    clearHover()
+                                    model.openButtonEditor(input)
+                                },
+                                focusedInput: $focusedArtworkInput,
+                                profile: model.remoteProfile
+                            )
+                                .frame(width: layout.remoteWidth, height: layout.remoteHeight)
+                                .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
+                            Text(model.remoteProfile.model)
+                                .font(.system(size: 10, design: .monospaced))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .frame(width: layout.centerColumnWidth).padding(.top, layout.remoteTop)
+                        VStack(spacing: layout.cardSpacing) {
+                            ForEach(layout.rightInputs, id: \.self) { mappingCard($0, height: layout.cardHeight) }
+                        }.frame(width: layout.cardColumnWidth)
                     }
-                    .frame(width: layout.centerColumnWidth).padding(.top, layout.remoteTop)
-                    VStack(spacing: layout.cardSpacing) {
-                        ForEach(layout.rightInputs, id: \.self) { mappingCard($0, layout: layout) }
-                    }.frame(width: columnWidth)
+                    MappingConnectors(
+                        layout: layout,
+                        emphasizedInputs: emphasizedInputs,
+                        pressedInputs: live.pressedInputs
+                    )
                 }
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                MappingConnectors(
-                    layout: layout,
-                    emphasizedInputs: emphasizedInputs,
-                    pressedInputs: live.pressedInputs
-                )
+                .frame(height: layout.diagramHeight)
+                Spacer(minLength: SettingsStyle.Spacing.sections)
+                directionSection
+                    .padding(.bottom, SettingsStyle.Spacing.sections)
             }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .onDisappear(perform: clearHover)
         .onChange(of: focusedTrigger) { _, focus in
@@ -147,8 +195,35 @@ struct MappingCanvas: View {
         .onChange(of: focusedArtworkInput) { _, focus in
             if focus != nil { clearHover() }
         }
+        .onChange(of: model.remoteProfile.id) {
+            clearHover()
+            focusedTrigger = nil
+            focusedArtworkInput = nil
+        }
         .onChange(of: model.editorVisible) { _, visible in
             if visible { clearHover() }
+        }
+    }
+
+    private var directionSection: some View {
+        VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
+            HStack(spacing: SettingsStyle.Spacing.inline) {
+                Label("方向键", systemImage: "dpad")
+                    .font(SettingsStyle.Typography.body.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
+                if model.mouseModeEnabled {
+                    Text(readOnly ? "鼠标模式" : "鼠标模式已开启")
+                        .font(SettingsStyle.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                Rectangle().fill(SettingsStyle.workspaceDivider).frame(height: 1)
+                    .accessibilityHidden(true)
+            }
+            HStack(spacing: SettingsStyle.Spacing.inline) {
+                ForEach(MappingLayout.directionInputs, id: \.self) { input in
+                    mappingCard(input, height: MappingLayout.directionCardHeight)
+                }
+            }
         }
     }
 
@@ -157,15 +232,22 @@ struct MappingCanvas: View {
         hoveredArtworkInput = nil
     }
 
-    private func mappingCard(_ input: ControllerInput, layout: MappingLayout) -> some View {
+    private func mappingCard(_ input: ControllerInput, height: CGFloat) -> some View {
         let pressed = live.pressedInputs.contains(input)
         let emphasized = emphasizedInputs.contains(input)
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-        let background = emphasized ? Color.accentColor.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.subtle
-        let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : Color.primary.opacity(0.07)
+        let background = emphasized ? Color.accentColor.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.panelBackground
+        let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider
         return Group {
-            if input == .options { voiceCard(input, layout: layout) }
-            else { mappingButton(input, layout: layout) }
+            if input == .options {
+                summaryCard(input, title: model.mappingTitle(model.effectiveMapping[.options]),
+                            badge: "全局", height: height)
+            } else if readOnly, model.mouseModeEnabled, !model.isGlobalInput(input),
+                      let pointerAction = model.mouseSettings.pointerAction(for: input, mapping: model.effectiveMapping) {
+                summaryCard(input, title: pointerAction.label, badge: "鼠标模式", height: height)
+            } else {
+                mappingButton(input, height: height)
+            }
         }
         .background(background, in: shape)
         .overlay { shape.strokeBorder(border).allowsHitTesting(false) }
@@ -183,20 +265,20 @@ struct MappingCanvas: View {
             .accessibilityHidden(true)
     }
 
-    private func voiceCard(_ input: ControllerInput, layout: MappingLayout) -> some View {
-        let shortcut = model.mappingTitle(model.effectiveMapping[.options])
+    private func summaryCard(_ input: ControllerInput, title: String, badge: String, height: CGFloat) -> some View {
         let label = VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Label(input.label, systemImage: "mic").font(.system(size: max(11, 12 * layout.contentScale), weight: .semibold))
+                Label(input.label, systemImage: input.symbol)
+                    .font(.system(size: 12, weight: .semibold))
                 Spacer()
-                globalButtonScopeLabel
+                Text(badge).font(SettingsStyle.Typography.caption).foregroundStyle(Color.accentColor)
             }
-            Text(shortcut).font(.system(size: max(11, 11 * layout.contentScale))).foregroundStyle(.secondary)
+            Text(title).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                 .lineLimit(readOnly ? 2 : 1)
         }
-        .padding(8 * layout.contentScale)
+        .padding(SettingsStyle.Spacing.inline)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: layout.cardHeight)
+        .frame(height: height)
         .contentShape(Rectangle())
         return Group {
             if readOnly {
@@ -207,82 +289,90 @@ struct MappingCanvas: View {
                     .focused($focusedTrigger, equals: TriggerFocus(input: input, trigger: .single))
             }
         }
-        .help(shortcut)
-        .accessibilityLabel("\(input.label) · 全局")
-        .accessibilityValue(shortcut)
+        .help(title)
+        .accessibilityLabel("\(input.label) · \(badge)")
+        .accessibilityValue(title)
     }
 
-    private func mappingButton(_ input: ControllerInput, layout: MappingLayout) -> some View {
-        VStack(alignment: .leading, spacing: 2 * layout.contentScale) {
+    private func mappingButton(_ input: ControllerInput, height: CGFloat) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Image(systemName: input.symbol)
-                Text(input.label).fontWeight(.semibold)
-                Spacer()
+                Label(input.label, systemImage: input.symbol)
+                    .fontWeight(.semibold)
+                    .accessibilityHidden(true)
+                Spacer(minLength: 0)
                 if model.isGlobalInput(input) { globalButtonScopeLabel }
-                LivePressIndicator(live: model.live, input: input)
+                LivePressIndicator(live: live, input: input)
             }
-            .font(.system(size: max(11, 11 * layout.contentScale)))
-            .fixedSize(horizontal: false, vertical: true)
+            .font(SettingsStyle.Typography.caption)
+            let triggers = input.supportedTriggers
             HStack(spacing: 0) {
-                ForEach(input.supportedTriggers) { trigger in
-                    let mapping = model.effectiveMapping[input, trigger]
-                    let configured = mapping.action != .disabled
-                    let label = VStack(alignment: .leading, spacing: 0) {
-                        Text(trigger.title)
-                            .font(.system(size: max(10, 9 * layout.contentScale)))
-                            .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
-                            .lineLimit(1)
-                        Text(configured ? cardTitle(mapping) : "– 未设置")
-                            .font(.system(size: max(11, 11 * layout.contentScale),
-                                          weight: configured ? .semibold : .regular))
-                            .foregroundStyle(configured ? .primary : SettingsStyle.mappingTriggerLabel(in: colorScheme))
-                            .minimumScaleFactor(0.92)
-                            .lineLimit(readOnly ? 2 : 1)
-                        if let detail = cardDetail(mapping.action) {
-                            Text(detail)
-                                .font(.system(size: max(10, 9 * layout.contentScale),
-                                              design: mapping.action == .rapidDelete ? .default : .monospaced))
-                                .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
-                                .lineLimit(1)
-                        }
+                ForEach(triggers) { trigger in
+                    triggerCell(input, trigger: trigger, height: height)
+                    if trigger != triggers.last {
+                        Rectangle()
+                            .fill(SettingsStyle.workspaceDivider)
+                            .frame(width: 1)
+                            .padding(.horizontal, 1.5)
+                            .padding(.vertical, 4)
+                            .allowsHitTesting(false)
+                            .accessibilityHidden(true)
                     }
-                    .fixedSize(horizontal: false, vertical: true)
-                    .padding(.leading, 8)
-                    .padding(.trailing, 4)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .contentShape(Rectangle())
-                    Group {
-                        if readOnly {
-                            label
-                                .background {
-                                    MappingTriggerBackground(isConfigured: configured)
-                                }
-                                .accessibilityElement(children: .ignore)
-                        } else {
-                            Button { model.openButtonEditor(input, trigger: trigger) } label: { label }
-                                .buttonStyle(MappingTriggerButtonStyle(isConfigured: configured))
-                                .focused($focusedTrigger, equals: TriggerFocus(input: input, trigger: trigger))
-                        }
-                    }
-                    .overlay(alignment: .leading) {
-                        if trigger != .single {
-                            Rectangle()
-                                .fill(Color.primary.opacity(0.12))
-                                .frame(width: 1)
-                                .padding(.vertical, 3)
-                                .allowsHitTesting(false)
-                        }
-                    }
-                    .help("\(input.label) · \(trigger.title)：\(model.mappingTitle(mapping))")
-                    .accessibilityLabel("\(input.label)\(trigger.title)")
-                    .accessibilityValue(model.mappingTitle(mapping))
                 }
             }
         }
-        .padding(.horizontal, 8 * layout.contentScale)
-        .padding(.vertical, 3 * layout.contentScale)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .frame(height: layout.cardHeight)
+        .padding(.horizontal, 8)
+        .padding(.vertical, 4)
+        .frame(height: height, alignment: .top)
+    }
+
+    private func triggerCell(_ input: ControllerInput, trigger: ButtonTrigger, height: CGFloat) -> some View {
+        let mapping = model.effectiveMapping[input, trigger]
+        let focus = TriggerFocus(input: input, trigger: trigger)
+        let title = model.mappingTitle(mapping)
+        let allowsExtraLine = height >= 62
+        let detail = allowsExtraLine ? cardDetail(mapping.action) : nil
+        let label = VStack(alignment: .leading, spacing: 2) {
+            Text(trigger.title)
+                .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
+                .lineLimit(1)
+            if mapping.action == .disabled {
+                Image(systemName: readOnly ? "minus" : "plus")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(.secondary)
+                    .accessibilityHidden(true)
+            } else {
+                Text(cardTitle(mapping))
+                    .fontWeight(.semibold)
+                    .foregroundStyle(.primary)
+                    .lineLimit(allowsExtraLine && detail == nil ? 2 : 1)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(.system(size: 10, design: mapping.action == .rapidDelete ? .default : .monospaced))
+                        .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
+                        .lineLimit(1)
+                }
+            }
+        }
+        .font(SettingsStyle.Typography.caption)
+        .padding(.horizontal, 4)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .contentShape(.rect(cornerRadius: 4))
+
+        return Group {
+            if readOnly {
+                label.accessibilityElement(children: .ignore)
+            } else {
+                Button { model.openButtonEditor(input, trigger: trigger) } label: { label }
+                    .buttonStyle(MappingTriggerButtonStyle(isFocused: focusedTrigger == focus))
+                    .focused($focusedTrigger, equals: focus)
+                    .focusEffectDisabled()
+            }
+        }
+        .help("\(input.label) · \(trigger.title)：\(title)")
+        .accessibilityLabel("\(input.label)\(trigger.title)")
+        .accessibilityValue(title)
     }
 
     private func cardTitle(_ mapping: ButtonMapping) -> String {
@@ -314,39 +404,57 @@ struct MappingCanvas: View {
     }
 }
 
-private struct MappingTriggerBackground: View {
-    let isConfigured: Bool
-    var interactionOpacity: Double = 0
-    @Environment(\.colorScheme) private var colorScheme
-
-    var body: some View {
-        let baseOpacity = isConfigured ? (colorScheme == .dark ? 0.10 : 0.08) : 0
-        RoundedRectangle(cornerRadius: 4)
-            .fill(Color.primary.opacity(baseOpacity + interactionOpacity))
-            .padding(.horizontal, 2)
-            .allowsHitTesting(false)
-    }
-}
-
 private struct MappingTriggerButtonStyle: ButtonStyle {
-    let isConfigured: Bool
+    let isFocused: Bool
 
     func makeBody(configuration: Configuration) -> some View {
-        TriggerButton(configuration: configuration, isConfigured: isConfigured)
+        TriggerButton(configuration: configuration, isFocused: isFocused)
     }
 
     private struct TriggerButton: View {
         let configuration: ButtonStyleConfiguration
-        let isConfigured: Bool
+        let isFocused: Bool
         @State private var isHovered = false
 
         var body: some View {
+            let shape = RoundedRectangle(cornerRadius: 4)
+            let fill = Color.primary.opacity(configuration.isPressed ? 0.10 : isHovered ? 0.055 : 0)
             configuration.label
                 .background {
-                    MappingTriggerBackground(isConfigured: isConfigured,
-                        interactionOpacity: configuration.isPressed ? 0.06 : isHovered ? 0.03 : 0)
+                    shape.fill(fill)
+                        .overlay { shape.strokeBorder(isFocused ? Color.accentColor : .clear) }
+                        .allowsHitTesting(false)
                 }
                 .onHover { isHovered = $0 }
+        }
+    }
+}
+
+private struct MappingToolbarButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        ToolbarButton(configuration: configuration)
+    }
+
+    private struct ToolbarButton: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.isEnabled) private var isEnabled
+        @State private var isHovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+            configuration.label
+                .font(SettingsStyle.Typography.body.weight(.medium))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 10)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(SettingsStyle.buttonBackground, in: shape)
+                .overlay {
+                    shape.fill(.primary.opacity(configuration.isPressed ? 0.12 : isHovered ? 0.055 : 0))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+                .opacity(isEnabled ? 1 : 0.42)
+                .onHover { isHovered = $0 && isEnabled }
         }
     }
 }
@@ -358,7 +466,7 @@ private struct ProfileBindingStatus: View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             if harnesses.isEmpty {
                 bindingIcon(for: nil)
-                Text("未绑定 Harness").foregroundStyle(.secondary)
+                Text("未绑定应用").foregroundStyle(.secondary)
             } else {
                 ViewThatFits(in: .horizontal) {
                     boundIcons.fixedSize(horizontal: true, vertical: false)
@@ -366,12 +474,12 @@ private struct ProfileBindingStatus: View {
                         .frame(height: 26)
                 }
                 Text("已绑定")
-                    .fontWeight(.medium)
+                    .foregroundStyle(.secondary)
                     .fixedSize()
             }
         }
         .font(SettingsStyle.Typography.body)
-        .frame(width: MappingLayout.profileBindingStatusWidth, height: 35, alignment: .leading)
+        .frame(maxWidth: 180, alignment: .trailing)
         .help(statusDescription)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(statusDescription)
@@ -400,26 +508,35 @@ private struct ProfileBindingStatus: View {
         }
         .frame(width: 20, height: 20)
         .background(Color(nsColor: .controlBackgroundColor), in: Circle())
-        .overlay { Circle().stroke(Color.primary.opacity(0.12), lineWidth: 1) }
+        .overlay { Circle().strokeBorder(SettingsStyle.workspaceDivider) }
+        .opacity(harness?.isEnabled == false ? 0.45 : 1)
     }
 }
 
 struct MappingFooter: View {
     @ObservedObject var model: RemoteDashboardModel
+    let onGlobalButtons: () -> Void
 
     var body: some View {
-        HStack(spacing: SettingsStyle.Spacing.groups) {
-            Label(model.isConnected ? "按键功能已连接" : "等待遥控器连接", systemImage: "keyboard")
-                .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
-            Divider().frame(height: 30)
-            Button("设置全局按键") { model.page = .about }
-            Spacer()
+        HStack(spacing: SettingsStyle.Spacing.controls) {
+            Button("连接与语音") { model.page = .connection }
+            if !model.accessibilityGranted {
+                Button("授权辅助功能") { model.openPermissions() }
+            }
+            Spacer(minLength: SettingsStyle.Spacing.inline)
+            Button("设置全局按键", action: onGlobalButtons)
             Button("常用语") { model.page = .phrases }
                 .help("管理常用语和方向键分配")
-            Button("恢复当前方案") { SettingsDialogs.resetMapping(model) }
+            Button("管理方案") { model.page = .profiles }
+            Button("恢复默认…") { SettingsDialogs.resetMapping(model) }
+                .help("恢复当前方案的默认映射")
         }
-        .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, SettingsStyle.Spacing.groups)
-        .background(.regularMaterial)
+        .buttonStyle(MappingToolbarButtonStyle())
+        .frame(maxWidth: MappingLayout.maximumWidth)
+        .padding(.horizontal, SettingsStyle.pagePadding)
+        .padding(.vertical, SettingsStyle.Spacing.inline)
+        .frame(maxWidth: .infinity)
+        .background(SettingsStyle.subtle)
         .overlay(alignment: .top) { Divider() }
     }
 }
@@ -445,9 +562,10 @@ struct MappingEditorSheet: View {
     }
 
     var body: some View {
+        let outline = RoundedRectangle(cornerRadius: 20, style: .continuous)
         Group {
             if let shortcut = keyboardShortcut {
-                ShortcutKeyboardPicker(shortcut: shortcut.wrappedValue, onCancel: { keyboardShortcut = nil }) { selection in
+                ShortcutKeyboardPicker(shortcut: shortcut.wrappedValue, colorMode: model.colorMode, onCancel: { keyboardShortcut = nil }) { selection in
                     shortcut.wrappedValue = selection
                     keyboardShortcut = nil
                 }
@@ -456,6 +574,11 @@ struct MappingEditorSheet: View {
             }
         }
         .background(Color(nsColor: .controlBackgroundColor))
+        .clipShape(outline)
+        .overlay {
+            outline.strokeBorder(Color.primary.opacity(0.14))
+                .allowsHitTesting(false)
+        }
         .onExitCommand {
             if keyboardShortcut != nil { keyboardShortcut = nil }
             else { model.editorVisible = false }
@@ -491,6 +614,12 @@ struct MappingEditorSheet: View {
             }
             Divider()
             HStack {
+                if draft.input != .options {
+                    Button("清除动作") {
+                        editedMapping.wrappedValue = ButtonMapping(action: .disabled)
+                    }
+                    .accessibilityIdentifier("mapping-editor-clear")
+                }
                 if draft.hasIncompleteShortcut {
                     Text("请为所选触发方式设置快捷键。")
                         .font(.caption)
@@ -516,9 +645,9 @@ struct MappingEditorSheet: View {
     @ViewBuilder
     private var editorContent: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-                    Text(draft.input == .options ? "两种模式分别绑定快捷键，请与语音工具的设置保持一致。" : "选择这个按键要执行的操作")
-                        .font(.callout).foregroundStyle(.secondary)
                     if draft.input == .options {
+                        Text("两种模式分别绑定快捷键，请与语音工具的设置保持一致。")
+                            .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                         HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
                             Toggle("使用遥控器麦克风", isOn: $model.useRemoteMicrophone)
                                 .toggleStyle(.switch)
@@ -598,108 +727,45 @@ private struct MappingConnectors: View {
     let pressedInputs: Set<ControllerInput>
 
     var body: some View {
-        Canvas { context, size in
-            let column = (size.width - layout.centerColumnWidth) / 2
-            let remoteOrigin = CGPoint(
-                x: column + (layout.centerColumnWidth - layout.remoteWidth) / 2,
-                y: layout.remoteTop
-            )
-            let remoteBounds = CGRect(origin: remoteOrigin, size: CGSize(
-                width: layout.remoteWidth, height: layout.remoteHeight
-            ))
-            var darkControls = Path()
-            if layout.profile.adapter == .xiaomi {
-                let navigation = RemoteArtworkView.markerPositions(for: layout.profile.artwork)[.buttonA]!
-                darkControls.addEllipse(in: CGRect(
-                    x: remoteOrigin.x + layout.remoteWidth * (navigation.x - 0.42),
-                    y: remoteOrigin.y + layout.remoteHeight * (navigation.y - 0.105),
-                    width: layout.remoteWidth * 0.84,
-                    height: layout.remoteHeight * 0.21
-                ))
-                for input: ControllerInput in [.buttonB, .home, .menu, .rightShoulder, .leftShoulder, .buttonY] {
-                    darkControls.addPath(RemoteArtworkView.controlOutline(for: input, in: remoteBounds, artwork: layout.profile.artwork))
-                }
-                if layout.profile.artwork == .xiaomi2 {
-                    for input: ControllerInput in [.power, .options] {
-                        darkControls.addPath(RemoteArtworkView.controlOutline(for: input, in: remoteBounds, artwork: layout.profile.artwork))
+        Canvas { context, _ in
+            let markers = RemoteArtworkView.connectorPositions(for: layout.profile.artwork)
+            let column = layout.cardColumnWidth
+            let artworkLeft = column + (layout.centerColumnWidth - layout.remoteWidth) / 2
+            let columns = [layout.leftInputs, layout.rightInputs]
+
+            // Draw the selected or pressed connectors over the idle guides.
+            for emphasized in [false, true] {
+                for (side, inputs) in columns.enumerated() {
+                    let fromLeft = side == 0
+                    let direction: CGFloat = fromLeft ? 1 : -1
+                    for (index, input) in inputs.enumerated() {
+                        guard emphasizedInputs.contains(input) == emphasized, let marker = markers[input] else { continue }
+                        let start = CGPoint(x: fromLeft ? column + 2 : column + layout.centerColumnWidth - 2,
+                                            y: layout.rowCenter(index))
+                        let end = CGPoint(x: artworkLeft + marker.x * layout.remoteWidth,
+                                          y: layout.remoteTop + marker.y * layout.remoteHeight)
+                        let entry = CGPoint(x: fromLeft ? artworkLeft : artworkLeft + layout.remoteWidth, y: end.y)
+                        let lane = entry.x - direction * 12
+                        let color = emphasized ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.12)
+                        let width: CGFloat = pressedInputs.contains(input) ? 2 : emphasized ? 1.5 : 1
+                        var path = Path()
+                        path.move(to: start)
+                        path.addCurve(to: entry, control1: CGPoint(x: lane, y: start.y),
+                                      control2: CGPoint(x: lane, y: entry.y))
+                        if emphasized {
+                            path.addLine(to: end)
+                            path.move(to: CGPoint(x: end.x - direction * 4, y: end.y - 2.5))
+                            path.addLine(to: end)
+                            path.addLine(to: CGPoint(x: end.x - direction * 4, y: end.y + 2.5))
+                        }
+                        context.stroke(path, with: .color(color),
+                                       style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
                     }
                 }
-            } else {
-                let darkInput: ControllerInput = layout.profile.adapter == .chromecast ? .options : .home
-                darkControls.addPath(RemoteArtworkView.controlOutline(for: darkInput, in: remoteBounds, artwork: layout.profile.artwork))
             }
-            let connections: [(input: ControllerInput, startY: CGFloat, isLeft: Bool)] = layout.leftInputs.enumerated().map { index, input in
-                (
-                    input,
-                    layout.cardHeight / 2
-                        + CGFloat(index) * (layout.cardHeight + layout.cardSpacing),
-                    true
-                )
-            } + layout.rightInputs.enumerated().map { index, input in
-                (
-                    input,
-                    layout.cardHeight / 2
-                        + CGFloat(index) * (layout.cardHeight + layout.cardSpacing),
-                    false
-                )
-            }
-
-            for connection in connections {
-                let input = connection.input
-                guard let marker = RemoteArtworkView.connectorPositions(for: layout.profile.artwork)[input] else { continue }
-                let start = CGPoint(
-                    x: connection.isLeft ? column - 3 : column + layout.centerColumnWidth + 3,
-                    y: connection.startY
-                )
-                let end = CGPoint(
-                    x: remoteOrigin.x + marker.x * layout.remoteWidth,
-                    y: remoteOrigin.y + marker.y * layout.remoteHeight
-                )
-                let active = emphasizedInputs.contains(input)
-                let lineWidth: CGFloat = pressedInputs.contains(input) ? 2 : (active ? 1.5 : 1)
-                let direction: CGFloat = connection.isLeft ? 1 : -1
-                let edge = CGPoint(
-                    x: connection.isLeft ? remoteBounds.minX : remoteBounds.maxX,
-                    y: end.y
-                )
-                let laneX = edge.x - direction * 12
-                // Change height in the gutter, then approach the button with a
-                // short horizontal leader instead of sweeping across the body.
-                var guide = Path()
-                guide.move(to: start)
-                guide.addCurve(
-                    to: edge,
-                    control1: CGPoint(x: laneX, y: start.y),
-                    control2: CGPoint(x: laneX, y: edge.y)
-                )
-                context.stroke(
-                    guide,
-                    with: .color(active ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.26 : 0.17)),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round)
-                )
-                var leader = Path()
-                leader.move(to: edge)
-                leader.addLine(to: end)
-                // A small open arrow lands inside the target button, away
-                // from its symbol. Every connection has a definite endpoint.
-                let arrowLength: CGFloat = active ? 4 : 3.5
-                leader.move(to: CGPoint(x: end.x - direction * arrowLength, y: end.y - 2.5))
-                leader.addLine(to: end)
-                leader.addLine(to: CGPoint(x: end.x - direction * arrowLength, y: end.y + 2.5))
-                context.stroke(
-                    leader,
-                    with: .color(active ? Color.accentColor : .black.opacity(0.25)),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                )
-                var buttonContext = context
-                buttonContext.clip(to: darkControls)
-                buttonContext.stroke(
-                    leader,
-                    with: .color(active ? Color.accentColor : .white.opacity(0.45)),
-                    style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round)
-                )
-            }
-        }.allowsHitTesting(false)
+        }
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
     }
 }
 
@@ -769,7 +835,7 @@ struct ActionMappingEditor: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .switchToNativeMode {
-                Text("关闭遥控器映射，恢复原生按键。返回映射模式时，请在主面板开启「启用遥控器映射」，或点击菜单栏的模式项。")
+                Text("关闭遥控器映射，恢复原生按键。返回映射模式时，请打开主面板的「遥控器映射」开关，或点击菜单栏的模式项。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .toggleMouseMode {

@@ -31,21 +31,14 @@ final class RemoteMouseController {
     }
 
     func press(_ input: ControllerInput, settings: RemoteMouseSettings, mapping: RemoteMapping) -> Bool {
-        // Keep the entire gesture available when the key also controls the pointer.
-        guard !ButtonTrigger.allCases.contains(where: { mapping[input, $0].action == .toggleMouseMode }) else {
-            return false
-        }
+        guard let action = settings.pointerAction(for: input, mapping: mapping) else { return false }
         if RemoteMouseSettings.directions[input] != nil {
             if directions.insert(input).inserted, movement == nil { move() }
             return true
         }
-        let click: RemoteAction
-        if input == settings.leftClick { click = .mouseLeft }
-        else if input == settings.rightClick { click = .mouseRight }
-        else { return false }
         if clicks[input] == nil {
-            clicks[input] = click
-            sender.send(ButtonMapping(action: click), pressed: true)
+            clicks[input] = action
+            sender.send(ButtonMapping(action: action), pressed: true)
         }
         return true
     }

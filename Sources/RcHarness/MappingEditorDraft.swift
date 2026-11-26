@@ -35,6 +35,9 @@ struct MappingEditorDraft {
         trigger = model.selectedTrigger
         originalMapping = model.effectiveMapping
         mapping = originalMapping
+        if input != .options, let id = model.macroBindingRequest {
+            mapping[input, trigger] = ButtonMapping(action: .macro, referenceID: id.uuidString)
+        }
         originalVoiceMode = model.voiceMode
         voiceMode = originalVoiceMode
         originalVoiceHoldShortcut = model.voiceHoldShortcut

@@ -1,22 +1,38 @@
 import SwiftUI
 
 struct ConnectionPage: View {
-    static let audioSectionID = "connection-audio"
+    private enum Section: Hashable { case audio, globalButtons }
     @ObservedObject var model: RemoteDashboardModel
+    @Binding var revealGlobalButtons: Bool
     @State private var uninstallMicrophoneVisible = false
     @State private var remoteMenuHovered = false
 
     var body: some View {
-        Grid(horizontalSpacing: SettingsStyle.Spacing.groups, verticalSpacing: 0) {
-            GridRow {
-                remotePanel
-                    .frame(width: 224)
-                    .gridCellUnsizedAxes(.vertical)
-                VStack(spacing: SettingsStyle.Spacing.groups) {
-                    connectionInfoPanel
-                    audioPanel
-                        .id(Self.audioSectionID)
-                    microphonePanel
+        HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
+            remotePanel
+                .frame(width: 224)
+                .padding([.leading, .vertical], SettingsStyle.pagePadding)
+            ScrollViewReader { proxy in
+                ScrollView {
+                    VStack(spacing: SettingsStyle.Spacing.groups) {
+                        connectionInfoPanel
+                        audioPanel.id(Section.audio)
+                        microphonePanel
+                        GlobalButtonsPanel(model: model).id(Section.globalButtons)
+                        MouseModePanel(model: model)
+                    }
+                    .padding([.trailing, .vertical], SettingsStyle.pagePadding)
+                }
+                .onChange(of: revealGlobalButtons, initial: true) { _, reveal in
+                    if reveal {
+                        proxy.scrollTo(Section.globalButtons, anchor: .top)
+                        revealGlobalButtons = false
+                    }
+                }
+                .onChange(of: model.noticeNavigationRequest?.id, initial: true) { _, _ in
+                    guard let request = model.noticeNavigationRequest, request.action == .connection else { return }
+                    proxy.scrollTo(Section.audio, anchor: .top)
+                    model.finishNoticeNavigation(request.id)
                 }
             }
         }
@@ -38,16 +54,16 @@ struct ConnectionPage: View {
                             .foregroundStyle(.secondary)
                     }
                 }
-                Spacer(minLength: 12)
                 LiveRemoteArtwork(live: model.live, profile: model.remoteProfile)
-                    .frame(width: 80, height: 316)
-                Spacer(minLength: 12)
+                    .frame(height: 400)
                 RemoteProfileMenu(model: model) {
                     HStack(spacing: SettingsStyle.Spacing.inline) {
                         Text(model.remoteProfile.shortName)
                             .font(SettingsStyle.Typography.body.weight(.medium))
                             .lineLimit(1)
                         Spacer(minLength: 0)
+                        Circle().fill(model.isConnected ? .green : .secondary)
+                            .frame(width: 6, height: 6)
                         Image(systemName: "chevron.down")
                             .font(.system(size: 10, weight: .semibold))
                             .foregroundStyle(.secondary)
@@ -71,7 +87,7 @@ struct ConnectionPage: View {
                 .accessibilityLabel("更换遥控器，当前：\(model.remoteProfile.shortName)")
                 .accessibilityHint("选择要使用的遥控器型号")
             }
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(maxWidth: .infinity)
         }
     }
 

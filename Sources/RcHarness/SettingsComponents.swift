@@ -4,17 +4,23 @@ import UniformTypeIdentifiers
 
 /// Keeps an enabled switch visibly on even when its window is inactive.
 struct SettingsSwitchStyle: ToggleStyle {
+    var tint: Color? = nil
+    var showsFocusRing = true
+
     func makeBody(configuration: Configuration) -> some View {
-        SettingsSwitchBody(configuration: configuration)
+        SettingsSwitchBody(configuration: configuration, tint: tint, showsFocusRing: showsFocusRing)
     }
 }
 
 private struct SettingsSwitchBody: View {
     let configuration: ToggleStyleConfiguration
+    let tint: Color?
+    let showsFocusRing: Bool
     @Environment(\.controlActiveState) private var activeState
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focused: Bool
 
     var body: some View {
         Button {
@@ -35,7 +41,7 @@ private struct SettingsSwitchBody: View {
                             .fill(configuration.isOn ? onColor : SettingsStyle.switchOff)
                             .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                                 Circle()
-                                    .fill(.white)
+                                    .fill(tint == nil && configuration.isOn && colorScheme == .dark ? Color(white: 0.15) : .white)
                                     .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
                                     .padding(2)
                             }
@@ -49,7 +55,16 @@ private struct SettingsSwitchBody: View {
         }
         .buttonStyle(SettingsSwitchButtonStyle())
         .focusable(isEnabled)
+        .focused($focused)
         .focusEffectDisabled()
+        .overlay {
+            if showsFocusRing && focused {
+                RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                    .strokeBorder(Color.accentColor, lineWidth: 2)
+                    .padding(-3)
+                    .allowsHitTesting(false)
+            }
+        }
         .onKeyPress(.space) {
             guard isEnabled else { return .ignored }
             configuration.isOn.toggle()
@@ -61,8 +76,10 @@ private struct SettingsSwitchBody: View {
     }
 
     private var onColor: Color {
-        activeState == .key ? SettingsStyle.switchOn : SettingsStyle.inactiveSwitchOn
+        tint ?? Color.accentColor.opacity(activeState == .key ? 1 : 0.68)
     }
+
+    @Environment(\.colorScheme) private var colorScheme
 }
 
 /// The switch supplies its own state feedback; pressing must not dim its label.
@@ -73,30 +90,175 @@ private struct SettingsSwitchButtonStyle: ButtonStyle {
     }
 }
 
+struct SettingsActionButtonStyle: ButtonStyle {
+    let tint: Color
+    var prominent = true
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        Action(configuration: configuration, tint: tint, prominent: prominent, enabled: enabled)
+    }
+
+    private struct Action: View {
+        let configuration: ButtonStyle.Configuration
+        let tint: Color
+        let prominent: Bool
+        let enabled: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+            let foreground: Color = prominent ? .white : configuration.role == .destructive ? .red : .primary
+            let feedback: Color = prominent ? .black : .primary
+            configuration.label
+                .font(SettingsStyle.Typography.body.weight(.medium))
+                .foregroundStyle(foreground)
+                .padding(.horizontal, SettingsStyle.Spacing.inline + 2)
+                .frame(minWidth: 28, minHeight: 28)
+                .background(prominent ? tint : SettingsStyle.buttonBackground, in: shape)
+                .overlay {
+                    shape.fill(feedback.opacity(configuration.isPressed ? 0.14 : hovered ? 0.06 : 0))
+                        .allowsHitTesting(false)
+                }
+                .contentShape(shape)
+                .opacity(enabled ? 1 : 0.42)
+                .onHover { hovered = $0 && enabled }
+        }
+    }
+}
+
+struct SettingsSidebarRowStyle: ButtonStyle {
+    let selected: Bool
+    let colorMode: AppColorMode
+
+    func makeBody(configuration: ButtonStyleConfiguration) -> some View {
+        Row(colorMode: colorMode, configuration: configuration, selected: selected)
+    }
+
+    private struct Row: View {
+        let colorMode: AppColorMode
+        let configuration: ButtonStyleConfiguration
+        let selected: Bool
+        @State private var hovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(selected ? colorMode.tint : .primary)
+                .background(selected ? colorMode.selectionBackground : .clear,
+                            in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+                .overlay {
+                    RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                        .fill(Color.primary.opacity(configuration.isPressed ? 0.10 : hovered ? 0.055 : 0))
+                        .allowsHitTesting(false)
+                }
+                .onHover { hovered = $0 }
+        }
+    }
+}
+
+struct SettingsWorkspace<Library: View, Detail: View>: View {
+    @ViewBuilder let library: () -> Library
+    @ViewBuilder let detail: () -> Detail
+
+    var body: some View {
+        HStack(spacing: 0) {
+            library()
+                .frame(width: SettingsStyle.libraryWidth)
+                .frame(maxHeight: .infinity, alignment: .top)
+                .background(SettingsStyle.subtle)
+            SettingsStyle.workspaceDivider.frame(width: 1)
+            detail()
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+        }
+    }
+}
+
+struct SettingsLibraryHeader<Actions: View>: View {
+    let title: String
+    @ViewBuilder let actions: () -> Actions
+
+    var body: some View {
+        HStack(spacing: SettingsStyle.Spacing.inline) {
+            Text(title).font(SettingsStyle.Typography.panelTitle)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 0)
+            actions()
+        }
+        .padding(.horizontal, SettingsStyle.Spacing.groups)
+        .frame(height: 48)
+    }
+}
+
+struct SettingsSearchField: View {
+    let colorMode: AppColorMode
+    let prompt: String
+    @Binding var query: String
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        HStack(spacing: SettingsStyle.Spacing.inline) {
+            Image(systemName: "magnifyingglass")
+                .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
+            TextField(prompt, text: $query)
+                .textFieldStyle(.plain)
+                .focused($focused)
+            if !query.isEmpty {
+                Button {
+                    query = ""
+                    focused = true
+                } label: {
+                    Image(systemName: "xmark.circle.fill")
+                }
+                .buttonStyle(.plain)
+                .foregroundStyle(.secondary)
+                .accessibilityLabel("清除搜索")
+            }
+        }
+        .font(SettingsStyle.Typography.body)
+        .padding(.horizontal, SettingsStyle.Spacing.inline)
+        .frame(height: 30)
+        .background(SettingsStyle.buttonBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                .strokeBorder(focused ? colorMode.tint : .clear)
+                .allowsHitTesting(false)
+        }
+    }
+}
+
 struct SettingsPanel<Content: View>: View {
     let title: String
     let symbol: String?
     let contentPadding: EdgeInsets
+    let spacing: CGFloat
     @ViewBuilder var content: Content
     init(_ title: String = "", symbol: String? = nil,
          contentPadding: EdgeInsets = SettingsStyle.panelInsets,
+         spacing: CGFloat = SettingsStyle.Spacing.groups,
          @ViewBuilder content: () -> Content) {
         self.title = title; self.symbol = symbol; self.contentPadding = contentPadding; self.content = content()
+        self.spacing = spacing
     }
     var body: some View {
-        VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
+        VStack(alignment: .leading, spacing: spacing) {
             if !title.isEmpty {
                 HStack(spacing: SettingsStyle.Spacing.inline) {
-                    if let symbol { Image(systemName: symbol).foregroundStyle(.secondary) }
+                    if let symbol { Image(systemName: symbol).foregroundStyle(.secondary).accessibilityHidden(true) }
                     Text(title).font(SettingsStyle.Typography.panelTitle)
+                        .accessibilityAddTraits(.isHeader)
                 }
             }
             content
         }
         .padding(contentPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
-        .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(Color.primary.opacity(0.07)) }
+        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
+                .strokeBorder(SettingsStyle.workspaceDivider)
+                .allowsHitTesting(false)
+        }
     }
 }
 
@@ -148,15 +310,17 @@ struct SettingsEmpty: View {
 struct SettingsPreference<Control: View>: View {
     let symbol: String
     let title: String
-    let detail: String
+    var detail = ""
     @ViewBuilder var control: Control
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
             Image(systemName: symbol).font(.title3).foregroundStyle(.secondary).frame(width: 28)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.system(size: 13, weight: .medium))
+                Text(title).font(SettingsStyle.Typography.listTitle)
                 if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
             }
+            .accessibilityElement(children: .combine)
             Spacer(minLength: 18)
             control
         }.padding(.vertical, 6)

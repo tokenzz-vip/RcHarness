@@ -75,6 +75,7 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var selectedInput: ControllerInput = .buttonA
     @Published var selectedTrigger: ButtonTrigger = .single
     @Published var editorVisible = false
+    var macroBindingRequest: UUID?
     /// Only the selected remote's schemes are exposed to editors and pickers.
     @Published private(set) var profiles: [SavedKeyProfile] {
         didSet {
@@ -198,6 +199,9 @@ final class RemoteDashboardModel: ObservableObject {
             onThemeModeChange?(themeMode)
         }
     }
+    @Published var colorMode: AppColorMode {
+        didSet { defaults.set(colorMode.rawValue, forKey: SettingsKeys.colorMode) }
+    }
     @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
     @Published var inputGranted = CGPreflightListenEventAccess() {
         didSet { if !inputGranted { setup.resetVoiceTest() } }
@@ -276,6 +280,7 @@ final class RemoteDashboardModel: ObservableObject {
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
         openAtLaunch = defaults.object(forKey: SettingsKeys.openAtLaunch) as? Bool ?? true
         themeMode = defaults.string(forKey: SettingsKeys.themeMode).flatMap(AppThemeMode.init(rawValue:)) ?? .system
+        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(rawValue:)) ?? .iris
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
         defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
@@ -497,6 +502,21 @@ final class RemoteDashboardModel: ObservableObject {
             persistMapping()
         }
     }
+    func requestMacroBinding(_ id: UUID) {
+        guard macros.contains(where: { $0.id == id && !$0.steps.isEmpty }) else { return }
+        macroBindingRequest = id
+        page = .mapping
+    }
+
+    func openMacroBindingEditor() {
+        guard let input = remoteProfile.inputs.first(where: { $0 == .buttonA })
+            ?? remoteProfile.inputs.first(where: { $0 != .options }) else {
+            macroBindingRequest = nil
+            return
+        }
+        openButtonEditor(input)
+    }
+
     func openButtonEditor(_ input: ControllerInput, trigger: ButtonTrigger = .single) {
         selectedInput = input
         selectedTrigger = trigger
@@ -945,7 +965,7 @@ final class RemoteDashboardModel: ObservableObject {
         if value.action == .openApplication { return value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "选择应用" }
         if value.action == .phrase { return phrases.first(where: { $0.id.uuidString == value.referenceID })?.title ?? "选择常用语" }
         if value.action == .macro { return macros.first(where: { $0.id.uuidString == value.referenceID })?.name ?? "选择组合动作" }
-        return value.action == .disabled ? "未设置" : value.action.label
+        return value.action.label
     }
 
     // MARK: Phrases

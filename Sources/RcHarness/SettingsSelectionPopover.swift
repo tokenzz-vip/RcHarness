@@ -112,16 +112,22 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
             anchor = sender
             guard let window = sender.window, let screen = window.screen else { return }
             let anchorRect = window.convertToScreen(sender.convert(sender.bounds, to: nil))
-            let availableHeight = max(28, min(320, anchorRect.minY - screen.visibleFrame.minY - 40))
+            let spaceBelow = anchorRect.minY - screen.visibleFrame.minY - 40
+            let spaceAbove = screen.visibleFrame.maxY - anchorRect.maxY - 40
+            let availableHeight = max(28, min(320, max(spaceBelow, spaceAbove)))
             let content = configuration.content(availableHeight, { [weak self] in self?.popover.performClose(nil) })
                 .frame(width: sender.bounds.width)
                 .background(Color(nsColor: .windowBackgroundColor))
             let controller = NSHostingController(rootView: content)
             controller.view.appearance = sender.effectiveAppearance
             popover.contentViewController = controller
-            popover.contentSize = NSSize(width: sender.bounds.width, height: controller.view.fittingSize.height)
+            let height = controller.view.fittingSize.height
+            popover.contentSize = NSSize(width: sender.bounds.width, height: height)
+            let below: NSRectEdge = sender.isFlipped ? .maxY : .minY
+            let above: NSRectEdge = sender.isFlipped ? .minY : .maxY
             configuration.isPresented = true
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: sender.isFlipped ? .maxY : .minY)
+            popover.show(relativeTo: sender.bounds, of: sender,
+                         preferredEdge: height > spaceBelow && spaceAbove > spaceBelow ? above : below)
         }
 
         func popoverDidClose(_ notification: Notification) {
@@ -137,6 +143,7 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
 struct SettingsSelectionRow: View {
     let title: String
     let selected: Bool
+    var swatch: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -146,10 +153,12 @@ struct SettingsSelectionRow: View {
                     .font(.system(size: 11, weight: .semibold))
                     .opacity(selected ? 1 : 0)
                     .frame(width: 14)
+                    .accessibilityHidden(true)
+                if let swatch { SettingsColorSwatch(color: swatch) }
                 Text(title).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
-            .font(.system(size: 13))
+            .font(SettingsStyle.Typography.body)
             .padding(.horizontal, SettingsStyle.Spacing.inline)
             .frame(height: 28)
             .contentShape(Rectangle())

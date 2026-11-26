@@ -10,6 +10,21 @@ struct RemoteMouseSettings: Codable, Equatable {
     var rightClick: ControllerInput? = .buttonB
     var speed = 21
 
+    func pointerAction(for input: ControllerInput, mapping: RemoteMapping) -> RemoteAction? {
+        // A key that controls mouse mode keeps all of its mapped gestures.
+        guard !ButtonTrigger.allCases.contains(where: { mapping[input, $0].action == .toggleMouseMode }) else { return nil }
+        switch input {
+        case .dpadUp: return .pointerUp
+        case .dpadDown: return .pointerDown
+        case .dpadLeft: return .pointerLeft
+        case .dpadRight: return .pointerRight
+        default:
+            if input == leftClick { return .mouseLeft }
+            if input == rightClick { return .mouseRight }
+            return nil
+        }
+    }
+
     static func buttonChoices(for profile: RemoteProfile, globals: GlobalButtonSettings) -> [ControllerInput] {
         let globalInputs = Set(globals.buttons.compactMap(\.input))
         return profile.inputs.filter { $0 != .options && directions[$0] == nil && !globalInputs.contains($0) }

@@ -21,7 +21,7 @@ struct PhraseListView: NSViewRepresentable {
         table.intercellSpacing = NSSize(width: 0, height: 0)
         table.backgroundColor = .clear
         table.style = .plain
-        table.allowsEmptySelection = true
+        table.allowsEmptySelection = false
         table.delegate = context.coordinator
         table.dataSource = context.coordinator
         table.registerForDraggedTypes([Coordinator.pasteboardType])
@@ -43,6 +43,26 @@ struct PhraseListView: NSViewRepresentable {
     }
 
     @MainActor
+    private final class PhraseTableRowView: NSTableRowView {
+        let selectionFill: NSColor
+
+        init(selectionFill: NSColor) {
+            self.selectionFill = selectionFill
+            super.init(frame: .zero)
+        }
+
+        required init?(coder: NSCoder) { nil }
+
+        override var interiorBackgroundStyle: NSView.BackgroundStyle { .normal }
+
+        override func drawSelection(in dirtyRect: NSRect) {
+            selectionFill.setFill()
+            let radius = SettingsStyle.Spacing.inline
+            NSBezierPath(roundedRect: bounds.insetBy(dx: 2, dy: 2), xRadius: radius, yRadius: radius).fill()
+        }
+    }
+
+    @MainActor
     final class Coordinator: NSObject, NSTableViewDataSource, NSTableViewDelegate {
         static let pasteboardType = NSPasteboard.PasteboardType("vip.tokenzz.rcharness.phrase-order")
 
@@ -56,11 +76,19 @@ struct PhraseListView: NSViewRepresentable {
         private var parent: PhraseListView
         private var rows: [Row] = []
         private var updating = false
+        private var colorMode: AppColorMode
 
-        init(parent: PhraseListView) { self.parent = parent }
+        init(parent: PhraseListView) {
+            self.parent = parent
+            colorMode = parent.model.colorMode
+        }
 
         func update(parent: PhraseListView, table: NSTableView) {
             self.parent = parent
+            let previousSelection = table.selectedRow
+            let previousID = rows.indices.contains(previousSelection) ? rows[previousSelection].id : nil
+            let paletteChanged = colorMode != parent.model.colorMode
+            colorMode = parent.model.colorMode
             updating = true
             defer { updating = false }
             let updated = parent.model.orderedPhrases.map { phrase in
@@ -69,13 +97,18 @@ struct PhraseListView: NSViewRepresentable {
                 return Row(id: phrase.id, title: phrase.displayTitle, preview: preview,
                     bindings: PhraseAssignments.inputs.filter { parent.model.phraseAssignments[$0] == phrase.id })
             }
-            if updated != rows {
+            if updated != rows || paletteChanged {
                 rows = updated
                 table.reloadData()
             }
             let selection = rows.firstIndex { $0.id == parent.selectedPhraseID }
             if let selection {
-                if table.selectedRow != selection { table.selectRowIndexes(IndexSet(integer: selection), byExtendingSelection: false) }
+                if table.selectedRow != selection {
+                    table.selectRowIndexes(IndexSet(integer: selection), byExtendingSelection: false)
+                }
+                if selection != previousSelection || parent.selectedPhraseID != previousID {
+                    table.scrollRowToVisible(selection)
+                }
             } else {
                 table.deselectAll(nil)
             }
@@ -83,11 +116,15 @@ struct PhraseListView: NSViewRepresentable {
 
         func numberOfRows(in tableView: NSTableView) -> Int { rows.count }
 
+        func tableView(_ tableView: NSTableView, rowViewForRow row: Int) -> NSTableRowView? {
+            PhraseTableRowView(selectionFill: colorMode.selectionFill)
+        }
+
         func tableView(_ tableView: NSTableView, viewFor tableColumn: NSTableColumn?, row: Int) -> NSView? {
             let item = rows[row]
             let cell = NSTableCellView()
             let title = NSTextField(wrappingLabelWithString: item.title)
-            title.font = .systemFont(ofSize: 12, weight: .medium)
+            title.font = .systemFont(ofSize: SettingsStyle.Typography.bodySize, weight: .medium)
             title.maximumNumberOfLines = 1
             title.lineBreakMode = .byTruncatingTail
             title.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
@@ -101,7 +138,7 @@ struct PhraseListView: NSViewRepresentable {
             leading.alignment = .centerY
             leading.spacing = 8
             if item.bindings.isEmpty {
-                let handle = symbol("line.3.horizontal", label: "拖动调整顺序", color: .tertiaryLabelColor)
+                let handle = symbol("line.3.horizontal", label: "拖动调整顺序", color: .secondaryLabelColor)
                 handle.identifier = NSUserInterfaceItemIdentifier("phrase-drag-handle:" + item.id.uuidString)
                 leading.addArrangedSubview(handle)
                 cell.toolTip = "拖动此行调整顺序"
@@ -113,7 +150,7 @@ struct PhraseListView: NSViewRepresentable {
             copy.addArrangedSubview(title)
             if !item.preview.isEmpty {
                 let preview = NSTextField(wrappingLabelWithString: item.preview)
-                preview.font = .systemFont(ofSize: 10)
+                preview.font = .systemFont(ofSize: SettingsStyle.Typography.captionSize)
                 preview.textColor = .secondaryLabelColor
                 preview.maximumNumberOfLines = 1
                 preview.lineBreakMode = .byTruncatingTail
@@ -131,7 +168,7 @@ struct PhraseListView: NSViewRepresentable {
             bindings.alignment = .centerY
             bindings.spacing = 8
             for input in item.bindings {
-                bindings.addArrangedSubview(symbol(input.symbol, label: "已绑定" + input.label, color: .controlAccentColor))
+                bindings.addArrangedSubview(symbol(input.symbol, label: "已绑定" + input.label, color: colorMode.selectionInk))
             }
             if !item.bindings.isEmpty { stack.addArrangedSubview(bindings) }
             cell.addSubview(stack)

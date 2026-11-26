@@ -901,6 +901,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let directory = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         dashboardModel.themeMode = CommandLine.arguments.contains("--dark") ? .dark : .light
+        if let index = CommandLine.arguments.firstIndex(of: "--color-mode"),
+           CommandLine.arguments.indices.contains(index + 1),
+           let mode = AppColorMode(rawValue: CommandLine.arguments[index + 1]) {
+            dashboardModel.colorMode = mode
+        }
         if CommandLine.arguments.contains("--narrow") { windowController.window?.setContentSize(SettingsStyle.minimumWindowSize) }
         NSApp.activate(ignoringOtherApps: true)
         dashboardModel.phrases = DefaultPhrases.all
@@ -929,7 +934,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             guard index <= pages.count + 21 else {
                 renderSetupPreviews(in: directory)
                 let shortcut = RecordedShortcut(keyCode: 12, flags: [.maskControl, .maskCommand], keyLabel: "Q")
-                let keyboard = NSHostingView(rootView: ShortcutKeyboardPicker(shortcut: shortcut, onCancel: {}, onConfirm: { _ in }))
+                let keyboard = NSHostingView(rootView: ShortcutKeyboardPicker(shortcut: shortcut, colorMode: dashboardModel.colorMode, onCancel: {}, onConfirm: { _ in }))
                 keyboard.appearance = NSApp.appearance
                 keyboard.frame.size = keyboard.fittingSize
                 keyboard.layoutSubtreeIfNeeded()
@@ -969,6 +974,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             if shortcutsPreview {
                 dashboardModel.activateHarness(previewHarnessID)
                 dashboardModel.update(ButtonMapping(action: .showShortcuts), for: .buttonB, trigger: .double)
+                dashboardModel.mouseModeEnabled = CommandLine.arguments.contains("--mouse-mode")
                 shortcutOverview.toggle(model: dashboardModel, narrow: CommandLine.arguments.contains("--narrow"))
             } else if macroEditorPreview {
                 for notice in dashboardModel.actionNotices { dashboardModel.dismissNotice(notice.id) }
@@ -1207,7 +1213,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                         .padding(SettingsStyle.pagePadding)
                         .frame(width: (windowController.window?.contentView?.bounds.width ?? 1120) - SettingsStyle.sidebarWidth - 1)
                         .fixedSize(horizontal: false, vertical: true)
-                        .background(Color(nsColor: .controlBackgroundColor)))
+                        .background(SettingsStyle.pageBackground)
+                        .accentColor(dashboardModel.colorMode.tint)
+                        .tint(dashboardModel.colorMode.actionTint)
+                        .preferredColorScheme(dashboardModel.themeMode == .dark ? .dark : .light))
+                    content.appearance = dashboardModel.themeMode.appearance
                     content.frame.size = content.fittingSize
                     content.layoutSubtreeIfNeeded()
                     if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {

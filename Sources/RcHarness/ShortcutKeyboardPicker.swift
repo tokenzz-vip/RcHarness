@@ -10,7 +10,7 @@ enum StandardShortcutKeyboard {
         let width: CGFloat
         let name: String
 
-        init(_ code: Int, _ title: String, width: CGFloat = 32, name: String? = nil) {
+        init(_ code: Int, _ title: String, width: CGFloat = 30, name: String? = nil) {
             id = UInt16(code)
             self.title = title
             self.width = width
@@ -56,15 +56,15 @@ enum StandardShortcutKeyboard {
     ]
 
     static let keypad: [[Key]] = [
-        [.init(kVK_ANSI_KeypadClear, "Clear"), .init(kVK_ANSI_KeypadEquals, "="),
-         .init(kVK_ANSI_KeypadDivide, "/"), .init(kVK_ANSI_KeypadMultiply, "×")],
-        [.init(kVK_ANSI_Keypad7, "7"), .init(kVK_ANSI_Keypad8, "8"),
-         .init(kVK_ANSI_Keypad9, "9"), .init(kVK_ANSI_KeypadMinus, "-")],
-        [.init(kVK_ANSI_Keypad4, "4"), .init(kVK_ANSI_Keypad5, "5"),
-         .init(kVK_ANSI_Keypad6, "6"), .init(kVK_ANSI_KeypadPlus, "+")],
-        [.init(kVK_ANSI_Keypad1, "1"), .init(kVK_ANSI_Keypad2, "2"),
-         .init(kVK_ANSI_Keypad3, "3"), .init(kVK_ANSI_KeypadEnter, "Enter")],
-        [.init(kVK_ANSI_Keypad0, "0", width: 68), .init(kVK_ANSI_KeypadDecimal, ".")]
+        [.init(kVK_ANSI_KeypadClear, "Clear", width: 42), .init(kVK_ANSI_KeypadEquals, "="),
+         .init(kVK_ANSI_KeypadDivide, "/"), .init(kVK_ANSI_KeypadMultiply, "×", width: 42)],
+        [.init(kVK_ANSI_Keypad7, "7", width: 42), .init(kVK_ANSI_Keypad8, "8"),
+         .init(kVK_ANSI_Keypad9, "9"), .init(kVK_ANSI_KeypadMinus, "-", width: 42)],
+        [.init(kVK_ANSI_Keypad4, "4", width: 42), .init(kVK_ANSI_Keypad5, "5"),
+         .init(kVK_ANSI_Keypad6, "6"), .init(kVK_ANSI_KeypadPlus, "+", width: 42)],
+        [.init(kVK_ANSI_Keypad1, "1", width: 42), .init(kVK_ANSI_Keypad2, "2"),
+         .init(kVK_ANSI_Keypad3, "3"), .init(kVK_ANSI_KeypadEnter, "Enter", width: 42)],
+        [.init(kVK_ANSI_Keypad0, "0", width: 75), .init(kVK_ANSI_KeypadDecimal, ".")]
     ]
 
     static let modifiers: [(title: String, name: String, flags: CGEventFlags)] = [
@@ -153,6 +153,7 @@ struct ShortcutKeyboardSelection {
 @MainActor
 struct ShortcutKeyboardOverlay: ViewModifier {
     @Binding var shortcut: Binding<RecordedShortcut?>?
+    let colorMode: AppColorMode
 
     func body(content: Content) -> some View {
         content
@@ -164,8 +165,8 @@ struct ShortcutKeyboardOverlay: ViewModifier {
                         ZStack {
                             Color.black.opacity(0.24)
                                 .accessibilityHidden(true)
-                            ShortcutKeyboardPicker(shortcut: binding.wrappedValue,
-                                width: min(ShortcutKeyboardPicker.preferredWidth, max(1, geometry.size.width - 40)),
+                            ShortcutKeyboardPicker(shortcut: binding.wrappedValue, colorMode: colorMode,
+                                width: min(ShortcutKeyboardPicker.preferredWidth, max(1, geometry.size.width - 20)),
                                 height: ShortcutKeyboardPicker.height(visibleHeight: geometry.size.height),
                                 onCancel: { shortcut = nil }) { selection in
                                     binding.wrappedValue = selection
@@ -189,25 +190,28 @@ struct ShortcutKeyboardOverlay: ViewModifier {
 
 @MainActor
 struct ShortcutKeyboardPicker: View {
-    nonisolated static let preferredWidth: CGFloat = 560
+    nonisolated static let preferredWidth: CGFloat = 540
     nonisolated static let preferredHeight: CGFloat = 560
     static func height(visibleHeight: CGFloat?) -> CGFloat {
         guard let visibleHeight else { return preferredHeight }
         return min(preferredHeight, max(1, visibleHeight - 40))
     }
 
+    let colorMode: AppColorMode
     let width: CGFloat
     let height: CGFloat
     let onCancel: () -> Void
     let onConfirm: (RecordedShortcut) -> Void
     @State private var selection: ShortcutKeyboardSelection
-    private let keyGap: CGFloat = 4
+    @Environment(\.colorScheme) private var colorScheme
+    private let keyGap: CGFloat = 3
     private let sectionGap: CGFloat = 10
-    private let panelInset: CGFloat = 18
+    private let panelInset: CGFloat = 16
 
-    init(shortcut: RecordedShortcut?, width: CGFloat = Self.preferredWidth, height: CGFloat = Self.preferredHeight,
+    init(shortcut: RecordedShortcut?, colorMode: AppColorMode, width: CGFloat = Self.preferredWidth, height: CGFloat = Self.preferredHeight,
          onCancel: @escaping () -> Void,
          onConfirm: @escaping (RecordedShortcut) -> Void) {
+        self.colorMode = colorMode
         self.onCancel = onCancel
         self.width = width
         self.height = height
@@ -223,7 +227,7 @@ struct ShortcutKeyboardPicker: View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
                 Text("键盘选键").font(SettingsStyle.Typography.dialogTitle)
-                Text("点选一个主键或单独修饰键。键帽随当前键盘布局显示。").foregroundStyle(.secondary)
+                Text("选择一个主键，可搭配修饰键。也可单独使用一个修饰键。").foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, panelInset)
@@ -238,7 +242,7 @@ struct ShortcutKeyboardPicker: View {
                     keyboard.frame(minWidth: Self.preferredWidth)
                 }
                 .scrollBounceBehavior(.basedOnSize)
-                .scrollIndicators(.hidden)
+                .scrollIndicators(.automatic)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             Divider()
@@ -246,7 +250,7 @@ struct ShortcutKeyboardPicker: View {
         }
         .font(SettingsStyle.Typography.body)
         .frame(width: width, height: height)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(SettingsStyle.shortcutPopoverBackground(in: colorScheme))
     }
 
     private var keyboard: some View {
@@ -273,7 +277,7 @@ struct ShortcutKeyboardPicker: View {
             }
 
             VStack(alignment: .leading, spacing: keyGap) {
-                sectionTitle("单独修饰键（单独使用）")
+                sectionTitle("单独修饰键")
                 HStack(spacing: keyGap) {
                     ForEach(ShortcutRecordingSession.modifierKeys, id: \.code) { key in
                         let title = key.label.replacingOccurrences(of: "侧 ", with: " ")
@@ -282,7 +286,7 @@ struct ShortcutKeyboardPicker: View {
                             .replacingOccurrences(of: "Shift", with: "⇧")
                             .replacingOccurrences(of: "Control", with: "⌃")
                         keyButton(key.code == VirtualKey.function ? "Fn" : title,
-                                  name: key.label, width: 54, selected: selection.keyCode == key.code) {
+                                  name: key.label, width: 52, selected: selection.keyCode == key.code) {
                             selection.select(key.code)
                         }
                     }
@@ -302,7 +306,7 @@ struct ShortcutKeyboardPicker: View {
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
-                    .background(Color.accentColor.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
+                    .background(colorMode.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
                     .accessibilityLabel("当前选择")
                     .accessibilityValue(shortcut.label)
                     .help(shortcut.label)
@@ -312,7 +316,7 @@ struct ShortcutKeyboardPicker: View {
             Spacer()
             Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
             Button("使用快捷键") { if let shortcut = selection.shortcut { onConfirm(shortcut) } }
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(SettingsActionButtonStyle(tint: colorMode.actionTint))
                 .keyboardShortcut(.defaultAction)
                 .disabled(selection.shortcut == nil)
         }
@@ -355,11 +359,11 @@ struct ShortcutKeyboardPicker: View {
                 .minimumScaleFactor(0.8)
                 .padding(.horizontal, 3)
                 .frame(width: width, height: 25)
-                .background(selected ? Color.accentColor.opacity(0.19) : Color.primary.opacity(0.045),
+                .background(selected ? colorMode.selectionBackground : Color.primary.opacity(0.045),
                             in: RoundedRectangle(cornerRadius: 5))
                 .overlay {
                     RoundedRectangle(cornerRadius: 5)
-                        .strokeBorder(selected ? Color.accentColor : Color.primary.opacity(0.10))
+                        .strokeBorder(selected ? colorMode.tint : Color.primary.opacity(0.10))
                 }
                 .contentShape(RoundedRectangle(cornerRadius: 5))
         }

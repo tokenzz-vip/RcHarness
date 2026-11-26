@@ -545,8 +545,8 @@ final class MacrosEditorInteractionTests: XCTestCase {
             })
             let clip = list.contentView
             try click(NSPoint(x: clip.bounds.minX + 36,
-                              y: clip.isFlipped ? clip.bounds.minY + 30 + CGFloat(index) * 64
-                                                : clip.bounds.maxY - 30 - CGFloat(index) * 64), in: clip)
+                              y: clip.isFlipped ? clip.bounds.minY + 32 + CGFloat(index) * 52
+                                                : clip.bounds.maxY - 32 - CGFloat(index) * 52), in: clip)
         }
 
         func snapshot(_ name: String) throws {

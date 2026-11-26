@@ -13,11 +13,12 @@ struct PhrasesPage: View {
 
     var body: some View {
         HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
-            assignmentPanel.frame(width: 252)
+            assignmentPanel.frame(width: SettingsStyle.libraryWidth)
             phraseListPanel.frame(width: 232)
             phraseEditorPanel.frame(maxWidth: .infinity)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .accentColor(model.colorMode.tint)
         .onChange(of: model.phrases.map(\.id)) { _, _ in ensureSelection() }
     }
 
@@ -39,7 +40,7 @@ struct PhrasesPage: View {
                     .padding(SettingsStyle.compactControlPadding)
                     .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 }
-                Spacer(minLength: 24)
+                Spacer(minLength: SettingsStyle.Spacing.sections)
                 PhrasePadView(title: assignmentTitle, isAssigned: { input in
                     model.phraseAssignments[input] != nil
                 }, selectedInput: assignmentInput) { input in
@@ -49,7 +50,7 @@ struct PhrasesPage: View {
                          attachmentAnchor: .point(PhrasePadLayout.anchor(for: assignmentInput ?? .dpadUp)),
                          arrowEdge: .trailing) {
                     if let input = assignmentInput {
-                        PhraseAssignmentPicker(input: input, phrases: model.orderedPhrases,
+                        PhraseAssignmentPicker(input: input, colorMode: model.colorMode, phrases: model.orderedPhrases,
                                                selection: model.phraseAssignments[input]) { id in
                             model.phraseAssignments[input] = id
                             assignmentInput = nil
@@ -58,7 +59,7 @@ struct PhrasesPage: View {
                     }
                 }
                 .frame(maxWidth: .infinity)
-                Spacer(minLength: 24)
+                Spacer(minLength: SettingsStyle.Spacing.sections)
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
                     instructionRow("1.circle", title: "单击", detail: "输入内容 1")
                     instructionRow("2.circle", title: "双击", detail: "输入内容 2")
@@ -70,7 +71,7 @@ struct PhrasesPage: View {
                     RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
                         .strokeBorder(Color.primary.opacity(0.10))
                 }
-                Spacer(minLength: 24)
+                Spacer(minLength: SettingsStyle.Spacing.sections)
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
                     Divider()
                     Text("如何唤出").font(SettingsStyle.Typography.body.weight(.medium))
@@ -78,14 +79,13 @@ struct PhrasesPage: View {
                         .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                Spacer(minLength: 24)
+                Spacer(minLength: SettingsStyle.Spacing.sections)
                 Button {
                     model.page = .mapping
                 } label: {
                     Label("返回按键映射", systemImage: "arrow.left")
                 }
-                .buttonStyle(.link)
-                .font(SettingsStyle.Typography.body.weight(.medium))
+                .buttonStyle(secondaryButton)
             }
             .frame(maxHeight: .infinity)
         }
@@ -99,7 +99,7 @@ struct PhrasesPage: View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             Image(systemName: symbol)
                 .font(.system(size: 13, weight: .medium))
-                .foregroundStyle(Color.accentColor)
+                .foregroundStyle(model.colorMode.tint)
                 .frame(width: 18)
             Text(title).font(SettingsStyle.Typography.body.weight(.semibold))
             Text(detail).font(SettingsStyle.Typography.body.weight(.medium))
@@ -113,65 +113,96 @@ struct PhrasesPage: View {
     }
 
     private var phraseListPanel: some View {
-        SettingsPanel(contentPadding: EdgeInsets(top: SettingsStyle.panelPadding, leading: SettingsStyle.controlPadding,
-                                               bottom: SettingsStyle.Spacing.groups, trailing: SettingsStyle.controlPadding)) {
-            HStack(spacing: SettingsStyle.Spacing.inline) {
-                Image(systemName: "text.quote").foregroundStyle(.secondary)
-                Text("常用语库").font(SettingsStyle.Typography.panelTitle)
-                Spacer(minLength: 4)
-                Button {
-                    let phrase = SavedPhrase(title: "新常用语", text: "")
-                    model.phrases.append(phrase)
-                    selectedPhraseID = phrase.id
-                } label: {
-                    Label("新建", systemImage: "plus")
+        SettingsPanel(contentPadding: EdgeInsets()) {
+            VStack(spacing: 0) {
+                SettingsLibraryHeader(title: "常用语库") {
+                    Button {
+                        let phrase = SavedPhrase(title: "新常用语", text: "")
+                        model.phrases.append(phrase)
+                        selectedPhraseID = phrase.id
+                    } label: {
+                        Label("新建", systemImage: "plus")
+                    }
+                    .buttonStyle(secondaryButton)
                 }
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-            }
-            HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
-                Text("已绑定置顶，其余可拖动排序")
-                    .lineLimit(1)
-                Spacer(minLength: 0)
-                Text("\(model.phrases.count) 条")
-                    .monospacedDigit()
-                    .fixedSize()
-            }
-            .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
-            Divider()
-            if model.phrases.isEmpty {
-                VStack(spacing: SettingsStyle.Spacing.inline) {
-                    Image(systemName: "text.quote")
-                        .font(.system(size: 20, weight: .medium))
-                        .foregroundStyle(.tertiary)
-                    Text("还没有常用语")
-                        .font(SettingsStyle.Typography.body.weight(.medium))
-                    Text("点击“新建”开始添加")
-                        .font(SettingsStyle.Typography.caption)
-                        .foregroundStyle(.secondary)
+                HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
+                    Text("已绑定置顶，其余可拖动排序")
+                        .lineLimit(1)
+                    Spacer(minLength: 0)
+                    Text("\(model.phrases.count) 条")
+                        .monospacedDigit()
+                        .fixedSize()
                 }
-                    .multilineTextAlignment(.center)
-                    .frame(maxWidth: .infinity).padding(.vertical, 40)
-                Spacer(minLength: 0)
-            } else {
-                PhraseListView(model: model, selectedPhraseID: $selectedPhraseID)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .font(SettingsStyle.Typography.caption)
+                .foregroundStyle(.secondary)
+                .padding(.horizontal, SettingsStyle.panelPadding)
+                .padding(.bottom, SettingsStyle.Spacing.inline)
+                if !model.phrases.isEmpty {
+                    phraseReorderButtons
+                        .padding(.horizontal, SettingsStyle.panelPadding)
+                        .padding(.bottom, SettingsStyle.Spacing.controls)
+                }
+                Divider()
+                if model.phrases.isEmpty {
+                    SettingsEmpty(symbol: "text.bubble", title: "还没有常用语", detail: "点击“新建”开始添加。")
+                        .padding(.top, SettingsStyle.Spacing.sections)
+                    Spacer(minLength: 0)
+                } else {
+                    PhraseListView(model: model, selectedPhraseID: $selectedPhraseID)
+                        .frame(maxWidth: .infinity)
+                        .frame(minHeight: 0, maxHeight: .infinity)
+                        .padding(SettingsStyle.Spacing.inline)
+                }
             }
         }
     }
 
+    private var secondaryButton: SettingsActionButtonStyle {
+        SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false)
+    }
+
+    private var phraseReorderButtons: some View {
+        let phrases = model.unboundPhrases
+        let index = phrases.firstIndex { $0.id == selectedPhraseID }
+        let canMoveUp = index.map { $0 > 0 } ?? false
+        let canMoveDown = index.map { $0 + 1 < phrases.count } ?? false
+
+        return HStack(spacing: SettingsStyle.Spacing.inline) {
+            Button {
+                guard let index, canMoveUp else { return }
+                model.moveUnboundPhrases(fromOffsets: IndexSet(integer: index), toOffset: index - 1)
+            } label: {
+                Label("上移", systemImage: "arrow.up")
+            }
+            .disabled(!canMoveUp)
+            .accessibilityLabel("上移所选常用语")
+            Button {
+                guard let index, canMoveDown else { return }
+                model.moveUnboundPhrases(fromOffsets: IndexSet(integer: index), toOffset: index + 2)
+            } label: {
+                Label("下移", systemImage: "arrow.down")
+            }
+            .disabled(!canMoveDown)
+            .accessibilityLabel("下移所选常用语")
+            Spacer(minLength: 0)
+        }
+        .buttonStyle(secondaryButton)
+    }
+
     @ViewBuilder private var phraseEditorPanel: some View {
         if let phrase = selectedPhraseBinding {
-            SettingsPanel("常用语内容", symbol: "pencil") {
+            SettingsPanel {
                 HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
                     Text(phrase.wrappedValue.displayTitle)
-                        .font(SettingsStyle.Typography.body.weight(.medium))
+                        .font(SettingsStyle.Typography.dialogTitle)
+                        .accessibilityAddTraits(.isHeader)
                         .lineLimit(1)
-                    Text("·").foregroundStyle(.tertiary)
+                        .help(phrase.wrappedValue.displayTitle)
+                    Spacer(minLength: 0)
                     Text("修改后自动保存")
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(.secondary)
-                    Spacer(minLength: 0)
+                        .fixedSize()
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
@@ -182,6 +213,7 @@ struct PhrasesPage: View {
                                        titlePlaceholder: "内容2标题", textPlaceholder: "内容2正文")
                     }
                 }
+                .frame(minHeight: 0, maxHeight: .infinity)
                 Divider()
                 HStack {
                     Spacer()
@@ -195,7 +227,7 @@ struct PhrasesPage: View {
         } else {
             SettingsPanel("常用语内容", symbol: "pencil") {
                 Spacer(minLength: 0)
-                SettingsEmpty(symbol: "text.quote", title: "选择一条常用语", detail: "选择后可编辑内容1和内容2的标题及正文。")
+                SettingsEmpty(symbol: "text.bubble", title: "选择一条常用语", detail: "选择后可编辑两组标题和正文。")
                 Spacer(minLength: 0)
             }
         }
@@ -205,7 +237,8 @@ struct PhrasesPage: View {
                                 titlePlaceholder: String, textPlaceholder: String) -> some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
             HStack {
-                Text(heading).font(.system(size: 13, weight: .semibold))
+                Text(heading).font(SettingsStyle.Typography.body.weight(.semibold))
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 Button {
                     model.copy(text.wrappedValue)
@@ -214,25 +247,28 @@ struct PhrasesPage: View {
                     Label("复制", systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.borderless)
+                .tint(model.colorMode.tint)
                 .font(SettingsStyle.Typography.caption.weight(.medium))
+                .accessibilityLabel("复制\(heading)正文")
                 .disabled(text.wrappedValue.isEmpty)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("标题").font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
                 TextField(titlePlaceholder, text: title)
+                    .font(SettingsStyle.Typography.body)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(titlePlaceholder)
             }
             VStack(alignment: .leading, spacing: 6) {
                 Text("正文").font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
                 TextEditor(text: text)
-                    .font(.system(size: 13)).frame(height: 116).scrollContentBackground(.hidden)
+                    .font(SettingsStyle.Typography.body).frame(height: 116).scrollContentBackground(.hidden)
                     .padding(7)
                     .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                     .overlay { RoundedRectangle(cornerRadius: SettingsStyle.controlRadius).strokeBorder(Color.primary.opacity(0.12)) }
                     .overlay(alignment: .topLeading) {
                         if text.wrappedValue.isEmpty {
-                            Text(textPlaceholder).font(.system(size: 13)).foregroundStyle(.tertiary)
+                            Text(textPlaceholder).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                                 .padding(SettingsStyle.controlPadding).allowsHitTesting(false)
                         }
                     }

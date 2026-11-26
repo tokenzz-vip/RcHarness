@@ -20,9 +20,11 @@ scripts/build_app.sh .build/RcHarness.app
 
 ## 本机编译与安装
 
-- 用户要求编译或安装时，使用 `RC_HARNESS_LOCAL_SIGNING_IDENTITY` 指定的固定 Apple 证书；本机配置保存在 `~/.zshrc`。非交互命令未继承该变量时，通过 `zsh -ic` 加载后再构建。
-- 构建前确认变量非空、值不是 `-`，并与 `security find-identity -v -p codesigning` 中的有效身份匹配；不可用时停止并说明原因，不回退到 ad-hoc 签名。
-- 构建后验证应用及随包 HAL 驱动均使用该身份签名，并通过 `codesign --verify --deep --strict` 校验。
+每轮仓库文件修改完成后，在回复用户前自动执行以下编译和安装步骤。
+
+1. 使用 `RC_HARNESS_LOCAL_SIGNING_IDENTITY` 指定的固定 Apple 证书。非交互命令未继承该变量时，通过 `zsh -ic` 加载 `~/.zshrc`。确认变量非空、值不是 `-`，且与 `security find-identity -v -p codesigning` 列出的有效身份匹配。身份不可用时停止并报告原因。
+2. 运行 `scripts/build_app.sh .build/RcHarness.app`。核对应用及随包 HAL 驱动的签名证书均与固定证书一致，并分别执行 `codesign --verify --deep --strict`。
+3. 将通过校验的新应用包整体安装到 `/Applications/RcHarness.app`。替换前确认目标是 RcHarness（Bundle ID `vip.tokenzz.rcharness`），保留旧包直到已安装的新包通过 `codesign --verify --deep --strict`，并确认主程序与构建产物一致。安装或校验失败时保留构建产物、恢复旧包（若已移开），并报告失败步骤和系统错误。
 
 ## 约定
 

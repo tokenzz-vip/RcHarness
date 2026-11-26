@@ -12,15 +12,21 @@ struct RemoteDashboardView: View {
     @State private var newProfileName = ""
     @State private var renameProfileVisible = false
     @State private var renameProfileDraft = ""
+    @State private var renameProfileID: UUID?
+    @State private var revealGlobalButtons = false
 
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: SettingsStyle.sidebarWidth)
-            Color.primary.opacity(0.08).frame(width: 1)
+            SettingsStyle.workspaceDivider.frame(width: 1)
             VStack(spacing: 0) {
                 pageHeader
                 Divider()
-                if model.page == .mapping || model.page == .macros || model.page == .phrases {
+                if model.page == .connection {
+                    ConnectionPage(model: model, revealGlobalButtons: $revealGlobalButtons)
+                } else if model.page == .macros {
+                    pageContent
+                } else if [.mapping, .phrases, .profiles].contains(model.page) {
                     // These pages own their bounded scrolling regions.
                     pageContent
                         .padding(SettingsStyle.pagePadding)
@@ -46,17 +52,24 @@ struct RemoteDashboardView: View {
                     }
                     .id(model.page)
                 }
-                if model.page == .mapping { MappingFooter(model: model) }
+                if model.page == .mapping {
+                    MappingFooter(model: model) {
+                        revealGlobalButtons = true
+                        model.page = .connection
+                    }
+                }
                 if let deleted = model.deletionUndoStack.last {
                     DeletionUndoBar(model: model, deleted: deleted)
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
-            .background(Color(nsColor: .controlBackgroundColor))
+            .background(SettingsStyle.pageBackground)
             .ignoresSafeArea(.container, edges: .top)
         }
-        .frame(minWidth: SettingsStyle.minimumWindowSize.width, minHeight: SettingsStyle.minimumWindowSize.height)
-        .tint(.blue)
+        // NSWindow enforces the content minimum. A minimum here would apply
+        // inside the title bar's safe area and push the footer past the window.
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .background(SettingsStyle.pageBackground)
         .overlay(alignment: .topTrailing) {
             if let notice = model.actionNotices.first {
                 ActionNoticeBanner(notice: notice, count: model.actionNotices.count,
@@ -65,7 +78,7 @@ struct RemoteDashboardView: View {
                                    onRecovery: model.performNoticeRecovery,
                                    onCopy: { model.copy(notice.message) })
                     .id(notice.id)
-                    .padding(.top, 92)
+                    .padding(.top, SettingsStyle.pageHeaderHeight)
                     .padding(.trailing, SettingsStyle.pagePadding)
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                     .zIndex(10)
@@ -80,12 +93,6 @@ struct RemoteDashboardView: View {
                     Color.black.opacity(0.24)
                         .accessibilityHidden(true)
                     MappingEditorSheet(model: model, actionFilter: $actionFilter)
-                        .clipShape(RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
-                        .overlay {
-                            RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
-                                .strokeBorder(Color.primary.opacity(0.14))
-                                .allowsHitTesting(false)
-                        }
                         .shadow(color: .black.opacity(0.2), radius: 16, y: 6)
                 }
             }
@@ -111,10 +118,10 @@ struct RemoteDashboardView: View {
         .sheet(isPresented: $renameProfileVisible) {
             ProfileNameSheet(title: "重命名按键方案", symbol: "pencil", confirmTitle: "保存", name: $renameProfileDraft,
                              prefix: model.profileDisplayPrefix,
-                             validateName: { model.profileNameError($0, excluding: model.selectedProfileID) }) {
+                             validateName: { model.profileNameError($0, excluding: renameProfileID) }) {
                 renameProfileVisible = false
             } onConfirm: {
-                guard let id = model.selectedProfileID else { return }
+                guard let id = renameProfileID else { return }
                 if model.renameProfile(id, name: renameProfileDraft) { renameProfileVisible = false }
             }
         }
@@ -126,11 +133,24 @@ struct RemoteDashboardView: View {
         }
         .onChange(of: model.page) { _, page in
             model.editorVisible = false
+            if page == .mapping, model.macroBindingRequest != nil {
+                model.openMacroBindingEditor()
+            } else {
+                model.macroBindingRequest = nil
+            }
+            if page != .connection { revealGlobalButtons = false }
         }
+        .onChange(of: model.editorVisible) { _, visible in
+            if !visible { model.macroBindingRequest = nil }
+        }
+        .accentColor(model.colorMode.tint)
+        .tint(model.colorMode.actionTint)
     }
 
-    private func openRenameSheet() {
-        renameProfileDraft = model.activeProfileName
+    private func openRenameSheet(for id: UUID?) {
+        guard let profile = model.profiles.first(where: { $0.id == id }) else { return }
+        renameProfileID = profile.id
+        renameProfileDraft = profile.name
         renameProfileVisible = true
     }
 
@@ -145,17 +165,11 @@ struct RemoteDashboardView: View {
     }
 
     private func scrollToNoticeRecovery(using proxy: ScrollViewProxy) {
-        guard let request = model.noticeNavigationRequest else { return }
-        let anchor: String
-        switch request.action {
-        case .connection where model.page == .connection: anchor = ConnectionPage.audioSectionID
-        case .configuration where model.page == .about: anchor = AboutPage.configurationSectionID
-        default: return
-        }
-        let targetPage = model.page
+        guard model.page == .about, let request = model.noticeNavigationRequest,
+              request.action == .configuration else { return }
         DispatchQueue.main.async {
-            guard model.page == targetPage, model.noticeNavigationRequest?.id == request.id else { return }
-            proxy.scrollTo(anchor, anchor: .top)
+            guard model.page == .about, model.noticeNavigationRequest?.id == request.id else { return }
+            proxy.scrollTo(AboutPage.configurationSectionID, anchor: .top)
             model.finishNoticeNavigation(request.id)
         }
     }
@@ -181,7 +195,7 @@ struct RemoteDashboardView: View {
             navigationButton(.statistics).padding(.bottom, 10)
         }
         .frame(maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background((model.colorMode.sidebarBackground ?? SettingsStyle.pageBackground).ignoresSafeArea(.container, edges: .top))
     }
 
     private func navigationButton(_ page: SettingsPage) -> some View {
@@ -199,6 +213,7 @@ struct RemoteDashboardView: View {
                             .font(.system(size: 22, weight: .regular))
                     }
                 }.frame(width: 28, height: 28)
+                    .accessibilityHidden(true)
                 Text(page.shortTitle).font(.system(size: 12, weight: .medium)).frame(height: 16)
             }
             .frame(maxWidth: .infinity).frame(height: 72)
@@ -206,20 +221,18 @@ struct RemoteDashboardView: View {
         }
         .buttonStyle(.plain)
         .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.76))
-        .background(selected ? Color.accentColor.opacity(0.10) : .clear)
+        .background(selected ? model.colorMode.selectionBackground : .clear)
         .accessibilityLabel(page.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var pageHeader: some View {
         HStack(alignment: .center, spacing: SettingsStyle.Spacing.groups) {
-            HStack(alignment: .center, spacing: 28) {
-                Text(model.page.title).font(SettingsStyle.Typography.pageTitle)
-                if model.page != .statistics {
-                    mappingToggle
-                }
-            }
-            .fixedSize()
+            Text(model.page.title)
+                .font(SettingsStyle.Typography.pageTitle)
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize()
+            if model.page != .statistics { mappingToggle }
             Spacer(minLength: 8)
             if model.page == .statistics {
                 Picker("时间范围", selection: $statisticsRange) {
@@ -231,19 +244,36 @@ struct RemoteDashboardView: View {
                 Label("数据仅存本机", systemImage: "lock")
                     .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
             } else {
+                if model.operationMode == .mapping {
+                    operationModeBadge
+                }
                 deviceCard
             }
         }
-        .padding(.horizontal, SettingsStyle.pagePadding).padding(.vertical, 18)
+        .padding(.horizontal, SettingsStyle.pagePadding)
         .frame(height: SettingsStyle.pageHeaderHeight)
     }
 
+    private var operationModeBadge: some View {
+        let mouseMode = model.mouseModeEnabled
+        return Label(mouseMode ? "鼠标模式" : "按键模式", systemImage: mouseMode ? "cursorarrow" : "keyboard")
+            .font(SettingsStyle.Typography.caption.weight(.medium))
+            .foregroundStyle(mouseMode ? Color.accentColor : .secondary)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(mouseMode ? model.colorMode.selectionBackground : SettingsStyle.subtle,
+                        in: .rect(cornerRadius: SettingsStyle.controlRadius))
+            .fixedSize()
+    }
+
     private var mappingToggle: some View {
-        Toggle("启用遥控器映射", isOn: Binding(
+        Toggle("遥控器映射", isOn: Binding(
             get: { model.operationMode == .mapping },
             set: { _ in model.toggleMode() }
         ))
-        .toggleStyle(SettingsSwitchStyle()).controlSize(.small).font(SettingsStyle.Typography.body)
+        .toggleStyle(SettingsSwitchStyle(tint: model.colorMode.actionTint, showsFocusRing: false))
+        .controlSize(.small)
+        .font(SettingsStyle.Typography.body)
         .fixedSize()
         .help("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
         .accessibilityHint("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
@@ -261,13 +291,13 @@ struct RemoteDashboardView: View {
 
     private var deviceCardLabel: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
-            Image(systemName: "appletvremote.gen4.fill").font(.system(size: 24)).foregroundStyle(.secondary)
-            VStack(alignment: .leading, spacing: 5) {
+            Image(systemName: "appletvremote.gen4").font(.system(size: 20)).foregroundStyle(.secondary)
+            VStack(alignment: .leading, spacing: 3) {
                 Text(model.remoteProfile.shortName).font(SettingsStyle.Typography.body.weight(.semibold))
                 HStack(spacing: 6) {
                     Circle().fill(model.isConnected ? .green : .secondary).frame(width: 6, height: 6)
+                        .accessibilityHidden(true)
                     Text(model.isConnected ? "已连接" : "未连接")
-                        .foregroundStyle(model.isConnected ? Color.green : Color.secondary)
                     if model.isConnected, let battery = model.batteryLevel {
                         Image(systemName: batterySymbol(for: battery))
                         Text("\(Int(battery * 100))%")
@@ -280,27 +310,27 @@ struct RemoteDashboardView: View {
                 .padding(.leading, SettingsStyle.controlPadding)
         }
         .foregroundStyle(.primary)
-        .padding(SettingsStyle.controlPadding)
+        .padding(.horizontal, SettingsStyle.controlPadding)
+        .padding(.vertical, 6)
         .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
-        .overlay { RoundedRectangle(cornerRadius: SettingsStyle.controlRadius).strokeBorder(Color.primary.opacity(0.1)) }
         .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
     }
 
     @ViewBuilder private var pageContent: some View {
         switch model.page {
-        case .mapping: MappingPage(model: model, onRenameProfile: openRenameSheet)
+        case .mapping: MappingPage(model: model, onRenameProfile: { openRenameSheet(for: model.selectedProfileID) })
         case .harness: HarnessSettingsView(model: model)
-        case .connection: ConnectionPage(model: model)
+        case .connection: EmptyView()
         case .macros: MacrosPage(model: model, actionFilter: $actionFilter)
         case .profiles:
-            ProfilesPage(model: model) {
+            ProfilesPage(model: model, onRename: { openRenameSheet(for: $0) }) {
                 newProfileName = ""
                 newProfileVisible = true
             } onDuplicate: { id in
-                guard model.duplicateProfile(id) != nil else { return }
+                guard let copyID = model.duplicateProfile(id) else { return }
                 model.page = .mapping
                 // Present after the page switch so the sheet attaches to the new page.
-                DispatchQueue.main.async { openRenameSheet() }
+                DispatchQueue.main.async { openRenameSheet(for: copyID) }
             }
         case .phrases: PhrasesPage(model: model)
         case .about: AboutPage(model: model)

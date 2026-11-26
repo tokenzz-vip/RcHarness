@@ -220,7 +220,7 @@ final class MacroTagFilterTests: XCTestCase {
             let category = filter == .system ? "system" : filter == .custom ? "custom" : "all"
             try capturePopup(popup, filename: "mapping-action-\(category)-window.png")
 
-            // Disabled stays first, including when the current action is outside the category.
+            // The unset entry stays first, including when the current action is outside the category.
             let currentRow = filter == .system ? 1 : 2
             try click(NSPoint(x: 90, y: CGFloat(18 + currentRow * 28)), in: content, window: popup)
             await flushUI()
@@ -243,13 +243,28 @@ final class MacroTagFilterTests: XCTestCase {
             try click(NSPoint(x: 90, y: 18), in: XCTUnwrap(reset.contentView), window: reset)
             await flushUI()
             XCTAssertFalse(reset.isVisible)
+            XCTAssertEqual(button.accessibilityValue() as? String, "未设置")
+            button.performClick(nil)
+            await flushUI()
+            let replacement = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !existing.contains($0.windowNumber) })
+            try click(NSPoint(x: 90, y: 46), in: XCTUnwrap(replacement.contentView), window: replacement)
+            await flushUI()
+            XCTAssertFalse(replacement.isVisible)
+            XCTAssertNotEqual(button.accessibilityValue() as? String, "未设置")
+            try click(NSPoint(x: 54, y: host.bounds.height - 26), in: host, window: window)
+            await flushUI()
+            XCTAssertEqual(button.accessibilityValue() as? String, "未设置")
             XCTAssertEqual(model.effectiveMapping[.buttonY, .long], original)
+            let originalSingle = model.effectiveMapping[.buttonY, .single]
+            let originalDouble = model.effectiveMapping[.buttonY, .double]
             try clickEditorButton("mapping-editor-save", in: host)
             await flushUI()
             XCTAssertFalse(model.editorVisible)
             XCTAssertEqual(model.effectiveMapping[.buttonY, .long].action, .disabled,
-                           "Save commits the draft; Disabled is the first option in every category")
+                           "Save commits the cleared draft")
             XCTAssertNil(model.effectiveMapping[.buttonY, .long].applicationPath)
+            XCTAssertEqual(model.effectiveMapping[.buttonY, .single], originalSingle)
+            XCTAssertEqual(model.effectiveMapping[.buttonY, .double], originalDouble)
             XCTAssertEqual(RemoteDashboardModel(mapping: .defaults, defaults: defaults)
                 .effectiveMapping[.buttonY, .long].action, .disabled)
         }

@@ -10,19 +10,25 @@ struct HarnessSettingsView: View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
             SettingsPanel {
                 HStack(spacing: SettingsStyle.Spacing.inline) {
-                    HarnessIcon(size: 15).foregroundStyle(.secondary)
+                    HarnessIcon(size: 15).foregroundStyle(.secondary).accessibilityHidden(true)
                     Text("应用 Harness").font(SettingsStyle.Typography.panelTitle)
+                        .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 12)
                     Button {
                         addApplication()
                     } label: {
                         Label("添加应用", systemImage: "plus")
                     }
-                    .buttonStyle(.bordered)
-                    .controlSize(.regular)
+                    .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
                 }
-                Text("当前遥控器：\(model.remoteProfile.shortName)。每个 Harness 可为不同遥控器分别绑定方案，同一方案可绑定多个 Harness。")
+                Text("当前遥控器：\(model.remoteProfile.shortName)。应用成为前台时自动使用其绑定方案，同一方案可绑定多个 Harness。")
                     .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                if model.harnesses.isEmpty {
+                    SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "为应用创建 Harness",
+                                  detail: "选择应用，为当前遥控器绑定专用按键方案。")
+                    Button("选择一个应用…", action: addApplication)
+                        .frame(maxWidth: .infinity)
+                }
                 ForEach(model.harnesses) { harness in
                     Divider()
                     applicationRow(harness)
@@ -32,6 +38,7 @@ struct HarnessSettingsView: View {
                 .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .tint(model.colorMode.tint)
         .onAppear(perform: refreshApplications)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in refreshApplications() }
@@ -67,12 +74,18 @@ struct HarnessSettingsView: View {
                         HStack(spacing: SettingsStyle.Spacing.inline) {
                             Text(harness.name).font(.system(size: 14, weight: .semibold)).lineLimit(1)
                             // Reserve the badge's space so foreground changes never resize a row.
-                            SettingsStatus(title: "当前", color: .accentColor)
+                            Text("当前")
+                                .font(SettingsStyle.Typography.caption.weight(.medium))
+                                .foregroundStyle(model.colorMode.tint)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(model.colorMode.selectionBackground, in: Capsule())
                                 .opacity(model.selectedHarnessID == harness.id ? 1 : 0)
                                 .accessibilityHidden(model.selectedHarnessID != harness.id)
                         }
                         HStack(spacing: 5) {
                             Circle().fill(harness.isEnabled && running ? Color.green : Color.secondary).frame(width: 5, height: 5)
+                                .accessibilityHidden(true)
                             Text(status)
                             if harness.isBuiltIn { Text("· 内置") }
                         }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
@@ -81,6 +94,8 @@ struct HarnessSettingsView: View {
             }
             .buttonStyle(.plain)
             .disabled(!harness.isEnabled || harness.profileID == nil)
+            .help("切换到\(harness.name)绑定的按键方案")
+            .accessibilityAddTraits(model.selectedHarnessID == harness.id ? .isSelected : [])
             Spacer(minLength: 12)
             Picker("按键方案", selection: Binding(
                 get: { model.harnesses.first(where: { $0.id == harness.id })?.profileID },
@@ -93,6 +108,7 @@ struct HarnessSettingsView: View {
                 }
             }
             .labelsHidden().frame(width: 190)
+            .tint(model.colorMode.actionTint)
             .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
             Button("编辑方案") {
                 model.editHarnessProfile(harness.id)
@@ -102,7 +118,7 @@ struct HarnessSettingsView: View {
                 get: { model.harnesses.first(where: { $0.id == harness.id })?.isEnabled ?? false },
                 set: { model.setHarnessEnabled(harness.id, enabled: $0) }
             ))
-            .labelsHidden().toggleStyle(SettingsSwitchStyle()).controlSize(.small)
+            .labelsHidden().toggleStyle(SettingsSwitchStyle(tint: model.colorMode.actionTint)).controlSize(.small)
             .help("启用 \(harness.name) Harness")
             Menu {
                 Button("打开应用") { if let url { NSWorkspace.shared.open(url) } }.disabled(url == nil)
@@ -128,7 +144,6 @@ struct HarnessSettingsView: View {
             Image(systemName: "app.dashed")
                 .font(.system(size: 24)).foregroundStyle(.secondary)
                 .frame(width: 40, height: 40)
-                .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 .accessibilityHidden(true)
         }
     }

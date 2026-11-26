@@ -100,7 +100,7 @@ struct StatisticsPage: View {
         return SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.inline) {
                 Image(systemName: voice ? "waveform" : "circle.dotted")
-                    .foregroundStyle(voice ? Color.orange : .blue)
+                    .foregroundStyle(voice ? Color.orange : .accentColor)
                 Text(voice ? "语音时长" : "按键次数").font(SettingsStyle.Typography.panelTitle)
                 Spacer(minLength: 8)
                 Text(summary.chartResolution.title).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
@@ -118,7 +118,7 @@ struct StatisticsPage: View {
     private func chart(_ days: [UsageDay], resolution: UsageChartResolution, voice: Bool) -> some View {
         Chart(days) { day in
             BarMark(x: .value("日期", day.date, unit: resolution.component), y: .value(voice ? "秒" : "次", voice ? day.voiceSeconds : Double(day.count)), width: .ratio(0.55))
-                .foregroundStyle(voice ? Color.orange : Color.blue).cornerRadius(4)
+                .foregroundStyle(voice ? Color.orange : Color.accentColor).cornerRadius(4)
                 .annotation(position: .top, spacing: 4) {
                     if days.count <= 14 {
                         Text(voice ? "\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1))))秒" : "\(day.count)")

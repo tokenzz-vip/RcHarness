@@ -6,6 +6,61 @@ import ObjectiveC
 
 @MainActor
 final class PhraseDraggingTests: XCTestCase {
+    func testNewPhraseScrollsIntoViewAndCanBeMovedFromTheLibraryToolbar() async throws {
+        let suite = "RcHarness.PhraseLibraryToolbar." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        model.phrases = (0..<40).map { SavedPhrase(title: "条目\($0)", text: "正文") }
+        let bound = try XCTUnwrap(model.phrases.first)
+        model.phraseAssignments = PhraseAssignments()
+        model.phraseAssignments[.dpadUp] = bound.id
+        let host = NSHostingView(rootView: PhrasesPage(model: model))
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 870, height: 655),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        host.layoutSubtreeIfNeeded()
+        await flushUI()
+
+        let table = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSTableView }.first)
+        let list = try XCTUnwrap(table.enclosingScrollView)
+        let listFrame = list.convert(list.bounds, to: host)
+        let libraryLeft = SettingsStyle.libraryWidth + SettingsStyle.Spacing.groups
+        let toolbarY = host.isFlipped ? listFrame.minY - 35 : listFrame.maxY + 35
+        let up = NSPoint(x: libraryLeft + 40, y: toolbarY)
+        let down = NSPoint(x: libraryLeft + 116, y: toolbarY)
+        let originalOrder = model.orderedPhrases.map(\.id)
+        try clickInTestWindow(down, in: host)
+        XCTAssertEqual(model.orderedPhrases.map(\.id), originalOrder)
+
+        let headerY = host.isFlipped ? 24 : host.bounds.height - 24
+        try clickInTestWindow(NSPoint(x: libraryLeft + 180, y: headerY), in: host)
+        await flushUI()
+        host.layoutSubtreeIfNeeded()
+        XCTAssertEqual(model.phrases.count, 41)
+        let created = try XCTUnwrap(model.phrases.last)
+        let title = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSTextField }.first {
+            $0.placeholderString == "内容1标题"
+        })
+        XCTAssertEqual(title.stringValue, created.displayTitle)
+        XCTAssertEqual(table.selectedRow, 40)
+        XCTAssertTrue(table.visibleRect.contains(table.rect(ofRow: 40)))
+        XCTAssertEqual(list.convert(list.bounds, to: host), listFrame)
+
+        try clickInTestWindow(up, in: host)
+        await flushUI()
+        XCTAssertEqual(model.orderedPhrases[39].id, created.id)
+        XCTAssertEqual(table.selectedRow, 39)
+        XCTAssertEqual(model.orderedPhrases.first?.id, bound.id)
+        try clickInTestWindow(down, in: host)
+        await flushUI()
+        XCTAssertEqual(model.orderedPhrases.last?.id, created.id)
+        XCTAssertEqual(table.selectedRow, 40)
+    }
+
     func testHandlePrecedesTitleAndBoundRowsCannotStartDragging() throws {
         try withList { model, table in
             model.phraseAssignments[.dpadUp] = model.phrases[1].id
