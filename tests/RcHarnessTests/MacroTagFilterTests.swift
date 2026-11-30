@@ -116,6 +116,8 @@ final class MacroTagFilterTests: XCTestCase {
         let host = NSHostingView(rootView: MappingEditorSheet(model: model, actionFilter: .constant(.all)).id(UUID()))
         window.contentView = host
         window.center()
+        let screen = try XCTUnwrap(window.screen).visibleFrame
+        window.setFrameTopLeftPoint(NSPoint(x: window.frame.minX, y: screen.maxY))
         window.makeKeyAndOrderFront(nil)
         defer { window.close() }
         host.layoutSubtreeIfNeeded()
@@ -168,9 +170,14 @@ final class MacroTagFilterTests: XCTestCase {
         let lastMacroButton = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSButton }.first {
             $0.identifier?.rawValue == "macro-reference-picker"
         })
+        let lastAnchor = window.convertToScreen(lastMacroButton.convert(lastMacroButton.bounds, to: nil))
+        let windowOffset = screen.minY + 300 - lastAnchor.minY
+        window.setFrameOrigin(NSPoint(x: window.frame.minX, y: window.frame.minY + windowOffset))
         lastMacroButton.performClick(nil)
         await flushUI()
         let reopened = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !existing.contains($0.windowNumber) })
+        XCTAssertGreaterThanOrEqual(reopened.frame.minY, lastAnchor.maxY + windowOffset - 2,
+                                    "The list must open above the picker when there is more room there")
         let reopenedContent = try XCTUnwrap(reopened.contentView)
         try click(NSPoint(x: 90, y: reopenedContent.bounds.height - 18), in: reopenedContent, window: reopened)
         await flushUI()

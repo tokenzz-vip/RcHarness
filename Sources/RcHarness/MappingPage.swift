@@ -728,51 +728,61 @@ struct MappingEditorSheet: View {
 }
 
 private struct MappingConnectors: View {
+    private struct Connector: Identifiable {
+        let id: ControllerInput
+        let path: Path
+    }
+
     @Environment(\.colorScheme) private var colorScheme
     let layout: MappingLayout
     let emphasizedInputs: Set<ControllerInput>
     let pressedInputs: Set<ControllerInput>
 
     var body: some View {
-        Canvas { context, _ in
-            let markers = RemoteArtworkView.connectorPositions(for: layout.profile.artwork)
-            let column = layout.cardColumnWidth
-            let artworkLeft = column + (layout.centerColumnWidth - layout.remoteWidth) / 2
-            let columns = [layout.leftInputs, layout.rightInputs]
-
-            // Draw the selected or pressed connectors over the idle guides.
-            for emphasized in [false, true] {
-                for (side, inputs) in columns.enumerated() {
-                    let fromLeft = side == 0
-                    let direction: CGFloat = fromLeft ? 1 : -1
-                    for (index, input) in inputs.enumerated() {
-                        guard emphasizedInputs.contains(input) == emphasized, let marker = markers[input] else { continue }
-                        let start = CGPoint(x: fromLeft ? column + 2 : column + layout.centerColumnWidth - 2,
-                                            y: layout.rowCenter(index))
-                        let end = CGPoint(x: artworkLeft + marker.x * layout.remoteWidth,
-                                          y: layout.remoteTop + marker.y * layout.remoteHeight)
-                        let entry = CGPoint(x: fromLeft ? artworkLeft : artworkLeft + layout.remoteWidth, y: end.y)
-                        let lane = entry.x - direction * 12
-                        let color = emphasized ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.12)
-                        let width: CGFloat = pressedInputs.contains(input) ? 2 : emphasized ? 1.5 : 1
-                        var path = Path()
-                        path.move(to: start)
-                        path.addCurve(to: entry, control1: CGPoint(x: lane, y: start.y),
-                                      control2: CGPoint(x: lane, y: entry.y))
-                        if emphasized {
-                            path.addLine(to: end)
-                            path.move(to: CGPoint(x: end.x - direction * 4, y: end.y - 2.5))
-                            path.addLine(to: end)
-                            path.addLine(to: CGPoint(x: end.x - direction * 4, y: end.y + 2.5))
-                        }
-                        context.stroke(path, with: .color(color),
-                                       style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
-                    }
-                }
+        // Stroked Paths avoid the Canvas renderer, which can abort on an Intel VM.
+        ZStack {
+            ForEach(connectors) { connector in
+                let emphasized = emphasizedInputs.contains(connector.id)
+                let color = emphasized ? Color.accentColor : Color.primary.opacity(colorScheme == .dark ? 0.20 : 0.12)
+                let width: CGFloat = pressedInputs.contains(connector.id) ? 2 : emphasized ? 1.5 : 1
+                connector.path
+                    .stroke(color, style: StrokeStyle(lineWidth: width, lineCap: .round, lineJoin: .round))
+                    .zIndex(emphasized ? 1 : 0)
             }
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
+    }
+
+    private var connectors: [Connector] {
+        let markers = RemoteArtworkView.connectorPositions(for: layout.profile.artwork)
+        let column = layout.cardColumnWidth
+        let artworkLeft = column + (layout.centerColumnWidth - layout.remoteWidth) / 2
+        return [layout.leftInputs, layout.rightInputs].enumerated().flatMap { side, inputs in
+            let fromLeft = side == 0
+            let direction: CGFloat = fromLeft ? 1 : -1
+            return inputs.enumerated().compactMap { index, input -> Connector? in
+                guard let marker = markers[input] else { return nil }
+                let start = CGPoint(x: fromLeft ? column + 2 : column + layout.centerColumnWidth - 2,
+                                    y: layout.rowCenter(index))
+                let end = CGPoint(x: artworkLeft + marker.x * layout.remoteWidth,
+                                  y: layout.remoteTop + marker.y * layout.remoteHeight)
+                let entry = CGPoint(x: fromLeft ? artworkLeft : artworkLeft + layout.remoteWidth, y: end.y)
+                let lane = entry.x - direction * 12
+                var path = Path()
+                path.move(to: start)
+                path.addCurve(to: entry, control1: CGPoint(x: lane, y: start.y),
+                              control2: CGPoint(x: lane, y: entry.y))
+                if emphasizedInputs.contains(input) {
+                    path.addLine(to: end)
+                    path.move(to: CGPoint(x: end.x - direction * 4, y: end.y - 2.5))
+                    path.addLine(to: end)
+                    path.addLine(to: CGPoint(x: end.x - direction * 4, y: end.y + 2.5))
+                }
+                return Connector(id: input, path: path)
+            }
+        }
     }
 }
 
