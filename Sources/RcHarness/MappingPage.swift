@@ -69,6 +69,7 @@ struct MappingPage: View {
     let onRenameProfile: () -> Void
 
     var body: some View {
+        let canRename = model.selectedProfileID.map { model.canRenameProfile($0) } ?? false
         VStack(spacing: SettingsStyle.Spacing.controls) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 Picker("编辑方案", selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
@@ -80,14 +81,13 @@ struct MappingPage: View {
                 .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
                 Button(action: onRenameProfile) { Image(systemName: "pencil") }
                     .accessibilityLabel("重命名当前按键方案")
-                    .help(model.selectedProfileID == SavedKeyProfile.defaultID
-                          ? "默认方案不能重命名" : "重命名当前按键方案")
-                    .disabled(model.selectedProfileID == nil || model.selectedProfileID == SavedKeyProfile.defaultID)
+                    .help("重命名当前按键方案")
+                    .disabled(!canRename)
                 Divider().frame(height: 20)
                 let enabled = model.operationMode == .mapping
                 Label(enabled ? "当前生效" : "映射已暂停",
                       systemImage: enabled ? "checkmark.circle.fill" : "pause.circle")
-                    .font(SettingsStyle.Typography.body.weight(.medium))
+                    .font(SettingsStyle.Typography.body.weight(.semibold))
                     .help(enabled ? model.activeMappingName : "遥控器按原生方式工作")
                     .foregroundStyle(enabled ? model.colorMode.tint : .secondary)
                     .fixedSize()
@@ -236,7 +236,7 @@ struct MappingCanvas: View {
         let pressed = live.pressedInputs.contains(input)
         let emphasized = emphasizedInputs.contains(input)
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-        let background = emphasized ? Color.accentColor.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.panelBackground
+        let background = emphasized ? Color.accentColor.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.panelBackground(in: colorScheme)
         let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider
         return Group {
             if input == .options {
@@ -260,7 +260,7 @@ struct MappingCanvas: View {
 
     private var globalButtonScopeLabel: some View {
         Text("全局")
-            .font(SettingsStyle.Typography.caption)
+            .font(SettingsStyle.Typography.small.weight(.medium))
             .foregroundStyle(Color.accentColor)
             .accessibilityHidden(true)
     }
@@ -330,7 +330,12 @@ struct MappingCanvas: View {
         let mapping = model.effectiveMapping[input, trigger]
         let focus = TriggerFocus(input: input, trigger: trigger)
         let title = model.mappingTitle(mapping)
-        let allowsExtraLine = height >= 62
+        // Trigger cells have ~41 pt of vertical space at max card height (68 pt).
+        // Three lines (trigger label + action name + detail) need ~49 pt and overflow.
+        // Two-line action names also need ~50 pt and overflow in the same space.
+        // Allow both only when cards are genuinely tall enough (> 75 pt), which
+        // doesn't occur at current layout constants; detail remains accessible via tooltip.
+        let allowsExtraLine = height >= 76
         let detail = allowsExtraLine ? cardDetail(mapping.action) : nil
         let label = VStack(alignment: .leading, spacing: 2) {
             Text(trigger.title)
@@ -358,7 +363,13 @@ struct MappingCanvas: View {
         .font(SettingsStyle.Typography.caption)
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-        .contentShape(.rect(cornerRadius: 4))
+        .contentShape(.rect(cornerRadius: SettingsStyle.itemRadius))
+        .background(
+            // Subtle hover tint on empty slots so they feel clickable
+            mapping.action == .disabled && !readOnly
+                ? SettingsStyle.buttonBackground.opacity(0)   // placeholder; actual hover handled by MappingTriggerButtonStyle
+                : Color.clear
+        )
 
         return Group {
             if readOnly {
@@ -519,16 +530,12 @@ struct MappingFooter: View {
 
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
-            Button("连接与语音") { model.page = .connection }
             if !model.accessibilityGranted {
                 Button("授权辅助功能") { model.openPermissions() }
             }
             Spacer(minLength: SettingsStyle.Spacing.inline)
             Button("设置全局按键", action: onGlobalButtons)
-            Button("常用语") { model.page = .phrases }
-                .help("管理常用语和方向键分配")
-            Button("管理方案") { model.page = .profiles }
-            Button("恢复默认…") { SettingsDialogs.resetMapping(model) }
+            Button("恢复默认…", role: .destructive) { SettingsDialogs.resetMapping(model) }
                 .help("恢复当前方案的默认映射")
         }
         .buttonStyle(MappingToolbarButtonStyle())

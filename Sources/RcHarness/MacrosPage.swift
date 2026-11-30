@@ -178,9 +178,14 @@ struct MacrosPage: View {
                 TextField("组合动作名称", text: $macroNameDraft)
                     .textFieldStyle(.roundedBorder)
                     .onSubmit { saveName(macro.id) }
-                Button("保存名称") { saveName(macro.id) }
-                    .disabled(nameError != nil || macroNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) == macro.name)
+                // Only show save when name actually changed and is valid
+                if nameError == nil && macroNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) != macro.name {
+                    Button("保存名称") { saveName(macro.id) }
+                        .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
+                        .transition(.opacity)
+                }
             }
+            .animation(.easeInOut(duration: 0.15), value: macroNameDraft == macro.name)
             if let nameError {
                 Text(nameError).font(.caption).foregroundStyle(.red)
             }
@@ -257,14 +262,18 @@ struct MacrosPage: View {
                     model.requestDeletion(.macro(macro.id))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.red)
+                .foregroundStyle(.red.opacity(0.75))
+                .font(SettingsStyle.Typography.caption)
                 Spacer()
-                Button("绑定到遥控器") {
+                Button {
                     actionFilter = .custom
                     model.requestMacroBinding(macro.id)
+                } label: {
+                    Label("绑定到遥控器", systemImage: "appletvremote.gen4")
                 }
                 .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
                 .disabled(macro.steps.isEmpty)
+                .help(macro.steps.isEmpty ? "请先添加至少一个步骤" : "把此动作绑定到遥控器按键")
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)

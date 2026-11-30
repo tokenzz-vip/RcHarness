@@ -137,10 +137,12 @@ struct PhrasesPage: View {
                 .foregroundStyle(.secondary)
                 .padding(.horizontal, SettingsStyle.panelPadding)
                 .padding(.bottom, SettingsStyle.Spacing.inline)
-                if !model.phrases.isEmpty {
+                // Only show move buttons when a selection exists
+                if !model.phrases.isEmpty, selectedPhraseID != nil {
                     phraseReorderButtons
                         .padding(.horizontal, SettingsStyle.panelPadding)
                         .padding(.bottom, SettingsStyle.Spacing.controls)
+                        .transition(.opacity)
                 }
                 Divider()
                 if model.phrases.isEmpty {
@@ -221,6 +223,7 @@ struct PhrasesPage: View {
                         guard let id = selectedPhraseID else { return }
                         model.requestDeletion(.phrase(id))
                     }.controlSize(.small)
+                    .foregroundStyle(.red.opacity(0.75))
                 }
             }
             .id(selectedPhraseID)

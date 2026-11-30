@@ -6,19 +6,19 @@ struct NormalizedKeyProfiles {
     var profiles: [SavedKeyProfile]
     var harnesses: [HarnessConfiguration]
     var selectedHarnessID: String?
+    let defaultProfileID: UUID
 
     init(profiles initialProfiles: [SavedKeyProfile], harnesses initialHarnesses: [HarnessConfiguration],
          selectedHarnessID initialHarnessID: String?, macros: [SavedMacro],
-         migrateLegacy: Bool, defaultMapping: RemoteMapping, remoteProfile: RemoteProfile) {
+         migrateLegacy: Bool, defaultMapping: RemoteMapping, remoteProfile: RemoteProfile,
+         defaultProfileID savedDefaultID: UUID?) {
         profiles = initialProfiles
         harnesses = initialHarnesses
         selectedHarnessID = initialHarnessID
         var profileIDs = Set<UUID>()
         profiles = profiles.filter { profileIDs.insert($0.id).inserted }
-        if let index = profiles.firstIndex(where: { $0.id == SavedKeyProfile.defaultID }) {
-            let fallback = profiles.remove(at: index)
-            profiles.insert(fallback, at: 0)
-        } else {
+        defaultProfileID = savedDefaultID.flatMap { profileIDs.contains($0) ? $0 : nil } ?? SavedKeyProfile.defaultID
+        if !profileIDs.contains(defaultProfileID) {
             profiles.insert(SavedKeyProfile(id: SavedKeyProfile.defaultID, name: "默认方案", mapping: defaultMapping), at: 0)
         }
         if let selected = harnesses.first(where: { $0.id == selectedHarnessID }) {

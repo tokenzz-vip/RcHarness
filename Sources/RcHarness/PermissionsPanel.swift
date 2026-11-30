@@ -38,11 +38,16 @@ struct PermissionsPanel: View {
         let buttonWidth: CGFloat = 84
         let titleForStatus = required ? (granted ? "已授权" : "待授权") : "无需授权"
         let color: Color = required ? permissionInk(granted: granted) : .secondary
+        // Only the first un-granted required permission gets the prominent button style.
+        let isNextToGrant = required && !granted
         return SettingsPreference(symbol: symbol, title: title, detail: detail) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 SettingsStatus(title: titleForStatus, color: color)
                 if required {
                     Button(granted ? "系统设置" : "前往授权", action: action)
+                        .buttonStyle(isNextToGrant
+                            ? SettingsActionButtonStyle(tint: .orange, prominent: true)
+                            : SettingsActionButtonStyle(tint: .secondary, prominent: false))
                         .frame(width: buttonWidth)
                         .accessibilityLabel(granted ? "打开\(title)系统设置" : "授权\(title)")
                 } else {

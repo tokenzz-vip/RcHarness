@@ -137,7 +137,7 @@ struct DeletedConfigurationObject: Identifiable {
     enum Value {
         case phrase(SavedPhrase, assignments: [ControllerInput])
         case macro(SavedMacro)
-        case profile(SavedKeyProfile, remoteID: String, wasSelected: Bool)
+        case profile(SavedKeyProfile, remoteID: String, fallbackSelectionID: UUID?)
     }
     let id = UUID()
     let value: Value
@@ -219,12 +219,13 @@ extension RemoteDashboardModel {
             guard remoteID == remoteProfile.id, canDeleteProfile(id),
                   var configuration = backup.remoteKeyConfigurations?[remoteID],
                   let index = configuration.profiles.firstIndex(where: { $0.id == id }) else { return false }
+            let fallbackSelectionID = configuration.selectedProfileID == id ? defaultProfileID : nil
             deleted = DeletedConfigurationObject(value: .profile(configuration.profiles[index], remoteID: remoteID,
-                wasSelected: configuration.selectedProfileID == id),
+                fallbackSelectionID: fallbackSelectionID),
                 position: DeletedPosition(index: index, ids: configuration.profiles.map(\.id)))
             configuration.profiles.remove(at: index)
-            if configuration.selectedProfileID == id {
-                configuration.selectedProfileID = SavedKeyProfile.defaultID
+            if let fallbackSelectionID {
+                configuration.selectedProfileID = fallbackSelectionID
                 configuration.selectedHarnessID = nil
             }
             backup.remoteKeyConfigurations?[remoteID] = configuration
@@ -263,7 +264,7 @@ extension RemoteDashboardModel {
             }
             macro.tagIDs.formIntersection(macroTags.map(\.id))
             backup.macros.insert(macro, at: deleted.position.insertionIndex(in: backup.macros.map(\.id)))
-        case .profile(let profile, let remoteID, let wasSelected):
+        case .profile(let profile, let remoteID, let fallbackSelectionID):
             guard var configuration = backup.remoteKeyConfigurations?[remoteID] else {
                 postNotice("无法撤销：原遥控器配置已不存在。", level: .error, source: .configurationDeletion)
                 return
@@ -274,7 +275,7 @@ extension RemoteDashboardModel {
             }
             configuration.profiles.insert(profile, at: deleted.position.insertionIndex(in: configuration.profiles.map(\.id)))
             // Restore a fallback selection only; keep a later explicit choice intact.
-            if wasSelected, configuration.selectedProfileID == SavedKeyProfile.defaultID, configuration.selectedHarnessID == nil {
+            if let fallbackSelectionID, configuration.selectedProfileID == fallbackSelectionID, configuration.selectedHarnessID == nil {
                 configuration.selectedProfileID = profile.id
             }
             backup.remoteKeyConfigurations?[remoteID] = configuration

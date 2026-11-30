@@ -233,6 +233,7 @@ struct SettingsPanel<Content: View>: View {
     let contentPadding: EdgeInsets
     let spacing: CGFloat
     @ViewBuilder var content: Content
+    @Environment(\.colorScheme) private var colorScheme
     init(_ title: String = "", symbol: String? = nil,
          contentPadding: EdgeInsets = SettingsStyle.panelInsets,
          spacing: CGFloat = SettingsStyle.Spacing.groups,
@@ -253,7 +254,7 @@ struct SettingsPanel<Content: View>: View {
         }
         .padding(contentPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .background(SettingsStyle.panelBackground(in: colorScheme), in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
                 .strokeBorder(SettingsStyle.workspaceDivider)
@@ -275,8 +276,8 @@ struct SettingsStatus: View {
 
     var body: some View {
         label
-            .foregroundStyle(color)
-            .background(color.opacity(0.10), in: Capsule())
+            .foregroundStyle(color == .secondary ? Color.primary.opacity(0.6) : color)
+            .background(color.opacity(color == .secondary ? 0.07 : 0.12), in: Capsule())
     }
 
     @ViewBuilder
@@ -318,7 +319,7 @@ struct SettingsPreference<Control: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(SettingsStyle.Typography.listTitle)
-                if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true) }
+                if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).lineSpacing(1) }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 18)

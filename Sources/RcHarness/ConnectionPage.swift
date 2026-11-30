@@ -192,7 +192,9 @@ struct ConnectionPage: View {
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 Text("增益").font(SettingsStyle.Typography.body)
-                Slider(value: $model.gain, in: 0...24, step: 1).accessibilityLabel("语音增益")
+                Slider(value: $model.gain, in: 0...24, step: 1)
+                    .frame(maxWidth: 400)
+                    .accessibilityLabel("语音增益")
                 Text("\(Int(model.gain)) dB").font(.system(size: 12, design: .monospaced)).frame(width: 48, alignment: .trailing)
             }
             Text("0 dB 不额外放大；音频仍会轻度降噪与限幅。增益会放大环境噪声，可从 6–12 dB 开始。")

@@ -33,6 +33,11 @@ extension RemoteMapping {
         let menuDouble = profile.adapter == .chromecast
             ? preset.chromecastMenuDouble ?? preset.menuDouble : preset.menuDouble
         mapping[menu, .double] = preset.action(named: menuDouble, macros: macros)
+        if profile.id == RemoteProfiles.xiaomiRC001.id && harnessID == "chatgpt" {
+            mapping[.dpadUp, .long] = preset.action(named: preset.extraLeft, macros: macros)
+            mapping[.dpadDown, .long] = preset.action(named: preset.extraRight, macros: macros)
+            mapping[.menu, .long] = ButtonMapping(action: .showShortcuts)
+        }
         if profile.adapter == .chromecast {
             mapping[.mute] = ButtonMapping(action: .disabled)
             mapping[.netflix] = ButtonMapping(action: .disabled)

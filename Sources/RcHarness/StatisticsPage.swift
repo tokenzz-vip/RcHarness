@@ -14,6 +14,7 @@ enum StatisticsRange: String, CaseIterable, Identifiable {
 struct StatisticsPage: View {
     @ObservedObject var store: UsageStore
     let range: StatisticsRange
+    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         // Derive every figure once per render instead of once per use.
@@ -82,25 +83,29 @@ struct StatisticsPage: View {
             Text(title).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
             Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
-        }.frame(maxWidth: .infinity, alignment: .leading).padding(SettingsStyle.panelPadding)
-            .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
-            .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(Color.primary.opacity(0.07)) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(SettingsStyle.panelPadding)
+        .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(Color.primary.opacity(0.07)) }
     }
 
     private func rank(_ index: Int) -> some View {
         Text("\(index + 1)")
-            .font(.system(size: 11, weight: .semibold, design: .rounded)).monospacedDigit()
+            .font(SettingsStyle.Typography.small.weight(.semibold))
+            .monospacedDigit()
             .foregroundStyle(index < 3 ? Color.accentColor : .secondary)
             .frame(width: 22, height: 22)
-            .background(index < 3 ? Color.accentColor.opacity(0.1) : .clear, in: RoundedRectangle(cornerRadius: 6))
+            .background(index < 3 ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.045),
+                        in: RoundedRectangle(cornerRadius: SettingsStyle.itemRadius))
     }
 
     private func usageChart(_ summary: UsageSummary, voice: Bool) -> some View {
         let buckets = summary.chartBuckets
         return SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Image(systemName: voice ? "waveform" : "circle.dotted")
-                    .foregroundStyle(voice ? Color.orange : .accentColor)
+                Image(systemName: voice ? "waveform" : "keyboard")
+                    .foregroundStyle(voice ? Color.accentColor.opacity(colorScheme == .dark ? 0.75 : 0.6) : .accentColor)
                 Text(voice ? "语音时长" : "按键次数").font(SettingsStyle.Typography.panelTitle)
                 Spacer(minLength: 8)
                 Text(summary.chartResolution.title).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
@@ -118,11 +123,11 @@ struct StatisticsPage: View {
     private func chart(_ days: [UsageDay], resolution: UsageChartResolution, voice: Bool) -> some View {
         Chart(days) { day in
             BarMark(x: .value("日期", day.date, unit: resolution.component), y: .value(voice ? "秒" : "次", voice ? day.voiceSeconds : Double(day.count)), width: .ratio(0.55))
-                .foregroundStyle(voice ? Color.orange : Color.accentColor).cornerRadius(4)
+                .foregroundStyle(voice ? Color.accentColor.opacity(colorScheme == .dark ? 0.75 : 0.6) : Color.accentColor).cornerRadius(4)
                 .annotation(position: .top, spacing: 4) {
                     if days.count <= 14 {
                         Text(voice ? "\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1))))秒" : "\(day.count)")
-                            .font(.system(size: 10, weight: .medium)).monospacedDigit()
+                            .font(SettingsStyle.Typography.caption.weight(.medium)).monospacedDigit()
                             .foregroundStyle(.secondary)
                             .lineLimit(1).minimumScaleFactor(0.75)
                     }
@@ -131,18 +136,28 @@ struct StatisticsPage: View {
         .chartYScale(domain: 0...max(1, days.map { voice ? $0.voiceSeconds : Double($0.count) }.max() ?? 0),
                      range: .plotDimension(endPadding: 24))
         .chartXAxis {
-            AxisMarks(values: .stride(by: resolution.component, count: max(1, (days.count + 6) / 7))) { _ in
-                AxisValueLabel(format: resolution.axisFormat, centered: true)
+            AxisMarks(values: .stride(by: resolution.component, count: max(1, (days.count + 6) / 7))) { value in
+                AxisGridLine()
+                AxisTick()
+                // Short date: "20日" or "11/20" to avoid long "11月20日" labels
+                AxisValueLabel {
+                    if let date = value.as(Date.self) {
+                        Text(date, format: resolution.component == .month ? .dateTime.month() : .dateTime.month().day())
+                            .font(SettingsStyle.Typography.small)
+                    }
+                }
             }
         }
         .chartYAxis {
             if voice {
-                AxisMarks(values: .automatic(desiredCount: 4))
+                AxisMarks(values: .automatic(desiredCount: 3)) { _ in
+                    AxisGridLine()
+                    AxisValueLabel()
+                }
             } else {
-                AxisMarks(values: .automatic(minimumStride: 1, desiredCount: 4)) { value in
+                AxisMarks(values: .automatic(minimumStride: 1, desiredCount: 3)) { value in
                     if let count = value.as(Double.self), count.rounded() == count {
                         AxisGridLine()
-                        AxisTick()
                         AxisValueLabel {
                             Text(count.formatted(.number.precision(.fractionLength(0))))
                         }

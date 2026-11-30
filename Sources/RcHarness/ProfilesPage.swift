@@ -8,7 +8,6 @@ struct ProfilesPage: View {
     let onNewProfile: () -> Void
     let onDuplicate: (UUID) -> Void
 
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var searchFocused: Bool
     @FocusState private var focusedRowID: UUID?
     @State private var query = ""
@@ -24,10 +23,10 @@ struct ProfilesPage: View {
     var body: some View {
         let bindings = Dictionary(grouping: model.harnesses, by: \.profileID)
         let profiles = matchingProfiles(bindings: bindings)
-        let index = profiles.firstIndex { $0.id == previewedID }
-            ?? profiles.firstIndex { $0.id == model.selectedProfileID }
-            ?? profiles.startIndex
-        let selectedID = profiles.indices.contains(index) ? profiles[index].id : nil
+        let selected = profiles.first { $0.id == previewedID }
+            ?? profiles.first { $0.id == model.selectedProfileID }
+            ?? profiles.first
+        let selectedID = selected?.id
 
         HStack(spacing: 0) {
             library(profiles, selectedID: selectedID, bindings: bindings)
@@ -37,11 +36,11 @@ struct ProfilesPage: View {
                 .background(SettingsStyle.pageBackground)
             SettingsStyle.workspaceDivider.frame(width: 1)
                 .accessibilityHidden(true)
-            if let selectedID {
+            if let selected {
                 ScrollView {
                     VStack(spacing: SettingsStyle.Spacing.groups) {
-                        preview(profiles, at: index, bindings: bindings)
-                        details(profiles[index], bindings: bindings[selectedID] ?? [])
+                        profileDetails(selected, bindings: bindings[selected.id] ?? [])
+                        keyPreview(selected)
                     }
                     .frame(maxWidth: 880)
                     .padding(SettingsStyle.Spacing.groups)
@@ -156,7 +155,7 @@ struct ProfilesPage: View {
     private func libraryRow(_ profile: SavedKeyProfile, selected: Bool, bindings: [HarnessConfiguration]) -> some View {
         let name = model.profileDisplayName(profile)
         let bindingSummary = bindings.isEmpty ? "未绑定应用" : bindings.map(\.name).joined(separator: "、")
-        let isDefault = profile.id == SavedKeyProfile.defaultID
+        let isDefault = profile.id == model.defaultProfileID
         let isActive = profile.id == model.selectedProfileID
         return Button {
             previewedID = profile.id
@@ -214,174 +213,262 @@ struct ProfilesPage: View {
         return .handled
     }
 
-    private func preview(_ profiles: [SavedKeyProfile], at index: Int,
-                         bindings: [UUID?: [HarnessConfiguration]]) -> some View {
-        let neighbors = max(profiles.startIndex, index - 1)...min(profiles.index(before: profiles.endIndex), index + 1)
-        return VStack(spacing: SettingsStyle.Spacing.controls) {
-            ZStack {
-                ForEach(profiles[neighbors]) { profile in
-                    let position = profiles.firstIndex { $0.id == profile.id } ?? index
-                    let distance = position - index
-                    previewCard(profile, binding: bindings[profile.id]?.first, selected: distance == 0)
-                        .onKeyPress(.leftArrow) { browsePreview(-1, at: index, in: profiles) }
-                        .onKeyPress(.rightArrow) { browsePreview(1, at: index, in: profiles) }
-                        .scaleEffect(distance == 0 ? 1 : 0.80)
-                        .rotationEffect(.degrees(reduceMotion ? 0 : Double(distance) * 7))
-                        .offset(x: CGFloat(distance) * 134)
-                        .zIndex(distance == 0 ? 1 : 0)
-                        .transition(.opacity)
-                }
-            }
-            .frame(maxWidth: .infinity)
-            .frame(height: 176)
-            .animation(reduceMotion ? nil : .easeInOut(duration: 0.24), value: profiles[index].id)
-
-            HStack(spacing: SettingsStyle.Spacing.controls) {
-                previewStep(-1, at: index, in: profiles)
-                Text("\(index + 1) / \(profiles.count)")
-                    .font(SettingsStyle.Typography.body.monospacedDigit())
-                    .foregroundStyle(secondaryText)
-                    .frame(minWidth: 56)
-                    .accessibilityLabel("第 \(index + 1) 个方案，共 \(profiles.count) 个")
-                previewStep(1, at: index, in: profiles)
-            }
-        }
-        .padding(.vertical, SettingsStyle.Spacing.groups)
-        .background(model.colorMode.selectionBackground.opacity(0.52),
-                    in: .rect(cornerRadius: SettingsStyle.panelRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
-                .strokeBorder(SettingsStyle.workspaceDivider)
-                .allowsHitTesting(false)
-        }
-        .accessibilityElement(children: .contain)
-        .accessibilityLabel("方案预览")
-    }
-
-    private func previewCard(_ profile: SavedKeyProfile, binding: HarnessConfiguration?, selected: Bool) -> some View {
-        let name = model.profileDisplayName(profile)
-        return Button {
-            previewedID = profile.id
-        } label: {
-            VStack(spacing: SettingsStyle.Spacing.controls) {
-                profileIcon(binding, size: 44)
-                    .frame(width: 60, height: 60)
-                    .background(model.colorMode.selectionBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
-                Text(name)
-                    .font(SettingsStyle.Typography.panelTitle)
-                    .lineLimit(2, reservesSpace: true)
-                    .multilineTextAlignment(.center)
-            }
-            .padding(.horizontal, SettingsStyle.Spacing.controls)
-            .frame(width: 156, height: 156)
-        }
-        .buttonStyle(ProfilePreviewButtonStyle(
-            background: SettingsStyle.pageBackground,
-            border: selected ? model.colorMode.tint.opacity(0.75) : SettingsStyle.workspaceDivider,
-            radius: SettingsStyle.panelRadius
-        ))
-        .compositingGroup()
-        .shadow(color: .black.opacity(selected ? 0.12 : 0.05), radius: 8, y: 4)
-        .accessibilityAddTraits(selected ? .isSelected : [])
-        .help(name)
-    }
-
-    private func previewStep(_ offset: Int, at index: Int, in profiles: [SavedKeyProfile]) -> some View {
-        let title = offset < 0 ? "上一个方案" : "下一个方案"
-        return Button {
-            _ = browsePreview(offset, at: index, in: profiles)
-        } label: {
-            Image(systemName: offset < 0 ? "chevron.left" : "chevron.right")
-                .frame(minWidth: 18, minHeight: 18)
-        }
-        .buttonStyle(secondaryButton)
-        .onKeyPress(.leftArrow) { browsePreview(-1, at: index, in: profiles) }
-        .onKeyPress(.rightArrow) { browsePreview(1, at: index, in: profiles) }
-        .disabled(!profiles.indices.contains(index + offset))
-        .accessibilityLabel(title)
-        .help(title)
-    }
-
-    private func browsePreview(_ offset: Int, at index: Int, in profiles: [SavedKeyProfile]) -> KeyPress.Result {
-        guard profiles.indices.contains(index + offset) else { return .handled }
-        previewedID = profiles[index + offset].id
-        return .handled
-    }
-
-    private func details(_ profile: SavedKeyProfile, bindings: [HarnessConfiguration]) -> some View {
-        let isDefault = profile.id == SavedKeyProfile.defaultID
+    private func profileHeader(_ profile: SavedKeyProfile, iconHarness: HarnessConfiguration?) -> some View {
+        let isDefault = profile.id == model.defaultProfileID
         let isActive = profile.id == model.selectedProfileID
         let isMapping = model.operationMode == .mapping
-
-        return SettingsPanel {
-            HStack(alignment: .top, spacing: SettingsStyle.Spacing.controls) {
+        return HStack(spacing: SettingsStyle.Spacing.groups) {
+            profileIcon(iconHarness, size: 36)
+                .frame(width: 48, height: 48)
+                .accessibilityHidden(true)
+            HStack(spacing: SettingsStyle.Spacing.inline) {
                 Text(model.profileDisplayName(profile))
                     .font(SettingsStyle.Typography.dialogTitle)
-                    .fixedSize(horizontal: false, vertical: true)
+                    .lineLimit(2)
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
-                Spacer(minLength: 0)
-                if isDefault { SettingsStatus(title: "默认", color: model.colorMode.tint) }
+                if isDefault {
+                    SettingsStatus(title: "默认", color: model.colorMode.tint)
+                        .fixedSize(horizontal: true, vertical: false)
+                        .help("前台应用没有可用的 Harness 绑定时使用此方案。")
+                }
                 if isActive {
                     SettingsStatus(title: isMapping ? "当前生效" : "映射已暂停", color: secondaryText)
+                        .fixedSize(horizontal: true, vertical: false)
                 }
             }
-            Divider()
-            HStack(spacing: SettingsStyle.Spacing.controls) {
-                Label("绑定应用", systemImage: "link")
-                    .font(SettingsStyle.Typography.body.weight(.semibold))
-                    .accessibilityAddTraits(.isHeader)
-                    .fixedSize()
-                if bindings.isEmpty {
-                    Text("未绑定应用")
-                        .foregroundStyle(secondaryText)
-                } else if bindings.count == 1, let harness = bindings.first {
-                    Text(harness.name)
-                        .foregroundStyle(secondaryText)
-                        .fixedSize(horizontal: false, vertical: true)
-                    if !harness.isEnabled { SettingsStatus(title: "已停用", color: secondaryText) }
-                }
-                Spacer(minLength: 0)
-                Button("管理绑定") { model.page = .harness }
-                    .buttonStyle(secondaryButton)
-                    .fixedSize()
+            Spacer(minLength: 0)
+            Button("编辑按键", systemImage: "pencil") {
+                model.activateProfile(profile.id)
+                model.page = .mapping
             }
-            if bindings.count > 1 {
-                VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-                    ForEach(bindings) { harness in
-                        HStack(spacing: SettingsStyle.Spacing.inline) {
-                            profileIcon(harness, size: 22)
-                                .frame(width: 24, height: 24)
-                            Text(harness.name)
-                            Spacer(minLength: 0)
-                            if !harness.isEnabled { SettingsStatus(title: "已停用", color: secondaryText) }
+            .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
+            .fixedSize()
+        }
+        .accessibilityElement(children: .contain)
+    }
+
+    /// Build unified preview items: regular inputs first, then global-only entries.
+    /// Global entries that share an input with a regular key are shown inline on
+    /// that key's row (isGlobal = true), so we never duplicate the same input.
+    private func keyPreviewItems(profile: SavedKeyProfile) -> [KeyPreviewItem] {
+        let inputs = model.remoteProfile.inputs.filter { $0 != .options }
+        // Map input → global entry for quick lookup.
+        let globalByInput: [ControllerInput: GlobalButtonEntry] = model.globalButtons.buttons
+            .reduce(into: [:]) { dict, entry in
+                if let input = entry.input { dict[input] = entry }
+            }
+        // Regular inputs — if the same input is also a global key, mark it and
+        // use the global mapping (which is what actually fires at runtime).
+        var items = inputs.map { input -> KeyPreviewItem in
+            if let entry = globalByInput[input] {
+                let pairs: [(ButtonTrigger, ButtonMapping)] = [
+                    (.single, entry.single), (.double, entry.double), (.long, entry.long)
+                ]
+                let assigned = pairs.compactMap { trigger, mapping -> (ButtonTrigger, String)? in
+                    mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
+                }
+                return KeyPreviewItem(id: input.rawValue, label: input.label,
+                                      symbol: input.symbol, isGlobal: true, assigned: assigned)
+            }
+            let assigned = ButtonTrigger.allCases.compactMap { trigger -> (ButtonTrigger, String)? in
+                let value = profile.mapping[input, trigger]
+                return value.action == .disabled ? nil : (trigger, model.mappingTitle(value))
+            }
+            return KeyPreviewItem(id: input.rawValue, label: input.label,
+                                  symbol: input.symbol, isGlobal: false, assigned: assigned)
+        }
+        // Global entries whose input is NOT in the regular list (extra global-only keys).
+        let regularInputSet = Set(inputs)
+        for entry in model.globalButtons.buttons {
+            guard let input = entry.input, !regularInputSet.contains(input) else { continue }
+            let pairs: [(ButtonTrigger, ButtonMapping)] = [
+                (.single, entry.single), (.double, entry.double), (.long, entry.long)
+            ]
+            let assigned = pairs.compactMap { trigger, mapping -> (ButtonTrigger, String)? in
+                mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
+            }
+            items.append(KeyPreviewItem(id: entry.id.uuidString,
+                                        label: input.label, symbol: input.symbol,
+                                        isGlobal: true, assigned: assigned))
+        }
+        return items
+    }
+
+    /// Read-only summary of regular and global buttons.
+    /// Uses Grid so each row's height is driven by whichever cell is taller.
+    private func keyPreview(_ profile: SavedKeyProfile) -> some View {
+        let items = keyPreviewItems(profile: profile)
+        let configured = items.filter { !$0.assigned.isEmpty }.count
+        let half = (items.count + 1) / 2
+        let left = Array(items.prefix(half))
+        let right = Array(items.dropFirst(half))
+        return SettingsPanel(spacing: SettingsStyle.Spacing.controls) {
+            HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.controls) {
+                HStack(spacing: SettingsStyle.Spacing.inline) {
+                    Image(systemName: "keyboard")
+                        .foregroundStyle(.secondary)
+                        .accessibilityHidden(true)
+                    Text("按键预览")
+                        .font(SettingsStyle.Typography.panelTitle)
+                        .accessibilityAddTraits(.isHeader)
+                }
+                Text("已设置 \(configured) / \(items.count) 个按键")
+                    .font(SettingsStyle.Typography.caption)
+                    .foregroundStyle(secondaryText)
+            }
+            Grid(alignment: .topLeading, horizontalSpacing: 0, verticalSpacing: 0) {
+                ForEach(0..<left.count, id: \.self) { i in
+                    if i > 0 {
+                        GridRow {
+                            Rectangle()
+                                .fill(SettingsStyle.workspaceDivider)
+                                .frame(height: 0.5)
+                                .gridCellColumns(3)
+                        }
+                    }
+                    GridRow {
+                        keyCell(left[i])
+                        Rectangle()
+                            .fill(SettingsStyle.workspaceDivider)
+                            .frame(width: 0.5)
+                        if i < right.count {
+                            keyCell(right[i])
+                        } else {
+                            Color.clear
                         }
                     }
                 }
             }
-            if isDefault {
-                Text("前台应用未匹配 Harness 时使用此方案。")
+            .background(SettingsStyle.pageBackground,
+                        in: .rect(cornerRadius: SettingsStyle.controlRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                    .strokeBorder(SettingsStyle.workspaceDivider)
+                    .allowsHitTesting(false)
+            }
+        }
+    }
+
+    private func keyCell(_ item: KeyPreviewItem) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            ZStack(alignment: .topTrailing) {
+                Label(item.label, systemImage: item.symbol)
+                    .font(SettingsStyle.Typography.body.weight(.medium))
+                    .lineLimit(1)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                if item.isGlobal {
+                    Text("全局")
+                        .font(SettingsStyle.Typography.small.weight(.medium))
+                        .foregroundStyle(Color.accentColor)
+                        .padding(.horizontal, 6).padding(.vertical, 2)
+                        .background(Color.accentColor.opacity(0.09), in: Capsule())
+                        .accessibilityHidden(true)
+                }
+            }
+            if item.assigned.isEmpty {
+                Text("未设置")
                     .font(SettingsStyle.Typography.caption)
                     .foregroundStyle(secondaryText)
-            }
-            Divider()
-            HStack(spacing: SettingsStyle.Spacing.controls) {
-                Button("复制方案") { onDuplicate(profile.id) }
-                if !isDefault { Button("重命名…") { onRename(profile.id) } }
-                if model.canDeleteProfile(profile.id) {
-                    Button("删除方案…", role: .destructive) {
-                        model.requestDeletion(.profile(profile.id, remoteID: model.remoteProfile.id))
+            } else {
+                ForEach(item.assigned, id: \.0) { trigger, title in
+                    HStack(spacing: 4) {
+                        if item.assigned.count > 1 || trigger != .single {
+                            Text(trigger.title)
+                                .font(SettingsStyle.Typography.caption)
+                                .foregroundStyle(secondaryText)
+                                .frame(width: 24, alignment: .leading)
+                        }
+                        Text(title)
+                            .font(SettingsStyle.Typography.caption)
+                            .foregroundStyle(secondaryText)
+                            .lineLimit(1)
                     }
                 }
-                Spacer(minLength: SettingsStyle.Spacing.inline)
-                Button("编辑按键", systemImage: "pencil") {
-                    model.activateProfile(profile.id)
-                    model.page = .mapping
-                }
-                .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
             }
-            .buttonStyle(secondaryButton)
         }
+        .padding(.horizontal, SettingsStyle.Spacing.controls)
+        .padding(.vertical, 10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .accessibilityElement(children: .combine)
+    }
+
+    private func profileDetails(_ profile: SavedKeyProfile, bindings: [HarnessConfiguration]) -> some View {
+        let actions = profileActions(profile)
+
+        return SettingsPanel(spacing: SettingsStyle.Spacing.controls) {
+            profileHeader(profile, iconHarness: bindings.first)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: SettingsStyle.Spacing.inline) {
+                    profileBindings(bindings, scrollable: false)
+                        .fixedSize(horizontal: true, vertical: false)
+                    Spacer(minLength: 0)
+                    actions
+                }
+                VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
+                    profileBindings(bindings, scrollable: true)
+                    actions.frame(maxWidth: .infinity, alignment: .trailing)
+                }
+            }
+        }
+    }
+
+    private func profileBindings(_ bindings: [HarnessConfiguration], scrollable: Bool) -> some View {
+        let icons = HStack(spacing: SettingsStyle.Spacing.inline) {
+            ForEach(bindings) { harness in
+                let label = harness.isEnabled ? harness.name : "\(harness.name)（已停用）"
+                ZStack(alignment: .bottomTrailing) {
+                    profileIcon(harness, size: 24)
+                        .frame(width: 28, height: 28)
+                        .opacity(harness.isEnabled ? 1 : 0.65)
+                    if !harness.isEnabled {
+                        Image(systemName: "pause.circle.fill")
+                            .font(SettingsStyle.Typography.small)
+                            .foregroundStyle(secondaryText)
+                            .background(SettingsStyle.pageBackground, in: Circle())
+                    }
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel(label)
+                .help(label)
+            }
+        }
+
+        return HStack(spacing: SettingsStyle.Spacing.inline) {
+            Label("绑定应用", systemImage: "link")
+                .font(SettingsStyle.Typography.body.weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
+                .fixedSize()
+            if bindings.isEmpty {
+                Text("未绑定应用")
+                    .foregroundStyle(secondaryText)
+                    .fixedSize()
+            } else if scrollable {
+                ScrollView(.horizontal) { icons }
+                    .scrollBounceBehavior(.basedOnSize)
+                    .frame(height: 28)
+            } else {
+                icons
+            }
+        }
+    }
+
+    private func profileActions(_ profile: SavedKeyProfile) -> some View {
+        HStack(spacing: SettingsStyle.Spacing.inline) {
+            if profile.id != model.defaultProfileID {
+                Button("设为默认") { model.setDefaultProfile(profile.id) }
+            }
+            Button("复制方案") { onDuplicate(profile.id) }
+            if model.canRenameProfile(profile.id) { Button("重命名…") { onRename(profile.id) } }
+            if model.canDeleteProfile(profile.id) {
+                Button("删除方案…", role: .destructive) {
+                    model.requestDeletion(.profile(profile.id, remoteID: model.remoteProfile.id))
+                }
+            }
+            Button("管理绑定") { model.page = .harness }
+        }
+        .buttonStyle(secondaryButton)
+        .fixedSize()
     }
 
     private func profileIcon(_ harness: HarnessConfiguration?, size: CGFloat) -> some View {
@@ -402,6 +489,14 @@ struct ProfilesPage: View {
         }
         .accessibilityHidden(true)
     }
+}
+
+private struct KeyPreviewItem: Identifiable {
+    let id: String
+    let label: String
+    let symbol: String
+    let isGlobal: Bool
+    let assigned: [(ButtonTrigger, String)]
 }
 
 private struct ProfilePreviewButtonStyle: ButtonStyle {

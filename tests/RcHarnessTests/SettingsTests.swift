@@ -39,7 +39,7 @@ final class SettingsTests: XCTestCase {
         defer { defaults.removePersistentDomain(forName: suite) }
         defaults.set("unknown", forKey: SettingsKeys.colorMode)
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
-        XCTAssertEqual(model.colorMode, .iris)
+        XCTAssertEqual(model.colorMode, .graphite)
 
         model.colorMode = .teal
         model.themeMode = .dark

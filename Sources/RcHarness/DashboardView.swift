@@ -10,9 +10,8 @@ struct RemoteDashboardView: View {
     @State private var clearStatisticsVisible = false
     @State private var newProfileVisible = false
     @State private var newProfileName = ""
-    @State private var renameProfileVisible = false
+    @State private var profileToRename: SavedKeyProfile?
     @State private var renameProfileDraft = ""
-    @State private var renameProfileID: UUID?
     @State private var revealGlobalButtons = false
 
     var body: some View {
@@ -115,14 +114,13 @@ struct RemoteDashboardView: View {
                 }
             }
         }
-        .sheet(isPresented: $renameProfileVisible) {
+        .sheet(item: $profileToRename) { profile in
             ProfileNameSheet(title: "重命名按键方案", symbol: "pencil", confirmTitle: "保存", name: $renameProfileDraft,
                              prefix: model.profileDisplayPrefix,
-                             validateName: { model.profileNameError($0, excluding: renameProfileID) }) {
-                renameProfileVisible = false
+                             validateName: { model.profileNameError($0, excluding: profile.id) }) {
+                profileToRename = nil
             } onConfirm: {
-                guard let id = renameProfileID else { return }
-                if model.renameProfile(id, name: renameProfileDraft) { renameProfileVisible = false }
+                if model.renameProfile(profile.id, name: renameProfileDraft) { profileToRename = nil }
             }
         }
         .confirmationDialog("清除使用统计？", isPresented: $clearStatisticsVisible, titleVisibility: .visible) {
@@ -149,9 +147,8 @@ struct RemoteDashboardView: View {
 
     private func openRenameSheet(for id: UUID?) {
         guard let profile = model.profiles.first(where: { $0.id == id }) else { return }
-        renameProfileID = profile.id
         renameProfileDraft = profile.name
-        renameProfileVisible = true
+        profileToRename = profile
     }
 
     private func scrollToPermissions(using proxy: ScrollViewProxy) {
@@ -210,13 +207,13 @@ struct RemoteDashboardView: View {
                     } else {
                         Image(systemName: page.symbol)
                             .symbolRenderingMode(.monochrome)
-                            .font(.system(size: 22, weight: .regular))
+                            .font(.system(size: 22))
                     }
                 }.frame(width: 28, height: 28)
                     .accessibilityHidden(true)
-                Text(page.shortTitle).font(.system(size: 12, weight: .medium)).frame(height: 16)
+                Text(page.shortTitle).font(.system(size: 12)).frame(height: 16)
             }
-            .frame(maxWidth: .infinity).frame(height: 72)
+            .frame(maxWidth: .infinity).frame(height: 64)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -232,7 +229,6 @@ struct RemoteDashboardView: View {
                 .font(SettingsStyle.Typography.pageTitle)
                 .accessibilityAddTraits(.isHeader)
                 .fixedSize()
-            if model.page != .statistics { mappingToggle }
             Spacer(minLength: 8)
             if model.page == .statistics {
                 Picker("时间范围", selection: $statisticsRange) {
@@ -247,6 +243,7 @@ struct RemoteDashboardView: View {
                 if model.operationMode == .mapping {
                     operationModeBadge
                 }
+                mappingToggle
                 deviceCard
             }
         }
@@ -258,22 +255,31 @@ struct RemoteDashboardView: View {
         let mouseMode = model.mouseModeEnabled
         return Label(mouseMode ? "鼠标模式" : "按键模式", systemImage: mouseMode ? "cursorarrow" : "keyboard")
             .font(SettingsStyle.Typography.caption.weight(.medium))
-            .foregroundStyle(mouseMode ? Color.accentColor : .secondary)
+            .foregroundStyle(mouseMode ? Color.accentColor : .primary.opacity(0.78))
             .padding(.horizontal, 10)
             .padding(.vertical, 7)
             .background(mouseMode ? model.colorMode.selectionBackground : SettingsStyle.subtle,
                         in: .rect(cornerRadius: SettingsStyle.controlRadius))
+            .overlay {
+                RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                    .strokeBorder(mouseMode ? Color.accentColor.opacity(0.35) : SettingsStyle.workspaceDivider)
+            }
             .fixedSize()
+            .help(mouseMode ? "当前为鼠标模式：遥控器控制光标" : "当前为按键模式：遥控器按键映射为快捷键")
+            .accessibilityLabel(mouseMode ? "当前模式：鼠标模式" : "当前模式：按键模式")
     }
 
+    /// Fixed on the trailing side of the header so it never moves with the page title.
     private var mappingToggle: some View {
-        Toggle("遥控器映射", isOn: Binding(
-            get: { model.operationMode == .mapping },
+        let on = model.operationMode == .mapping
+        return Toggle(on ? "映射中" : "已暂停", isOn: Binding(
+            get: { on },
             set: { _ in model.toggleMode() }
         ))
         .toggleStyle(SettingsSwitchStyle(tint: model.colorMode.actionTint, showsFocusRing: false))
         .controlSize(.small)
         .font(SettingsStyle.Typography.body)
+        .foregroundStyle(on ? Color.primary : SettingsStyle.warningColor)
         .fixedSize()
         .help("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
         .accessibilityHint("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
@@ -295,14 +301,15 @@ struct RemoteDashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.remoteProfile.shortName).font(SettingsStyle.Typography.body.weight(.semibold))
                 HStack(spacing: 6) {
-                    Circle().fill(model.isConnected ? .green : .secondary).frame(width: 6, height: 6)
+                    Circle().fill(model.isConnected ? Color.green : SettingsStyle.warningColor).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                     Text(model.isConnected ? "已连接" : "未连接")
+                        .foregroundStyle(model.isConnected ? Color.secondary : SettingsStyle.warningColor)
                     if model.isConnected, let battery = model.batteryLevel {
                         Image(systemName: batterySymbol(for: battery))
                         Text("\(Int(battery * 100))%")
                     }
-                }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                }.font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
             }
             Image(systemName: "chevron.down")
                 .font(SettingsStyle.Typography.caption.weight(.semibold))

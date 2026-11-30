@@ -83,12 +83,12 @@ struct PreparedConfiguration {
             harnesses: harnesses, selectedHarnessID: preservingSelection ? current?.selectedHarnessID : nil,
             macros: macros, migrateLegacy: isLegacy && original.version == 1,
             defaultMapping: isLegacy ? original.mapping : .defaults(for: remoteProfile, macros: macros),
-            remoteProfile: remoteProfile)
-        let defaultMapping = normalized.profiles.first { $0.id == SavedKeyProfile.defaultID }!.mapping
+            remoteProfile: remoteProfile, defaultProfileID: current?.defaultProfileID)
+        let defaultMapping = normalized.profiles.first { $0.id == normalized.defaultProfileID }!.mapping
         let globals = (current?.globalButtons ?? (isLegacy ? original.globalButtons : nil)
             ?? (isLegacy ? .migrating(defaultMapping, voiceFnTap: false) : .defaults(for: remoteProfile)))
             .normalized(for: remoteProfile)
-        var selectedProfileID = SavedKeyProfile.defaultID
+        var selectedProfileID = normalized.defaultProfileID
         var selectedHarnessID: String?
         if preservingSelection {
             if let harness = normalized.harnesses.first(where: { $0.id == normalized.selectedHarnessID && $0.isEnabled }),
@@ -104,7 +104,8 @@ struct PreparedConfiguration {
                 harness.profileID.map { (harness.id, $0) }
             }), initializedHarnessIDs: normalized.harnesses.filter(\.didInitializeDefaultProfile).map(\.id),
             globalButtons: globals, selectedProfileID: selectedProfileID, selectedHarnessID: selectedHarnessID,
-            mouseSettings: (current?.mouseSettings ?? RemoteMouseSettings()).normalized(for: remoteProfile, globals: globals))
+            mouseSettings: (current?.mouseSettings ?? RemoteMouseSettings()).normalized(for: remoteProfile, globals: globals),
+            defaultProfileID: normalized.defaultProfileID)
         var result = SettingsBackup(version: 4, mapping: defaultMapping, profiles: normalized.profiles,
             macros: macros, phrases: original.phrases, harnesses: normalized.harnesses, globalButtons: globals,
             macroPresetsVersion: max(version, DefaultMacros.version), remoteKeyConfigurations: configurations)

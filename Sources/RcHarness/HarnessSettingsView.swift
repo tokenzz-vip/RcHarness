@@ -84,7 +84,7 @@ struct HarnessSettingsView: View {
                                 .accessibilityHidden(model.selectedHarnessID != harness.id)
                         }
                         HStack(spacing: 5) {
-                            Circle().fill(harness.isEnabled && running ? Color.green : Color.secondary).frame(width: 5, height: 5)
+                            Circle().fill(harness.isEnabled && running ? Color.green : Color.secondary).frame(width: 7, height: 7)
                                 .accessibilityHidden(true)
                             Text(status)
                             if harness.isBuiltIn { Text("· 内置") }
@@ -108,7 +108,7 @@ struct HarnessSettingsView: View {
                 }
             }
             .labelsHidden().frame(width: 190)
-            .tint(model.colorMode.actionTint)
+            .tint(.secondary)   // neutral arrow, theme colour only on selection highlight
             .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
             Button("编辑方案") {
                 model.editHarnessProfile(harness.id)
@@ -127,7 +127,10 @@ struct HarnessSettingsView: View {
                     Button("移除 Harness…", role: .destructive) { removalCandidate = harness }
                 }
             } label: {
-                Image(systemName: "ellipsis").frame(width: 18)
+                Image(systemName: "ellipsis")
+                    .font(.system(size: 13))
+                    .frame(width: 22, height: 22)
+                    .background(SettingsStyle.buttonBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
             }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             .accessibilityLabel("\(harness.name) 的更多操作")

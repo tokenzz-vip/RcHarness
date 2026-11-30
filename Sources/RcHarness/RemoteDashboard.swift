@@ -123,6 +123,7 @@ final class RemoteDashboardModel: ObservableObject {
             persistRemoteKeyConfiguration()
         }
     }
+    @Published private(set) var defaultProfileID = SavedKeyProfile.defaultID
     @Published var outputDevices: [RemoteAudioDevice] = []
     @Published var outputUID: String {
         didSet {
@@ -280,7 +281,7 @@ final class RemoteDashboardModel: ObservableObject {
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
         openAtLaunch = defaults.object(forKey: SettingsKeys.openAtLaunch) as? Bool ?? true
         themeMode = defaults.string(forKey: SettingsKeys.themeMode).flatMap(AppThemeMode.init(rawValue:)) ?? .system
-        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(rawValue:)) ?? .iris
+        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(rawValue:)) ?? .graphite
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
         defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
@@ -304,16 +305,7 @@ final class RemoteDashboardModel: ObservableObject {
             normalizeProfiles(migrateLegacy: remoteKeyConfigurations.isEmpty && legacyBindings && hasSavedConfiguration,
                               defaultMapping: remoteKeyConfigurations.isEmpty && hasLegacyGlobalSettings
                                   ? legacyDefaultMapping : .defaults(for: remoteProfile, macros: macros))
-            if let harness = harnesses.first(where: { $0.id == selectedHarnessID && $0.isEnabled }),
-               let profile = profiles.first(where: { $0.id == harness.profileID }) {
-                selectedProfileID = profile.id
-                self.mapping = profile.mapping
-            } else {
-                selectedHarnessID = nil
-                let profile = profiles.first(where: { $0.id == selectedProfileID }) ?? profiles[0]
-                selectedProfileID = profile.id
-                self.mapping = profile.mapping
-            }
+            restoreKeySelection()
             globalButtons = remoteConfiguration?.globalButtons
                 ?? (!remoteKeyConfigurations.isEmpty ? .defaults(for: remoteProfile) : SettingsStorage.load(GlobalButtonSettings.self, SettingsKeys.Stored.globalButtons, defaults: defaults))
                 ?? (hasLegacyGlobalSettings
@@ -617,7 +609,7 @@ final class RemoteDashboardModel: ObservableObject {
     }
     @discardableResult
     func renameProfile(_ id: UUID, name: String) -> Bool {
-        guard let index = profiles.firstIndex(where: { $0.id == id }), id != SavedKeyProfile.defaultID else { return false }
+        guard canRenameProfile(id), let index = profiles.firstIndex(where: { $0.id == id }) else { return false }
         if let error = profileNameError(name, excluding: id) {
             postNotice(error, level: .error)
             return false
@@ -627,8 +619,22 @@ final class RemoteDashboardModel: ObservableObject {
         profiles[index].name = trimmed
         return true
     }
+    func canRenameProfile(_ id: UUID) -> Bool {
+        id != SavedKeyProfile.defaultID || id != defaultProfileID
+    }
+    func setDefaultProfile(_ id: UUID) {
+        guard id != defaultProfileID, let profile = profiles.first(where: { $0.id == id }) else { return }
+        let wasUsingDefault = selectedHarnessID == nil && selectedProfileID == defaultProfileID
+        defaultProfileID = id
+        if wasUsingDefault {
+            selectKeyProfile(profile, harnessID: nil)
+        } else {
+            persistRemoteKeyConfiguration()
+        }
+        postNotice("已将「\(profileDisplayName(profile))」设为当前型号的默认方案", level: .success)
+    }
     func activateProfile(_ id: UUID?) {
-        let id = id ?? SavedKeyProfile.defaultID
+        let id = id ?? defaultProfileID
         guard let profile = profiles.first(where: { $0.id == id }) else { return }
         selectKeyProfile(profile, harnessID: nil)
     }
@@ -724,6 +730,7 @@ final class RemoteDashboardModel: ObservableObject {
     }
     func canDeleteProfile(_ id: UUID) -> Bool {
         guard id != SavedKeyProfile.defaultID,
+              id != defaultProfileID,
               let profile = profiles.first(where: { $0.id == id }),
               !harnesses.contains(where: { $0.profileID == id }) else { return false }
         return profile.builtInHarness == nil
@@ -734,17 +741,19 @@ final class RemoteDashboardModel: ObservableObject {
 
     /// Mapping of the default profile, used when no Harness matches.
     var defaultMapping: RemoteMapping {
-        profiles.first(where: { $0.id == SavedKeyProfile.defaultID })?.mapping ?? .defaults
+        profiles.first(where: { $0.id == defaultProfileID })?.mapping ?? .defaults
     }
 
-    /// Deduplicate, ensure the default profile exists first, and drop dangling
+    /// Deduplicate, ensure the default profile exists, and drop dangling
     /// bindings. With `migrateLegacy`, move mappings stored on old Harnesses
     /// and app paths stored on old profiles into profile bindings.
     func normalizeProfiles(migrateLegacy: Bool, defaultMapping: RemoteMapping) {
         settingsWrites.batch {
             let normalized = NormalizedKeyProfiles(profiles: profiles, harnesses: harnesses,
                 selectedHarnessID: selectedHarnessID, macros: macros,
-                migrateLegacy: migrateLegacy, defaultMapping: defaultMapping, remoteProfile: remoteProfile)
+                migrateLegacy: migrateLegacy, defaultMapping: defaultMapping, remoteProfile: remoteProfile,
+                defaultProfileID: defaultProfileID)
+            defaultProfileID = normalized.defaultProfileID
             profiles = normalized.profiles
             harnesses = normalized.harnesses
             selectedHarnessID = normalized.selectedHarnessID
@@ -773,7 +782,8 @@ final class RemoteDashboardModel: ObservableObject {
                                }),
                                initializedHarnessIDs: harnesses.filter(\.didInitializeDefaultProfile).map(\.id),
                                globalButtons: globalButtons, selectedProfileID: selectedProfileID,
-                               selectedHarnessID: selectedHarnessID, mouseSettings: mouseSettings)
+                               selectedHarnessID: selectedHarnessID, mouseSettings: mouseSettings,
+                               defaultProfileID: defaultProfileID)
     }
 
     private func persistRemoteKeyConfiguration() {
@@ -785,6 +795,7 @@ final class RemoteDashboardModel: ObservableObject {
 
     private func restoreRemoteKeyConfiguration(_ configuration: RemoteKeyConfiguration?) {
         profiles = configuration?.profiles ?? []
+        defaultProfileID = configuration?.defaultProfileID ?? SavedKeyProfile.defaultID
         selectedProfileID = configuration?.selectedProfileID
         selectedHarnessID = configuration?.selectedHarnessID
         globalButtons = configuration?.globalButtons ?? .defaults(for: remoteProfile)
@@ -809,9 +820,10 @@ final class RemoteDashboardModel: ObservableObject {
             mapping = profile.mapping
         } else {
             selectedHarnessID = nil
-            let profile = profiles.first(where: { $0.id == selectedProfileID }) ?? profiles[0]
-            selectedProfileID = profile.id
-            mapping = profile.mapping
+            let profile = profiles.first(where: { $0.id == selectedProfileID })
+                ?? profiles.first(where: { $0.id == defaultProfileID })
+            selectedProfileID = profile?.id
+            mapping = profile?.mapping ?? .defaults
         }
     }
 
@@ -835,7 +847,8 @@ final class RemoteDashboardModel: ObservableObject {
         let current = remoteKeyConfigurations[remoteProfile.id]
         mouseSettings = (current?.mouseSettings ?? RemoteMouseSettings())
             .normalized(for: remoteProfile, globals: globalButtons)
-        selectedProfileID = current?.selectedProfileID ?? SavedKeyProfile.defaultID
+        defaultProfileID = current?.defaultProfileID ?? SavedKeyProfile.defaultID
+        selectedProfileID = current?.selectedProfileID ?? defaultProfileID
         selectedHarnessID = current?.selectedHarnessID
         mapping = profiles.first { $0.id == selectedProfileID }?.mapping ?? backup.mapping
         configurationRecoveryDate = recoveryDate

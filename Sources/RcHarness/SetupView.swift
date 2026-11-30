@@ -42,7 +42,7 @@ struct SetupView: View {
                 }
                 .frame(maxWidth: 840, alignment: .leading)
                 .padding(.horizontal, 36).padding(.vertical, 28)
-                .frame(maxWidth: .infinity, alignment: .top)
+                .frame(maxWidth: .infinity, minHeight: 480, alignment: .center)
             }
             .id(setup.step)
             Divider()
@@ -77,9 +77,14 @@ struct SetupView: View {
         }
         .background(alignment: .top) { stepConnections }
         .frame(maxWidth: 900)
-        .padding(.horizontal, 36).padding(.top, 38).padding(.bottom, 20)
+        .padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        .background(Color(nsColor: .windowBackgroundColor))
+        // Use page background instead of windowBackgroundColor so the strip
+        // doesn't form a visually heavy gray band above content.
+        .background(Color(nsColor: .controlBackgroundColor))
+        .overlay(alignment: .bottom) {
+            Divider()
+        }
         .accessibilityElement(children: .contain)
         .accessibilityLabel("设置向导进度")
     }
@@ -162,8 +167,8 @@ struct SetupView: View {
                 if setup.step != .welcome {
                     Button("上一步") { setup.goBack(to: SetupStep.allCases[setup.step.index - 1]) }
                 }
-                Text("第 \(setup.step.index + 1) 步，共 \(SetupStep.allCases.count) 步 · 设置自动保存在本机")
-                    .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                // Step counter removed — the step header already shows position clearly
+                Spacer(minLength: 0)
                 Spacer()
                 Button(setup.completed ? "返回设置" : "稍后设置") { setup.pause(); model.page = .about }
                 Button(setup.step == .complete ? "开始使用" : setup.step == .welcome ? "开始设置" : "继续") {

@@ -34,7 +34,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
         case .profiles: "rectangle.3.group"
         case .connection: "link"
         case .about: "gearshape"
-        case .statistics: "chart.bar.fill"
+        case .statistics: "chart.bar"
         case .phrases: "text.bubble"
         }
     }
@@ -369,6 +369,7 @@ struct RemoteKeyConfiguration: Codable, Equatable {
     var selectedProfileID: UUID?
     var selectedHarnessID: String?
     var mouseSettings: RemoteMouseSettings? = nil
+    var defaultProfileID: UUID? = nil
 
     func normalized() -> Self {
         var result = self

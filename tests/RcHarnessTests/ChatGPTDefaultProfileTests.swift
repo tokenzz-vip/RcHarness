@@ -77,10 +77,11 @@ final class ChatGPTDefaultProfileTests: XCTestCase {
         XCTAssertTrue(model.macros.isEmpty)
     }
 
-    func testFreshXiaomiDefaultAndChatGPTProfilesMatchScreenshot() throws {
+    func testXiaomiDefaultAndChatGPTProfilesInitializeAndResetToBuiltInMappings() throws {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         for remote in [RemoteProfiles.xiaomiRC001, RemoteProfiles.xiaomiRC003] {
             model.selectRemoteProfile(remote.id)
+            let isXiaomi2 = remote.id == RemoteProfiles.xiaomiRC001.id
             let harness = try XCTUnwrap(model.harnesses.first { $0.id == "chatgpt" })
             let profile = try XCTUnwrap(model.profiles.first { $0.id == harness.profileID })
             XCTAssertEqual(profile.name, "ChatGPT 按键方案")
@@ -90,10 +91,10 @@ final class ChatGPTDefaultProfileTests: XCTestCase {
             for id in [SavedKeyProfile.defaultID, profile.id] {
                 model.activateProfile(id)
                 let actions: [(ControllerInput, RemoteAction, RemoteAction, RemoteAction)] = [
-                    (.dpadUp, .arrowUp, .macro, .disabled), (.dpadRight, .arrowRight, .macro, .disabled),
-                    (.dpadDown, .arrowDown, .macro, .disabled), (.dpadLeft, .arrowLeft, .macro, .disabled),
+                    (.dpadUp, .arrowUp, .macro, isXiaomi2 ? .macro : .disabled), (.dpadRight, .arrowRight, .macro, .disabled),
+                    (.dpadDown, .arrowDown, .macro, isXiaomi2 ? .macro : .disabled), (.dpadLeft, .arrowLeft, .macro, .disabled),
                     (.buttonA, .enter, .macro, .openPhrases), (.buttonB, .backspace, .disabled, .rapidDelete),
-                    (.home, .showDesktop, .escape, .disabled), (.menu, .macro, .macro, .disabled),
+                    (.home, .showDesktop, .escape, .disabled), (.menu, .macro, .macro, isXiaomi2 ? .showShortcuts : .disabled),
                     (.rightShoulder, .volumeUp, .macro, .disabled), (.leftShoulder, .volumeDown, .macro, .disabled),
                     (.power, .openHarnessSwitcher, .disabled, .switchToNativeMode),
                     (.buttonY, .switchApplications, .showAllWindows, .showDesktop),
@@ -118,7 +119,16 @@ final class ChatGPTDefaultProfileTests: XCTestCase {
                 XCTAssertEqual(model.voiceMode, .hold)
                 XCTAssertEqual(model.voiceHoldShortcut, .voiceHoldDefault)
                 XCTAssertEqual(model.effectiveMapping[.options], model.globalButtons.voice)
+                if isXiaomi2 {
+                    XCTAssertEqual(model.mappingTitle(model.mapping[.dpadUp, .long]), "ChatGPT-上一个会话")
+                    XCTAssertEqual(model.mappingTitle(model.mapping[.dpadDown, .long]), "ChatGPT-下一个会话")
+                }
                 XCTAssertEqual(model.danglingReferenceCount(), 0)
+
+                let initial = model.mapping
+                model.update(ButtonMapping(action: .copy), for: .menu, trigger: .long)
+                model.resetMapping()
+                XCTAssertEqual(model.mapping, initial)
             }
         }
     }
