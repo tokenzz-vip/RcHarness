@@ -13,10 +13,14 @@ final class VoiceInputToolSettingsTests: XCTestCase {
         XCTAssertEqual(detect([root]).map(\.tool), [.weChat])
         let doubao = try install(.doubao, in: root)
         XCTAssertEqual(detect([root]).map(\.tool), [.weChat, .doubao])
+        let chatterfly = try install(.chatterfly, in: root)
+        XCTAssertEqual(detect([root]).map(\.tool), [.weChat, .doubao, .chatterfly])
 
         try FileManager.default.removeItem(at: weChat.appendingPathComponent("Contents/MacOS/Settings"))
-        XCTAssertEqual(detect([root]).map(\.tool), [.doubao])
+        XCTAssertEqual(detect([root]).map(\.tool), [.doubao, .chatterfly])
         try FileManager.default.removeItem(at: doubao)
+        XCTAssertEqual(detect([root]), [InstalledVoiceInputTool(tool: .chatterfly, settingsURL: chatterfly)])
+        try FileManager.default.removeItem(at: chatterfly)
         XCTAssertTrue(detect([root]).isEmpty)
     }
 

@@ -2,30 +2,70 @@ import AppKit
 import SwiftUI
 
 enum VoiceInputTool: String, CaseIterable, Identifiable {
-    case weChat, doubao
+    case weChat, doubao, chatterfly
+
+    private static let chatterflyVoiceAction = "scrollToRow:voiceShortcut"
 
     var id: String { rawValue }
-    var title: String { self == .weChat ? "微信输入法设置" : "豆包输入法设置" }
-    var bundleIdentifier: String {
-        self == .weChat ? "com.tencent.inputmethod.wetype" : "com.bytedance.inputmethod.doubaoime"
+    var title: String {
+        switch self {
+        case .weChat: "微信输入法设置"
+        case .doubao: "豆包输入法设置"
+        case .chatterfly: "Chatterfly 设置"
+        }
     }
-    var applicationName: String { self == .weChat ? "WeType.app" : "DoubaoIme.app" }
+    var bundleIdentifier: String {
+        switch self {
+        case .weChat: "com.tencent.inputmethod.wetype"
+        case .doubao: "com.bytedance.inputmethod.doubaoime"
+        case .chatterfly: "com.tencent.inputmethod.chatterfly"
+        }
+    }
+    var applicationName: String {
+        switch self {
+        case .weChat: "WeType.app"
+        case .doubao: "DoubaoIme.app"
+        case .chatterfly: "Chatterfly.app"
+        }
+    }
     var settingsBundleIdentifier: String {
-        self == .weChat ? "com.tencent.WeTypeSettings" : "com.bytedance.inputmethod.doubaoime.settings"
+        switch self {
+        case .weChat: "com.tencent.WeTypeSettings"
+        case .doubao: "com.bytedance.inputmethod.doubaoime.settings"
+        case .chatterfly: "com.tencent.ChatterflyPreference"
+        }
     }
     var settingsPaths: [String] {
-        self == .weChat ? ["Contents/MacOS/WeTypeSettings.app"] : [
-            "Contents/Applications/DoubaoImeSettings.app", "Contents/DoubaoImeSettings.app",
-        ]
+        switch self {
+        case .weChat: ["Contents/MacOS/WeTypeSettings.app"]
+        case .doubao: ["Contents/Applications/DoubaoImeSettings.app", "Contents/DoubaoImeSettings.app"]
+        case .chatterfly: ["Contents/ChatterflyPreference.app"]
+        }
     }
-    var arguments: [String] { self == .weChat ? ["--ShowVoiceInputShortcut"] : ["--openTab", "voice"] }
+    var arguments: [String] {
+        switch self {
+        case .weChat: ["--ShowVoiceInputShortcut"]
+        case .doubao: ["--openTab", "voice"]
+        case .chatterfly: ["-YBPreferenceAction=\(Self.chatterflyVoiceAction)"]
+        }
+    }
 
     // Launch arguments alone are ignored when a settings app is already running.
     var notificationName: Notification.Name {
-        Notification.Name(self == .weChat ? "WeType2Settings_channel" : "DoubaoImeSettings.navigateToTab")
+        switch self {
+        case .weChat: Notification.Name("WeType2Settings_channel")
+        case .doubao: Notification.Name("DoubaoImeSettings.navigateToTab")
+        case .chatterfly: Notification.Name("kYuanbaoYBPreferenceDidReceiveActivateRequestNotification")
+        }
     }
     var notificationObject: String? { self == .weChat ? "ShowVoiceInputShortcut" : nil }
-    var notificationUserInfo: [String: String]? { self == .doubao ? ["tab": "voice"] : nil }
+    var notificationUserInfo: [String: String]? {
+        switch self {
+        case .weChat: nil
+        case .doubao: ["tab": "voice"]
+        case .chatterfly: ["action": Self.chatterflyVoiceAction]
+        }
+    }
 }
 
 struct InstalledVoiceInputTool: Identifiable, Equatable {
