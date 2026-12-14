@@ -82,7 +82,6 @@ private struct ShortcutOverview: View {
         .background(SettingsStyle.pageBackground)
         .clipShape(.rect(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.12)).allowsHitTesting(false) }
-        .accentColor(model.colorMode.tint)
-        .tint(model.colorMode.actionTint)
+        .settingsColors(model.colorMode)
     }
 }

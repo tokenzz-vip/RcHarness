@@ -58,7 +58,14 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     private let regularStatusIcon = MenuBarIcon.make()
     private lazy var mouseModeStatusIcon = MenuBarIcon.makeMouseMode(appIcon: NSApp.applicationIconImage)
     private var statusMenu: NSMenu!
-    private var windowController: DashboardWindowController!
+    private lazy var windowController: DashboardWindowController = {
+        let controller = DashboardWindowController(model: dashboardModel)
+        controller.onWindowClose = { [weak self] in
+            // Closing the window leaves RcHarness running from the menu bar.
+            self?.setDockVisibility(false)
+        }
+        return controller
+    }()
     private var dashboardModel: RemoteDashboardModel!
     private var shouldShowWindowAfterLaunch = false
     private var remoteSelectionRevision = 0
@@ -152,7 +159,6 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         gestures.onOutput = { [weak self] mapping, pressed, input in
             self?.sendAction(mapping, pressed: pressed, input: input)
         }
-        windowController = DashboardWindowController(model: dashboardModel)
         dashboardModel.setup.onRoutingChange = { [weak self] in
             guard let self else { return }
             self.applicationSwitcher.reset()
@@ -170,11 +176,6 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.setMouseMode(false)
                 self.setOperationMode(.mapping)
             }
-        }
-        windowController.onWindowClose = { [weak self] in
-            // Closing the only window leaves RcHarness running from the menu
-            // bar, so it should no longer occupy a Dock slot.
-            self?.setDockVisibility(false)
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(showExistingWindow(_:)), name: .rcHarnessShowDashboard, object: String(getuid())
@@ -453,7 +454,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             guard let self else { return }
             self.hid.updateModelNumber(self.voice.detectedModelNumber)
             self.dashboardModel?.setVoice(status: self.voice.status, ready: self.voice.isReady,
-                                         battery: self.hid.isConnected ? self.voice.batteryLevel : nil)
+                                         battery: self.voice.batteryLevel)
             self.dashboardModel?.voiceDiagnostics = self.voice.diagnostics
             self.dashboardModel?.microphoneInstalled = RemoteMicrophoneOutput.installed
             self.updateStatusItem()
@@ -605,7 +606,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 heldVoiceInput = nil
                 voiceSession.cancel()
                 voice.cancelActiveStream()
-                phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments)
+                phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments,
+                                  colorMode: dashboardModel.colorMode)
             }
         } else if button.action == .openHarnessSwitcher {
             guard pressed, mode == .mapping else { return }
@@ -615,7 +617,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             } else {
                 phrasePicker.model.dismiss()
                 remoteMouse.reset()
-                harnessSwitcher.show(input: input)
+                harnessSwitcher.show(input: input, colorMode: dashboardModel.colorMode)
                 gestures.cancel()
                 cancelMacros()
                 heldVoiceInput = nil
@@ -885,9 +887,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         // launched RcHarness; a second Dock click then appears to fix it.
         setDockVisibility(dashboardModel?.showDockIcon == true)
         NSApp.activate(ignoringOtherApps: true)
-        windowController?.showWindow(nil)
-        windowController?.window?.makeKeyAndOrderFront(nil)
-        windowController?.window?.orderFrontRegardless()
+        windowController.showWindow(nil)
+        windowController.window?.makeKeyAndOrderFront(nil)
+        windowController.window?.orderFrontRegardless()
     }
 
     private func setDockVisibility(_ visible: Bool) {
@@ -902,9 +904,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         dashboardModel.themeMode = CommandLine.arguments.contains("--dark") ? .dark : .light
         if let index = CommandLine.arguments.firstIndex(of: "--color-mode"),
-           CommandLine.arguments.indices.contains(index + 1),
-           let mode = AppColorMode(rawValue: CommandLine.arguments[index + 1]) {
-            dashboardModel.colorMode = mode
+           CommandLine.arguments.indices.contains(index + 1) {
+            dashboardModel.colorMode = AppColorMode.resolve(CommandLine.arguments[index + 1])
         }
         if CommandLine.arguments.contains("--narrow") { windowController.window?.setContentSize(SettingsStyle.minimumWindowSize) }
         NSApp.activate(ignoringOtherApps: true)
@@ -930,12 +931,17 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                   HarnessConfiguration.defaults.contains(where: { $0.id == CommandLine.arguments[flag + 1] }) else { return "chatgpt" }
             return CommandLine.arguments[flag + 1]
         }()
+        // Standalone previews do not inherit the dashboard's SwiftUI environment.
+        func previewHost<Content: View>(rootView: Content) -> NSHostingView<some View> {
+            let host = NSHostingView(rootView: rootView.settingsColors(dashboardModel.colorMode))
+            host.appearance = dashboardModel.themeMode.appearance
+            return host
+        }
         func render(_ index: Int) {
             guard index <= pages.count + 21 else {
                 renderSetupPreviews(in: directory)
                 let shortcut = RecordedShortcut(keyCode: 12, flags: [.maskControl, .maskCommand], keyLabel: "Q")
-                let keyboard = NSHostingView(rootView: ShortcutKeyboardPicker(shortcut: shortcut, colorMode: dashboardModel.colorMode, onCancel: {}, onConfirm: { _ in }))
-                keyboard.appearance = NSApp.appearance
+                let keyboard = previewHost(rootView: ShortcutKeyboardPicker(shortcut: shortcut, colorMode: dashboardModel.colorMode, onCancel: {}, onConfirm: { _ in }))
                 keyboard.frame.size = keyboard.fittingSize
                 keyboard.layoutSubtreeIfNeeded()
                 if let bitmap = keyboard.bitmapImageRepForCachingDisplay(in: keyboard.bounds) {
@@ -1050,7 +1056,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 dashboardModel.update(ButtonMapping(action: .rapidDelete), for: .buttonB, trigger: .long)
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else if phrasePreview {
-                phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments)
+                phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments,
+                                  colorMode: dashboardModel.colorMode)
             } else if phraseEmptyPreview {
                 phrasePicker.model.dismiss()
                 dashboardModel.phrases = []
@@ -1058,7 +1065,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 dashboardModel.page = .phrases
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else if switcherPreview {
-                harnessSwitcher.showPreview(narrow: CommandLine.arguments.contains("--narrow"))
+                harnessSwitcher.showPreview(narrow: CommandLine.arguments.contains("--narrow"), colorMode: dashboardModel.colorMode)
             } else if voiceEditorPreview || profileNamePreview {
                 harnessSwitcher.model.dismiss(reason: "render-voice-editor")
                 dashboardModel.page = .mapping
@@ -1080,11 +1087,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                     : systemActionPreview == .switchApplications ? "application-switcher-editor"
                     : macroEditorPreview ? "macro-editor" : statisticsMonthsPreview ? "statistics-all-months" : statisticsYearsPreview ? "statistics-all-years" : audioFailurePreview ? "audio-failure-notice" : importFailureDetailsPreview ? "import-failure-details" : importFailurePreview ? "import-failure-notice" : permissionsDestinationPreview ? "permissions-destination" : permissionNoticePreview ? "permission-notice" : deletionUndoPreview ? "deletion-undo" : deletionPreview ? "deletion-confirmation" : configurationImportPreview ? "configuration-import" : rapidDeletePreview ? "rapid-delete-editor" : phrasePreview ? "phrase-picker" : phraseEmptyPreview ? "phrases-empty" : profileNamePreview ? (index == pages.count + 3 ? "profile-create" : "profile-rename") : voiceEditorPreview ? "voice-editor" : switcherPreview ? "harness-switcher" : chatgptPreview ? "mapping-" + previewHarnessID : pages[index].rawValue
                 let voiceEditor = voiceEditorPreview || rapidDeletePreview || macroEditorPreview || systemActionPreview != nil
-                    ? NSHostingView(rootView: MappingEditorSheet(model: dashboardModel,
+                    ? previewHost(rootView: MappingEditorSheet(model: dashboardModel,
                         actionFilter: .constant(systemActionPreview == nil ? .all : .system))) : nil
                 voiceEditor?.frame = NSRect(x: 0, y: 0, width: 560, height: macroEditorPreview ? 460 : 560)
                 let isNewProfile = index == pages.count + 3
-                let nameEditor = profileNamePreview ? NSHostingView(rootView: ProfileNameSheet(
+                let nameEditor = profileNamePreview ? previewHost(rootView: ProfileNameSheet(
                     title: isNewProfile ? "新建按键方案" : "重命名按键方案", symbol: isNewProfile ? "plus" : "pencil",
                     confirmTitle: isNewProfile ? "创建" : "保存", name: .constant(isNewProfile ? "" : dashboardModel.activeProfileName),
                     prefix: dashboardModel.profileDisplayPrefix, validateName: { _ in nil }, onCancel: {}, onConfirm: {})
@@ -1092,27 +1099,27 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 nameEditor?.frame = NSRect(x: 0, y: 0, width: 420, height: 200)
                 var configurationEditor: NSView?
                 if statisticsYearsPreview || statisticsMonthsPreview {
-                    let content = NSHostingView(rootView: StatisticsPage(store: dashboardModel.usageStore, range: .all)
+                    let content = previewHost(rootView: StatisticsPage(store: dashboardModel.usageStore, range: .all)
                         .padding(SettingsStyle.pagePadding)
                         .frame(width: (windowController.window?.contentView?.bounds.width ?? 1120) - SettingsStyle.sidebarWidth - 1)
                         .fixedSize(horizontal: false, vertical: true)
-                        .background(Color(nsColor: .controlBackgroundColor)))
+                        .background(SettingsStyle.pageBackground))
                     content.frame.size = content.fittingSize
                     configurationEditor = content
                 } else if importFailureDetailsPreview, let notice = dashboardModel.actionNotices.first {
-                    let content = NSHostingView(rootView: ActionNoticeBanner(notice: notice,
+                    let content = previewHost(rootView: ActionNoticeBanner(notice: notice,
                         count: dashboardModel.actionNotices.count, onDismiss: {}, onNext: {}, onRecovery: { _ in },
                         onCopy: {}, initiallyExpanded: true)
                         .padding(24)
                         .frame(width: 468)
-                        .background(Color(nsColor: .controlBackgroundColor)))
+                        .background(SettingsStyle.pageBackground))
                     content.frame.size = content.fittingSize
                     configurationEditor = content
                 } else if deletionPreview {
                     let target = DeletionTarget.phrase(dashboardModel.phrases[0].id)
                     let pending = PendingDeletion(target: target, name: dashboardModel.phrases[0].displayTitle,
                         impact: dashboardModel.deletionImpact(for: target))
-                    let content = NSHostingView(rootView: DeletionConfirmationSheet(model: dashboardModel, pending: pending)
+                    let content = previewHost(rootView: DeletionConfirmationSheet(model: dashboardModel, pending: pending)
                         .background(Color(nsColor: .windowBackgroundColor)))
                     content.frame.size = content.fittingSize
                     configurationEditor = content
@@ -1123,7 +1130,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                     if let prepared = try? PreparedConfiguration(backup, remoteProfile: dashboardModel.remoteProfile) {
                         let preview = ConfigurationImportPreview(source: "RcHarness-配置备份.json", isRecovery: false,
                             current: ConfigurationCounts(dashboardModel.configurationBackup()), prepared: prepared)
-                        let content = NSHostingView(rootView: ConfigurationImportSheet(model: dashboardModel, preview: preview)
+                        let content = previewHost(rootView: ConfigurationImportSheet(model: dashboardModel, preview: preview)
                             .background(Color(nsColor: .windowBackgroundColor)))
                         content.frame.size = content.fittingSize
                         configurationEditor = content
@@ -1145,7 +1152,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 if macroEditorPreview {
                     try? dashboardModel.saveCustomMacroTag(name: "日常工作")
                     try? dashboardModel.saveCustomMacroTag(name: "演示")
-                    let manager = NSHostingView(rootView: MacroTagManagementSheet(model: dashboardModel)
+                    let manager = previewHost(rootView: MacroTagManagementSheet(model: dashboardModel)
                         .background(Color(nsColor: .windowBackgroundColor)))
                     manager.frame.size = manager.fittingSize
                     manager.layoutSubtreeIfNeeded()
@@ -1156,7 +1163,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                         }
                     }
                     for width in [636, 456, 240, 180] {
-                        let tags = NSHostingView(rootView: MacroTagFilter(selection: .constant(Set(MacroTag.all.map(\.id))))
+                        let tags = previewHost(rootView: MacroTagFilter(selection: .constant(Set(MacroTag.all.map(\.id))))
                             .frame(width: CGFloat(width))
                             .padding(SettingsStyle.pagePadding)
                             .background(Color(nsColor: .controlBackgroundColor)))
@@ -1170,7 +1177,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                         }
                     }
                     for tagID in ["chatgpt", "cursor", MacroTag.general.id] {
-                        let picker = NSHostingView(rootView: MacroReferencePicker(
+                        let picker = previewHost(rootView: MacroReferencePicker(
                             referenceID: .constant(dashboardModel.macros.first?.id.uuidString), tagIDs: .constant([tagID]), model: dashboardModel)
                             .padding(SettingsStyle.pagePadding)
                             .frame(width: 560)
@@ -1193,7 +1200,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                         ("voice-keys-tap", .tap, VoiceShortcutPopoverLayout.height, VoiceShortcutChoice.pairs[6].shortcut),
                         ("voice-keys-compact", .tap, CGFloat(220), VoiceShortcutChoice.pairs[6].shortcut)
                     ] {
-                        let panel = NSHostingView(rootView: VoiceShortcutSelectionPanel(mode: mode, shortcut: shortcut,
+                        let panel = previewHost(rootView: VoiceShortcutSelectionPanel(mode: mode, shortcut: shortcut,
                             height: height, onCancel: {}, onConfirm: { _ in })
                             .background(Color(nsColor: .windowBackgroundColor)))
                         panel.frame = NSRect(x: 0, y: 0, width: VoiceShortcutPopoverLayout.width, height: height)
@@ -1209,15 +1216,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 if index < pages.count, pages[index] == .about {
                     // The general preferences sit below the window's initial scroll position.
                     // Export the complete page as well so every preference can be inspected.
-                    let content = NSHostingView(rootView: AboutPage(model: dashboardModel)
+                    let content = previewHost(rootView: AboutPage(model: dashboardModel)
                         .padding(SettingsStyle.pagePadding)
                         .frame(width: (windowController.window?.contentView?.bounds.width ?? 1120) - SettingsStyle.sidebarWidth - 1)
                         .fixedSize(horizontal: false, vertical: true)
-                        .background(SettingsStyle.pageBackground)
-                        .accentColor(dashboardModel.colorMode.tint)
-                        .tint(dashboardModel.colorMode.actionTint)
-                        .preferredColorScheme(dashboardModel.themeMode == .dark ? .dark : .light))
-                    content.appearance = dashboardModel.themeMode.appearance
+                        .background(SettingsStyle.pageBackground))
                     content.frame.size = content.fittingSize
                     content.layoutSubtreeIfNeeded()
                     if let bitmap = content.bitmapImageRepForCachingDisplay(in: content.bounds) {
@@ -1226,12 +1229,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                             try? data.write(to: directory.appendingPathComponent("about-content.png"))
                         }
                     }
-                    let feedback = NSHostingView(rootView: FeedbackSheet(model: dashboardModel,
+                    let feedback = previewHost(rootView: FeedbackSheet(model: dashboardModel,
                         endpoint: dashboardModel.themeMode == .dark ? AppInfo.website.appending(path: "api/feedback") : nil,
                         showsDiagnosticsInitially: true)
-                        .preferredColorScheme(dashboardModel.themeMode == .dark ? .dark : .light)
                         .background(Color(nsColor: .windowBackgroundColor)))
-                    feedback.appearance = NSAppearance(named: dashboardModel.themeMode == .dark ? .darkAqua : .aqua)
                     feedback.frame.size = feedback.fittingSize
                     feedback.layoutSubtreeIfNeeded()
                     if let bitmap = feedback.bitmapImageRepForCachingDisplay(in: feedback.bounds) {

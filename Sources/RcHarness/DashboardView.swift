@@ -4,6 +4,7 @@ import SwiftUI
 /// Window root: sidebar, page header, message banner and page routing. Each
 /// page lives in its own file; sheets shared by several pages are owned here.
 struct RemoteDashboardView: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     @ObservedObject var model: RemoteDashboardModel
     @State private var actionFilter = ActionFilter.all
     @State private var statisticsRange = StatisticsRange.lastSevenDays
@@ -141,8 +142,7 @@ struct RemoteDashboardView: View {
         .onChange(of: model.editorVisible) { _, visible in
             if !visible { model.macroBindingRequest = nil }
         }
-        .accentColor(model.colorMode.tint)
-        .tint(model.colorMode.actionTint)
+        .settingsColors(model.colorMode)
     }
 
     private func openRenameSheet(for id: UUID?) {
@@ -192,7 +192,7 @@ struct RemoteDashboardView: View {
             navigationButton(.statistics).padding(.bottom, 10)
         }
         .frame(maxHeight: .infinity)
-        .background((model.colorMode.sidebarBackground ?? SettingsStyle.pageBackground).ignoresSafeArea(.container, edges: .top))
+        .background(model.colorMode.sidebarBackground.ignoresSafeArea(.container, edges: .top))
     }
 
     private func navigationButton(_ page: SettingsPage) -> some View {
@@ -211,14 +211,14 @@ struct RemoteDashboardView: View {
                     }
                 }.frame(width: 28, height: 28)
                     .accessibilityHidden(true)
-                Text(page.shortTitle).font(.system(size: 12)).frame(height: 16)
+                Text(page.shortTitle)
+                    .font(SettingsStyle.Typography.caption.weight(selected ? .semibold : .regular))
+                    .frame(height: 16)
             }
             .frame(maxWidth: .infinity).frame(height: 64)
             .contentShape(Rectangle())
         }
-        .buttonStyle(.plain)
-        .foregroundStyle(selected ? Color.accentColor : Color.primary.opacity(0.76))
-        .background(selected ? model.colorMode.selectionBackground : .clear)
+        .buttonStyle(NavigationItemStyle(selected: selected, colorMode: model.colorMode))
         .accessibilityLabel(page.title)
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
@@ -249,6 +249,7 @@ struct RemoteDashboardView: View {
         }
         .padding(.horizontal, SettingsStyle.pagePadding)
         .frame(height: SettingsStyle.pageHeaderHeight)
+        .background(SettingsStyle.panelBackground)
     }
 
     private var operationModeBadge: some View {
@@ -301,13 +302,13 @@ struct RemoteDashboardView: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text(model.remoteProfile.shortName).font(SettingsStyle.Typography.body.weight(.semibold))
                 HStack(spacing: 6) {
-                    Circle().fill(model.isConnected ? Color.green : SettingsStyle.warningColor).frame(width: 8, height: 8)
+                    Circle().fill(model.isConnected ? successColor : SettingsStyle.warningColor).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
                     Text(model.isConnected ? "已连接" : "未连接")
-                        .foregroundStyle(model.isConnected ? Color.secondary : SettingsStyle.warningColor)
-                    if model.isConnected, let battery = model.batteryLevel {
+                        .foregroundStyle(model.isConnected ? successColor : SettingsStyle.warningColor)
+                    if let battery = model.batteryLevel {
                         Image(systemName: batterySymbol(for: battery))
-                        Text("\(Int(battery * 100))%")
+                        Text(batteryPercentageText(for: battery))
                     }
                 }.font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
             }
@@ -320,6 +321,11 @@ struct RemoteDashboardView: View {
         .padding(.horizontal, SettingsStyle.controlPadding)
         .padding(.vertical, 6)
         .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .overlay {
+            RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+                .strokeBorder(SettingsStyle.workspaceDivider)
+                .allowsHitTesting(false)
+        }
         .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
     }
 
@@ -343,6 +349,25 @@ struct RemoteDashboardView: View {
         case .about: AboutPage(model: model)
         case .statistics: StatisticsPage(store: model.usageStore, range: statisticsRange)
         }
+    }
+}
+
+private struct NavigationItemStyle: ButtonStyle {
+    let selected: Bool
+    let colorMode: AppColorMode
+    @State private var hovered = false
+
+    func makeBody(configuration: Configuration) -> some View {
+        let feedback = Color.primary.opacity(configuration.isPressed ? 0.075 : hovered ? 0.035 : 0)
+        configuration.label
+            .foregroundStyle(selected ? colorMode.tint : Color.primary.opacity(hovered ? 0.95 : 0.76))
+            .background {
+                RoundedRectangle(cornerRadius: SettingsStyle.panelRadius, style: .continuous)
+                    .fill(selected ? colorMode.selectionBackground : feedback)
+                    .padding(.horizontal, SettingsStyle.Spacing.inline)
+                    .padding(.vertical, 2)
+            }
+            .onHover { hovered = $0 }
     }
 }
 
@@ -386,7 +411,7 @@ struct ProfileNameSheet: View {
                 }
                 .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
                 .overlay { RoundedRectangle(cornerRadius: 6).strokeBorder(Color.primary.opacity(0.15)) }
-                if let error { Text(error).font(.caption).foregroundStyle(.red) }
+                if let error { Text(error).font(.caption).foregroundStyle(SettingsStyle.errorColor) }
             }
             HStack {
                 Spacer()

@@ -115,7 +115,7 @@ struct FeedbackSheet: View {
                 .foregroundStyle(.secondary)
 
             if let message = feedback.validationMessage ?? error {
-                Text(message).foregroundStyle(.red)
+                Text(message).foregroundStyle(SettingsStyle.errorColor)
             } else if let browserStatus {
                 Text(browserStatus).foregroundStyle(.secondary)
             }

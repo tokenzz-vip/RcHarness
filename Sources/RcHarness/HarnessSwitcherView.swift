@@ -34,11 +34,11 @@ struct HarnessSwitcherView: View {
                                     }
                                     .frame(width: 108, height: 124)
                                     .padding(8)
-                                    .background(model.selectedID == item.id ? Color.primary.opacity(0.12) : .clear,
+                                    .background(model.selectedID == item.id ? model.colorMode.selectionBackground : .clear,
                                                 in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
                                     .overlay {
                                         RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
-                                            .strokeBorder(model.selectedID == item.id ? Color.accentColor.opacity(0.75) : .clear, lineWidth: 2)
+                                            .strokeBorder(model.selectedID == item.id ? model.colorMode.tint : .clear, lineWidth: 2)
                                     }
                                     .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
                                 }

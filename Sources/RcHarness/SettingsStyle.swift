@@ -41,17 +41,23 @@ enum SettingsStyle {
         static let small = Font.system(size: smallSize)
     }
 
-    static let panelBackground = Color.primary.opacity(0.022)
-    /// Stronger surface for dark mode where 0.022 is imperceptible.
-    static func panelBackground(in colorScheme: ColorScheme) -> Color {
-        colorScheme == .dark ? Color.primary.opacity(0.07) : Color.primary.opacity(0.022)
+    // Use opaque surfaces so nested panels and the floating overview have the
+    // same contrast as the main window.
+    static let pageBackground = Color(nsColor: .settingsColor(light: 0xF7F7F7, dark: 0x1A1A1A))
+    static let panelBackground = Color(nsColor: .settingsColor(light: 0xFFFFFF, dark: 0x262626))
+    static let libraryBackground = Color(nsColor: .settingsColor(light: 0xF2F2F2, dark: 0x202020))
+    static let secondaryText = Color(nsColor: .settingsColor(light: 0x5C5C5C, dark: 0xBDBDBD))
+    static let buttonBackground = Color.primary.opacity(0.075)
+    static let subtle = Color.primary.opacity(0.045)
+    static let workspaceDivider = Color.primary.opacity(0.12)
+    private static let successGreen = NSColor(srgbRed: 53 / 255, green: 199 / 255, blue: 89 / 255, alpha: 1)
+    private static let highContrastGreen = NSColor.settingsColor(light: 0x17663F, dark: 0x83DCA5)
+    static func successColor(increasedContrast: Bool) -> NSColor {
+        increasedContrast ? highContrastGreen : successGreen
     }
-    static let buttonBackground = Color.primary.opacity(0.06)
-    static let subtle = Color.primary.opacity(0.035)
-    static let pageBackground = Color(nsColor: .controlBackgroundColor)
-    static let workspaceDivider = Color.primary.opacity(0.10)
-    /// Semantic warning/status color — used for disconnected state, never raw Color.orange.
-    static let warningColor = Color.orange
+    static let lightSuccessBadgeFill = Color(.sRGB, red: 229 / 255, green: 244 / 255, blue: 231 / 255)
+    static let warningColor = Color(nsColor: .settingsColor(light: 0x8B4A08, dark: 0xFFBE72))
+    static let errorColor = Color(nsColor: .settingsColor(light: 0xAE3040, dark: 0xFF9697))
     static func shortcutPopoverBackground(in colorScheme: ColorScheme) -> Color {
         Color(white: colorScheme == .dark ? 0.11 : 0.99)
     }
@@ -59,10 +65,13 @@ enum SettingsStyle {
     static func phrasePadKeyBackground(in colorScheme: ColorScheme) -> Color {
         Color.primary.opacity(colorScheme == .dark ? 0.12 : 0.115)
     }
-    static func mappingTriggerLabel(in colorScheme: ColorScheme) -> Color {
-        Color(white: colorScheme == .dark ? 0.72 : 89.0 / 255)
-    }
     /// Shared by the window and the SwiftUI root so the two never disagree.
     static let minimumWindowSize = CGSize(width: 1020, height: 772)
+}
+
+extension EnvironmentValues {
+    var settingsSuccessColor: Color {
+        Color(nsColor: SettingsStyle.successColor(increasedContrast: colorSchemeContrast == .increased))
+    }
 }
 

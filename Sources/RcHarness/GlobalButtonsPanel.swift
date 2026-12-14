@@ -6,7 +6,7 @@ struct GlobalButtonsPanel: View {
     var body: some View {
         SettingsPanel("全局按键 · 当前遥控器", symbol: "globe") {
             Text("仅对当前遥控器的所有方案和 Harness 生效。前三项固定保留，默认依次为电源键、主页键、\(model.remoteProfile.adapter == .chromecast ? "输入源键" : "TV 键")；第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置，语音键固定用于语音触发。")
-                .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
 
             VStack(spacing: 8) {
                 ForEach(Array(model.globalButtons.buttons.enumerated()), id: \.element.id) { index, button in
@@ -40,7 +40,7 @@ struct GlobalButtonsPanel: View {
                             } label: {
                                 Image(systemName: "trash")
                                     .font(.system(size: 15, weight: .medium))
-                                    .foregroundStyle(.red)
+                                    .foregroundStyle(SettingsStyle.errorColor)
                             }
                             .buttonStyle(.borderless)
                             .frame(width: 24, height: 24)

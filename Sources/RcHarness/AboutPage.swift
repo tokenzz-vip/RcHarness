@@ -23,24 +23,26 @@ struct AboutPage: View {
                             Text("RcHarness").font(SettingsStyle.Typography.pageTitle)
                                 .accessibilityAddTraits(.isHeader)
                             Text("用遥控器操作 ChatGPT、Claude、Cursor 等应用，支持按键映射、鼠标和语音输入。")
-                                .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                                .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                             HStack(spacing: SettingsStyle.Spacing.groups) {
                                 Link("项目主页", destination: AppInfo.repository)
                                 Link("项目官网", destination: AppInfo.website)
-                            }.font(SettingsStyle.Typography.body)
+                            }
+                            .font(SettingsStyle.Typography.body)
+                            .foregroundStyle(model.colorMode.tint)
                         }
                     }.frame(maxWidth: .infinity, alignment: .leading)
                     Divider()
                     VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
                         HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
-                            Text("当前版本").foregroundStyle(.secondary)
+                            Text("当前版本").foregroundStyle(SettingsStyle.secondaryText)
                             Text(AppInfo.version)
                                 .font(.system(size: 14, weight: .semibold))
                                 .monospacedDigit().help("构建 \(AppInfo.build)")
                         }.font(SettingsStyle.Typography.body)
                         Text("Intel 或 Apple Silicon · macOS 14 及以上")
-                            .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                            .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                         AppUpdateSettingsView(model: model.updates)
                     }.frame(width: 300, alignment: .leading)
                 }.fixedSize(horizontal: false, vertical: true)
@@ -79,7 +81,7 @@ struct AboutPage: View {
                 }
                 Divider()
                 SettingsPreference(symbol: "globe", title: "应用语言") {
-                    Text("简体中文").font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                    Text("简体中文").font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                 }
                 Divider()
                 SettingsPreference(symbol: "circle.lefthalf.filled", title: "主题模式", detail: "更改窗口与弹窗的明暗外观。") {
@@ -91,11 +93,9 @@ struct AboutPage: View {
                     .labelsHidden().pickerStyle(.segmented).frame(width: 240)
                 }
                 Divider()
-                SettingsPreference(symbol: "paintpalette", title: "颜色模式", detail: "选择选中项、主要操作和按键反馈的强调色。") {
-                    SettingsSingleSelectionPicker(selection: $model.colorMode, options: AppColorMode.allCases.map {
-                        SettingsSelectionOption(value: $0, title: $0.title, swatch: $0.actionTint)
-                    }, accessibilityLabel: "颜色模式", identifier: "settings-color-mode")
-                    .frame(width: 240)
+                SettingsPreference(symbol: "paintpalette", title: "颜色模式", detail: "用于选中项、主要操作和按键反馈。") {
+                    ColorModePicker(selection: $model.colorMode)
+                        .frame(width: 240)
                 }
                 Divider()
                 SettingsPreference(symbol: "arrow.counterclockwise.circle", title: "首次使用", detail: "逐步检查权限、遥控器连接和语音输入，可随时继续未完成的设置。") {
@@ -105,7 +105,7 @@ struct AboutPage: View {
             .toggleStyle(SettingsSwitchStyle(tint: model.colorMode.actionTint))
             SettingsPanel("诊断与支持", symbol: "stethoscope") {
                 HStack(spacing: SettingsStyle.Spacing.inline) {
-                    Text("复制权限和连接状态，帮助排查问题。").font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                    Text("复制权限和连接状态，帮助排查问题。").font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                     Spacer(minLength: SettingsStyle.Spacing.groups)
                     Button("复制诊断信息") { model.copyDiagnostics() }
                     Button("刷新状态") { model.refreshPermissions() }
@@ -114,6 +114,50 @@ struct AboutPage: View {
             }
         }
         .sheet(isPresented: $feedbackVisible) { FeedbackSheet(model: model) }
+    }
+}
+
+@MainActor
+struct ColorModePicker: View {
+    @Binding var selection: AppColorMode
+
+    var body: some View {
+        HStack(spacing: SettingsStyle.Spacing.inline) {
+            Text(selection.title)
+                .font(SettingsStyle.Typography.listTitle)
+                .foregroundStyle(selection.tint)
+                .accessibilityHidden(true)
+            Spacer(minLength: 0)
+            ForEach(AppColorMode.allCases) { mode in
+                let selected = mode == selection
+                Button {
+                    if selection != mode { selection = mode }
+                } label: {
+                    Circle().fill(mode.actionTint)
+                        .frame(width: 22, height: 22)
+                        .overlay {
+                            if selected {
+                                Image(systemName: "checkmark")
+                                    .font(.system(size: 11, weight: .bold))
+                                    .foregroundStyle(.white)
+                            }
+                        }
+                        .frame(width: 30, height: 30)
+                        .overlay {
+                            Circle().strokeBorder(selected ? mode.tint : .clear, lineWidth: 1.5)
+                        }
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .help(mode.title)
+                .accessibilityLabel(mode.title)
+                .accessibilityAddTraits(selected ? .isSelected : [])
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("颜色模式")
+        .accessibilityValue(selection.title)
+        .accessibilityIdentifier("settings-color-mode")
     }
 }
 
@@ -138,7 +182,7 @@ private struct AppUpdateSettingsView: View {
                 Text(model.lastUpdateCheckDate.map {
                     "上次检查：\($0.formatted(date: .abbreviated, time: .shortened))"
                 } ?? "尚未检查更新")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             }
         }.font(SettingsStyle.Typography.caption)

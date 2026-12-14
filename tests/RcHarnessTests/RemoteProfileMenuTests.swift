@@ -67,6 +67,7 @@ final class RemoteProfileMenuTests: XCTestCase {
         model.setConnected(true)
         model.setConnectedRemoteProfiles([RemoteProfiles.googleG9N9N.id])
         let menu = RemoteProfileMenuContent.make(model: model, target: nil, action: nil)
+        let connectedColor = SettingsStyle.successColor(increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         XCTAssertEqual(menu.items.count, RemoteProfiles.all.count)
         for (item, profile) in zip(menu.items, model.availableRemoteProfiles) {
             let selected = profile.id == model.remoteProfile.id
@@ -78,7 +79,7 @@ final class RemoteProfileMenuTests: XCTestCase {
             let title = try XCTUnwrap(item.attributedTitle)
             XCTAssertTrue(title.string.hasSuffix("\t●"))
             XCTAssertEqual(title.attribute(.foregroundColor, at: title.length - 1, effectiveRange: nil) as? NSColor,
-                           connected ? .systemGreen : .systemGray)
+                           connected ? connectedColor : .systemGray)
         }
         model.setConnected(false)
         model.setConnectedRemoteProfiles([])

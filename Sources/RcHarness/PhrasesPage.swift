@@ -27,7 +27,7 @@ struct PhrasesPage: View {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
                     Text("把常用语放到遥控器的五个输入位置。")
-                        .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                        .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: SettingsStyle.Spacing.inline) {
                         Image(systemName: "circle.grid.2x2.fill")
@@ -76,7 +76,7 @@ struct PhrasesPage: View {
                     Divider()
                     Text("如何唤出").font(SettingsStyle.Typography.body.weight(.medium))
                     Text("先在按键映射中绑定“唤出常用语”，再用遥控器打开浮层。")
-                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: SettingsStyle.Spacing.sections)
@@ -126,7 +126,7 @@ struct PhrasesPage: View {
                     .buttonStyle(secondaryButton)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
-                    Text("已绑定置顶，其余可拖动排序")
+                    Text("未绑定项可拖动排序")
                         .lineLimit(1)
                     Spacer(minLength: 0)
                     Text("\(model.phrases.count) 条")
@@ -134,7 +134,7 @@ struct PhrasesPage: View {
                         .fixedSize()
                 }
                 .font(SettingsStyle.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(SettingsStyle.secondaryText)
                 .padding(.horizontal, SettingsStyle.panelPadding)
                 .padding(.bottom, SettingsStyle.Spacing.inline)
                 // Only show move buttons when a selection exists
@@ -203,7 +203,7 @@ struct PhrasesPage: View {
                     Spacer(minLength: 0)
                     Text("修改后自动保存")
                         .font(SettingsStyle.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize()
                 }
                 ScrollView {
@@ -223,7 +223,7 @@ struct PhrasesPage: View {
                         guard let id = selectedPhraseID else { return }
                         model.requestDeletion(.phrase(id))
                     }.controlSize(.small)
-                    .foregroundStyle(.red.opacity(0.75))
+                    .foregroundStyle(SettingsStyle.errorColor)
                 }
             }
             .id(selectedPhraseID)
@@ -271,7 +271,7 @@ struct PhrasesPage: View {
                     .overlay { RoundedRectangle(cornerRadius: SettingsStyle.controlRadius).strokeBorder(Color.primary.opacity(0.12)) }
                     .overlay(alignment: .topLeading) {
                         if text.wrappedValue.isEmpty {
-                            Text(textPlaceholder).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                            Text(textPlaceholder).font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                                 .padding(SettingsStyle.controlPadding).allowsHitTesting(false)
                         }
                     }
@@ -444,7 +444,7 @@ private struct PhrasePadKeyStyle<S: Shape>: ButtonStyle {
             .background {
                 shape.fill(SettingsStyle.phrasePadKeyBackground(in: colorScheme))
                     .overlay {
-                        shape.fill(Color.primary.opacity(configuration.isPressed || pressed ? 0.10 : hovered ? 0.05 : 0))
+                        shape.fill(Color.accentColor.opacity(configuration.isPressed || pressed ? 0.20 : hovered || focused ? 0.10 : 0))
                     }
             }
             .overlay {

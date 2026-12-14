@@ -157,7 +157,7 @@ struct MacroTagManagementSheet: View {
 
     @ViewBuilder private var errorMessage: some View {
         if let message {
-            Text(message).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+            Text(message).foregroundStyle(SettingsStyle.errorColor).fixedSize(horizontal: false, vertical: true)
         }
     }
 }

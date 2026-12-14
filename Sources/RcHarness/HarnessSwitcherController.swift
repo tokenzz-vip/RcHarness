@@ -31,7 +31,8 @@ final class HarnessSwitcherController {
         for observer in observers { NSWorkspace.shared.notificationCenter.removeObserver(observer) }
     }
 
-    func show(input: ControllerInput? = nil) {
+    func show(input: ControllerInput? = nil, colorMode: AppColorMode = .graphite) {
+        model.colorMode = colorMode
         model.present(items: runningItems(), frontmostProcessID: NSWorkspace.shared.frontmostApplication?.processIdentifier,
                       triggerInput: input)
         showPanel()
@@ -135,7 +136,8 @@ final class HarnessSwitcherController {
     }
 
     /// Uses sample processes only in --render-settings; never launches the preview apps.
-    func showPreview(narrow: Bool) {
+    func showPreview(narrow: Bool, colorMode: AppColorMode) {
+        model.colorMode = colorMode
         let items = HarnessConfiguration.defaults.enumerated().map { index, harness in
             HarnessSwitcherItem(harnessID: harness.id, name: harness.name,
                                 application: HarnessRunningApplication(processID: Int32(index + 1),

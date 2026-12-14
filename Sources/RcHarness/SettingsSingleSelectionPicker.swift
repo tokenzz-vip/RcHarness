@@ -3,7 +3,6 @@ import SwiftUI
 struct SettingsSelectionOption<Value: Hashable> {
     let value: Value
     let title: String
-    var swatch: Color? = nil
 }
 
 /// A single choice list using the same below-field popover as the tag filter.
@@ -16,14 +15,8 @@ struct SettingsSingleSelectionPicker<Value: Hashable>: View {
     var missingSelectionTitle = "未选择"
 
     var body: some View {
-        let selected = options.first { $0.value == selection }
-        let title = selected?.title ?? missingSelectionTitle
-        SettingsSelectionPopover(title: title, accessibilityLabel: accessibilityLabel, identifier: identifier) {
-            HStack(spacing: SettingsStyle.Spacing.inline) {
-                if let swatch = selected?.swatch { SettingsColorSwatch(color: swatch) }
-                Text(title)
-            }
-        } content: { height, dismiss in
+        let title = options.first { $0.value == selection }?.title ?? missingSelectionTitle
+        SettingsSelectionPopover(title: title, accessibilityLabel: accessibilityLabel, identifier: identifier) { height, dismiss in
             SettingsSingleSelectionMenu(selection: $selection, options: options,
                                         maximumHeight: height, dismiss: dismiss)
         }
@@ -42,7 +35,7 @@ private struct SettingsSingleSelectionMenu<Value: Hashable>: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(options, id: \.value) { option in
-                        SettingsSelectionRow(title: option.title, selected: option.value == selection, swatch: option.swatch) {
+                        SettingsSelectionRow(title: option.title, selected: option.value == selection) {
                             if selection != option.value { selection = option.value }
                             dismiss()
                         }
@@ -54,16 +47,5 @@ private struct SettingsSingleSelectionMenu<Value: Hashable>: View {
             .frame(height: min(maximumHeight, CGFloat(options.count) * 28 + 8))
             .onAppear { proxy.scrollTo(selection, anchor: .center) }
         }
-    }
-}
-
-struct SettingsColorSwatch: View {
-    let color: Color
-
-    var body: some View {
-        Circle().fill(color)
-            .frame(width: 12, height: 12)
-            .overlay { Circle().strokeBorder(.white.opacity(0.35)) }
-            .accessibilityHidden(true)
     }
 }

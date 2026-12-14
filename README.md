@@ -144,7 +144,8 @@ RC_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/RcHarness.app
 
 ```bash
 .build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-pages
-.build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-pages-dark --dark --narrow
+# 可用 --color-mode 指定 graphite（默认）、cobalt、teal 或 iris
+.build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-pages-dark --dark --narrow --color-mode cobalt
 # 按当前型号导出指定 Harness 的映射（默认 chatgpt）
 .build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-claude --remote-profile xiaomi-rc001 --harness claude
 ```

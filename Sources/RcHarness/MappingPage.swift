@@ -96,7 +96,7 @@ struct MappingPage: View {
                 Button("管理绑定") { model.page = .harness }
                     .fixedSize()
             }
-            .buttonStyle(MappingToolbarButtonStyle())
+            .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
             .padding(.horizontal, SettingsStyle.controlPadding)
             .padding(.vertical, SettingsStyle.Spacing.inline)
             .background(SettingsStyle.panelBackground, in: .rect(cornerRadius: SettingsStyle.panelRadius))
@@ -122,7 +122,6 @@ struct MappingCanvas: View {
     @ObservedObject var model: RemoteDashboardModel
     @ObservedObject var live: RemoteLiveStatus
     var readOnly = false
-    @Environment(\.colorScheme) private var colorScheme
     @FocusState private var focusedTrigger: TriggerFocus?
     @FocusState private var focusedArtworkInput: ControllerInput?
     @State private var hoveredCardInput: ControllerInput?
@@ -167,8 +166,8 @@ struct MappingCanvas: View {
                                 .frame(width: layout.remoteWidth, height: layout.remoteHeight)
                                 .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
                             Text(model.remoteProfile.model)
-                                .font(.system(size: 10, design: .monospaced))
-                                .foregroundStyle(.tertiary)
+                                .font(.system(size: SettingsStyle.Typography.smallSize, design: .monospaced))
+                                .foregroundStyle(SettingsStyle.secondaryText)
                         }
                         .frame(width: layout.centerColumnWidth).padding(.top, layout.remoteTop)
                         VStack(spacing: layout.cardSpacing) {
@@ -236,7 +235,7 @@ struct MappingCanvas: View {
         let pressed = live.pressedInputs.contains(input)
         let emphasized = emphasizedInputs.contains(input)
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-        let background = emphasized ? Color.accentColor.opacity(pressed ? 0.17 : 0.09) : SettingsStyle.panelBackground(in: colorScheme)
+        let background = emphasized ? model.colorMode.selectionBackground : SettingsStyle.panelBackground
         let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider
         return Group {
             if input == .options {
@@ -249,8 +248,14 @@ struct MappingCanvas: View {
                 mappingButton(input, height: height)
             }
         }
-        .background(background, in: shape)
-        .overlay { shape.strokeBorder(border).allowsHitTesting(false) }
+        .background {
+            shape.fill(background)
+                .overlay { shape.fill(model.colorMode.tint.opacity(pressed ? 0.08 : 0)) }
+        }
+        .overlay {
+            shape.strokeBorder(border, lineWidth: pressed ? 2 : 1)
+                .allowsHitTesting(false)
+        }
         .onHover { hovering in
             guard !model.editorVisible else { return }
             if hovering { hoveredCardInput = input }
@@ -273,7 +278,7 @@ struct MappingCanvas: View {
                 Spacer()
                 Text(badge).font(SettingsStyle.Typography.caption).foregroundStyle(Color.accentColor)
             }
-            Text(title).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+            Text(title).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .lineLimit(readOnly ? 2 : 1)
         }
         .padding(SettingsStyle.Spacing.inline)
@@ -339,7 +344,7 @@ struct MappingCanvas: View {
         let detail = allowsExtraLine ? cardDetail(mapping.action) : nil
         let label = VStack(alignment: .leading, spacing: 2) {
             Text(trigger.title)
-                .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
+                .foregroundStyle(SettingsStyle.secondaryText)
                 .lineLimit(1)
             if mapping.action == .disabled {
                 Image(systemName: readOnly ? "minus" : "plus")
@@ -351,11 +356,13 @@ struct MappingCanvas: View {
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
                     .lineLimit(allowsExtraLine && detail == nil ? 2 : 1)
+                    .truncationMode(.middle)
+                    .minimumScaleFactor(0.92)
                     .fixedSize(horizontal: false, vertical: true)
                 if let detail {
                     Text(detail)
                         .font(.system(size: 10, design: mapping.action == .rapidDelete ? .default : .monospaced))
-                        .foregroundStyle(SettingsStyle.mappingTriggerLabel(in: colorScheme))
+                        .foregroundStyle(SettingsStyle.secondaryText)
                         .lineLimit(1)
                 }
             }
@@ -364,12 +371,6 @@ struct MappingCanvas: View {
         .padding(.horizontal, 4)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .contentShape(.rect(cornerRadius: SettingsStyle.itemRadius))
-        .background(
-            // Subtle hover tint on empty slots so they feel clickable
-            mapping.action == .disabled && !readOnly
-                ? SettingsStyle.buttonBackground.opacity(0)   // placeholder; actual hover handled by MappingTriggerButtonStyle
-                : Color.clear
-        )
 
         return Group {
             if readOnly {
@@ -397,7 +398,7 @@ struct MappingCanvas: View {
         case .switchApplications: "切换应用"
         case .macro:
             if let macro = model.macros.first(where: { $0.id.uuidString == mapping.referenceID }) {
-                DefaultMacros.cardTitle(for: macro)
+                DefaultMacros.cardTitle(for: macro, compact: true)
             } else {
                 model.mappingTitle(mapping)
             }
@@ -429,7 +430,7 @@ private struct MappingTriggerButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: 4)
-            let fill = Color.primary.opacity(configuration.isPressed ? 0.10 : isHovered ? 0.055 : 0)
+            let fill = Color.accentColor.opacity(configuration.isPressed ? 0.15 : isHovered ? 0.08 : 0)
             configuration.label
                 .background {
                     shape.fill(fill)
@@ -437,35 +438,6 @@ private struct MappingTriggerButtonStyle: ButtonStyle {
                         .allowsHitTesting(false)
                 }
                 .onHover { isHovered = $0 }
-        }
-    }
-}
-
-private struct MappingToolbarButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        ToolbarButton(configuration: configuration)
-    }
-
-    private struct ToolbarButton: View {
-        let configuration: ButtonStyleConfiguration
-        @Environment(\.isEnabled) private var isEnabled
-        @State private var isHovered = false
-
-        var body: some View {
-            let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-            configuration.label
-                .font(SettingsStyle.Typography.body.weight(.medium))
-                .foregroundStyle(.primary)
-                .padding(.horizontal, 10)
-                .frame(minWidth: 28, minHeight: 28)
-                .background(SettingsStyle.buttonBackground, in: shape)
-                .overlay {
-                    shape.fill(.primary.opacity(configuration.isPressed ? 0.12 : isHovered ? 0.055 : 0))
-                        .allowsHitTesting(false)
-                }
-                .contentShape(shape)
-                .opacity(isEnabled ? 1 : 0.42)
-                .onHover { isHovered = $0 && isEnabled }
         }
     }
 }
@@ -538,12 +510,12 @@ struct MappingFooter: View {
             Button("恢复默认…", role: .destructive) { SettingsDialogs.resetMapping(model) }
                 .help("恢复当前方案的默认映射")
         }
-        .buttonStyle(MappingToolbarButtonStyle())
+        .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
         .frame(maxWidth: MappingLayout.maximumWidth)
         .padding(.horizontal, SettingsStyle.pagePadding)
         .padding(.vertical, SettingsStyle.Spacing.inline)
         .frame(maxWidth: .infinity)
-        .background(SettingsStyle.subtle)
+        .background(SettingsStyle.panelBackground)
         .overlay(alignment: .top) { Divider() }
     }
 }
@@ -903,7 +875,7 @@ struct ActionMappingEditor: View {
                 if let referenceID = value.referenceID, !referenceID.isEmpty,
                    !model.phrases.contains(where: { $0.id.uuidString == referenceID }) {
                     Text("引用的常用语已删除，请重新选择。")
-                        .font(.caption).foregroundStyle(.red)
+                        .font(.caption).foregroundStyle(SettingsStyle.errorColor)
                 }
                 Button("管理常用语") { model.page = .phrases }.buttonStyle(.link).font(.caption)
             }

@@ -21,6 +21,7 @@ struct HarnessRootView: View {
 
 @MainActor
 struct SetupView: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     @ObservedObject var model: RemoteDashboardModel
     @ObservedObject var setup: SetupFlow
 
@@ -49,10 +50,9 @@ struct SetupView: View {
             footer
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(Color(nsColor: .controlBackgroundColor))
+        .background(SettingsStyle.pageBackground)
         .frame(minWidth: SettingsStyle.minimumWindowSize.width, minHeight: SettingsStyle.minimumWindowSize.height)
-        .accentColor(model.colorMode.tint)
-        .tint(model.colorMode.actionTint)
+        .settingsColors(model.colorMode)
         .ignoresSafeArea(.container, edges: .top)
         .overlay(alignment: .topTrailing) {
             if let notice = model.actionNotices.first {
@@ -79,12 +79,7 @@ struct SetupView: View {
         .frame(maxWidth: 900)
         .padding(.horizontal, 36).padding(.top, 28).padding(.bottom, 16)
         .frame(maxWidth: .infinity)
-        // Use page background instead of windowBackgroundColor so the strip
-        // doesn't form a visually heavy gray band above content.
-        .background(Color(nsColor: .controlBackgroundColor))
-        .overlay(alignment: .bottom) {
-            Divider()
-        }
+        .background(SettingsStyle.panelBackground)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("设置向导进度")
     }
@@ -113,8 +108,8 @@ struct SetupView: View {
     }
 
     private func stepIndicator(for step: SetupStep, current: Bool, previous: Bool) -> some View {
-        let fill: Color = current ? .accentColor : previous ? .accentColor.opacity(0.1) : Color(nsColor: .controlBackgroundColor)
-        let border: Color = current || previous ? .accentColor : .primary.opacity(0.18)
+        let fill = current ? model.colorMode.actionTint : previous ? model.colorMode.selectionBackground : SettingsStyle.panelBackground
+        let border: Color = current ? model.colorMode.actionTint : previous ? model.colorMode.tint : .primary.opacity(0.18)
         let foreground: Color = current ? .white : previous ? .accentColor : .secondary
         return ZStack {
             Circle().fill(fill)
@@ -160,7 +155,7 @@ struct SetupView: View {
         VStack(alignment: .leading, spacing: 10) {
             if !setup.canContinue(readiness), let blockingHint {
                 Label(blockingHint, systemImage: "info.circle")
-                    .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                    .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: SettingsStyle.Spacing.controls) {
@@ -240,7 +235,7 @@ struct SetupView: View {
                         ForEach(model.availableRemoteProfiles) { Text($0.selectionName).tag($0.id) }
                     }
                     Text(model.remoteProfile.model + " · " + model.remoteProfile.validation.rawValue)
-                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     if !model.remoteProfile.pairingButtons.isEmpty {
                         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
                             HStack(spacing: 8) {
@@ -254,7 +249,7 @@ struct SetupView: View {
                                 }
                             }
                             Text(model.remoteProfile.pairingHint)
-                                .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                                .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                                 .fixedSize(horizontal: false, vertical: true)
                         }.font(.system(size: 13))
                     }
@@ -266,12 +261,12 @@ struct SetupView: View {
                 SettingsPanel("连接与按键检查", symbol: "antenna.radiowaves.left.and.right") {
                     status("按键连接", ready: model.isConnected)
                     status("语音连接", ready: model.voiceReady)
-                    Text(model.voiceStatus).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                    Text(model.voiceStatus).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     Divider()
                     if setup.testedInputs.isEmpty {
                         Label {
-                            Text("按一下\(Text("非语音键").foregroundColor(.red).bold())，检查按键是否能被接收。")
+                            Text("按一下\(Text("非语音键").foregroundColor(SettingsStyle.errorColor).bold())，检查按键是否能被接收。")
                         } icon: {
                             Image(systemName: "hand.tap")
                                 .font(.system(size: 16, weight: .medium))
@@ -280,10 +275,10 @@ struct SetupView: View {
                         .fixedSize(horizontal: false, vertical: true)
                     } else {
                         Label("已收到：" + setup.testedInputs.sorted { $0.rawValue < $1.rawValue }.map(\.label).joined(separator: "、"), systemImage: "checkmark.circle.fill")
-                            .foregroundStyle(.green)
+                            .foregroundStyle(successColor)
                     }
                     Text("向导内的非语音键仅用于检测，不执行已配置的动作。")
-                        .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                        .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 }.font(.system(size: 13))
             }
         }
@@ -329,7 +324,7 @@ struct SetupView: View {
                 Text(model.useRemoteMicrophone
                      ? "使用遥控器麦克风，并在语音工具中选择 RcHarness 遥控器麦克风。"
                      : "关闭后使用其他麦克风，需在语音工具内做调整。")
-                    .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                    .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 if model.voiceTapAvailable {
                     Picker("触发方式", selection: Binding(get: { model.voiceMode }, set: { model.voiceMode = $0 })) {
                         Text("按住说话").tag(VoiceTriggerMode.hold)
@@ -343,10 +338,10 @@ struct SetupView: View {
                 Text(model.voiceMode == .hold ? "在语音工具中，把“按住说话”快捷键设为上方按键。" : "在语音工具中，把“点按开始 / 结束”快捷键设为上方按键。")
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                 Text(model.useRemoteMicrophone ? "点按模式会让遥控器麦克风持续收音，第二次按键结束。" : "目标工具使用其他麦克风，请在语音工具内做调整。")
-                    .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             SettingsPanel("在输入工具中检查", symbol: "checklist") {
-                Text("1. 打开\(Text("输入法").foregroundColor(.red).bold())或听写工具的语音设置。")
+                Text("1. 打开\(Text("输入法").foregroundColor(SettingsStyle.errorColor).bold())或听写工具的语音设置。")
                 Text(model.useRemoteMicrophone ? "2. 麦克风选择“\(receiverName)”。" : "2. 在语音工具内选择要使用的麦克风。")
                 Text("3. 设置相同的快捷键和触发方式。")
                 Text("使用 Fn / 地球键时，检查系统键盘设置中该按键的用途，避免同时触发系统动作。")
@@ -380,7 +375,7 @@ struct SetupView: View {
                     .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 Button("发送 1 秒测试音") { model.playTestTone() }
                     .disabled(model.audioBusy || !model.outputDevices.contains { $0.id == model.outputUID })
-                Text(VoiceSetupGuidance.checkInputLevel).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                Text(VoiceSetupGuidance.checkInputLevel).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -419,7 +414,7 @@ struct SetupView: View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
             Text(title).font(.system(size: 13))
             Spacer(minLength: 12)
-            SettingsStatus(title: ready ? "已就绪" : pending, color: ready ? .green : .orange)
+            SettingsStatus(title: ready ? "已就绪" : pending, color: ready ? successColor : SettingsStyle.warningColor)
         }
     }
 

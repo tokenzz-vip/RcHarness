@@ -25,7 +25,7 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
 }
 
 enum AppColorMode: String, CaseIterable, Identifiable {
-    case graphite, cobalt, iris, plum, teal, raspberry, caramel, electricPurple, safari
+    case graphite, cobalt, teal, iris
 
     var id: String { rawValue }
 
@@ -33,73 +33,89 @@ enum AppColorMode: String, CaseIterable, Identifiable {
         switch self {
         case .graphite: "经典灰"
         case .cobalt: "钴蓝"
-        case .iris: "鸢尾紫"
-        case .plum: "梅子紫"
         case .teal: "湖蓝绿"
-        case .raspberry: "覆盆子红"
-        case .caramel: "焦糖橙"
-        case .electricPurple: "电光紫"
-        case .safari: "指南针蓝"
+        case .iris: "鸢尾紫"
         }
     }
 
-    private var colors: (light: UInt32, dark: UInt32) {
+    // Resolve old preferences without writing them back until the user makes a choice.
+    static func resolve(_ value: String?) -> Self {
+        switch value {
+        case "safari": .cobalt
+        case "plum", "electricPurple", "raspberry": .iris
+        default: value.flatMap(Self.init(rawValue:)) ?? .graphite
+        }
+    }
+
+    // Light ink in dark mode needs a separate, deeper fill under white labels.
+    private struct Palette {
+        let ink: NSColor
+        let selection: NSColor
+        let action: NSColor
+        let sidebar: NSColor
+
+        static let graphite = Self(
+            ink: .settingsColor(light: 0x363636, dark: 0xEEEEEE),
+            selection: .settingsColor(light: 0xDBDBDB, dark: 0x414141),
+            action: .settingsColor(light: 0x505050, dark: 0x737373),
+            sidebar: .settingsColor(light: 0xEFEFEF, dark: 0x212121)
+        )
+        static let cobalt = Self(
+            ink: .settingsColor(light: 0x174FA6, dark: 0x9CC6FF),
+            selection: .settingsColor(light: 0xD8E7FC, dark: 0x243E60),
+            action: .settingsColor(light: 0x1D60C5, dark: 0x266ED8),
+            sidebar: .settingsColor(light: 0xEDF1F7, dark: 0x1F232B)
+        )
+        static let teal = Self(
+            ink: .settingsColor(light: 0x075E59, dark: 0x82DCD0),
+            selection: .settingsColor(light: 0xCEEAE5, dark: 0x1D4441),
+            action: .settingsColor(light: 0x08756E, dark: 0x0B8076),
+            sidebar: .settingsColor(light: 0xECF2F1, dark: 0x1C2525)
+        )
+        static let iris = Self(
+            ink: .settingsColor(light: 0x583B9E, dark: 0xCAB5FF),
+            selection: .settingsColor(light: 0xE7DFF9, dark: 0x403458),
+            action: .settingsColor(light: 0x6C4BC0, dark: 0x795BCE),
+            sidebar: .settingsColor(light: 0xF1EFF6, dark: 0x24212A)
+        )
+    }
+
+    private var palette: Palette {
         switch self {
-        case .graphite: (0x4D4D4D, 0xD0D0D0)
-        case .cobalt: (0x1A65D3, 0xADD1FF)
-        case .iris: (0x6D28D9, 0xBBADFF)
-        case .plum: (0x9333EA, 0xCC8EFF)
-        case .teal: (0x0A8FA8, 0x65E2D0)
-        case .raspberry: (0xBF1B60, 0xFFADD4)
-        case .caramel: (0xD47A07, 0xF5B82E)
-        case .electricPurple: (0x5B2EDA, 0xBC90FD)
-        case .safari: (0x0C9FE0, 0x82CBFC)
+        case .graphite: .graphite
+        case .cobalt: .cobalt
+        case .teal: .teal
+        case .iris: .iris
         }
     }
 
-    var actionTint: Color { Color(nsColor: Self.rgb(colors.light)) }
-
+    var actionTint: Color { Color(nsColor: palette.action) }
     var tint: Color { Color(nsColor: selectionInk) }
     var selectionBackground: Color { Color(nsColor: selectionFill) }
+    var sidebarBackground: Color { Color(nsColor: palette.sidebar) }
+    var selectionInk: NSColor { palette.ink }
+    var selectionFill: NSColor { palette.selection }
+}
 
-    var selectionInk: NSColor {
-        let values = colors
-        return Self.adaptiveColor(light: values.light, dark: values.dark)
-    }
-
-    var selectionFill: NSColor {
-        let values: (light: UInt32, dark: UInt32) = switch self {
-        case .graphite: (0xE7E7E7, 0x3A3A3A)
-        case .cobalt: (0xDCECFF, 0x1B3659)
-        case .iris: (0xEEEAFF, 0x2A1D5E)
-        case .plum: (0xF4E8FF, 0x361850)
-        case .teal: (0xCCFAF0, 0x0F4440)
-        case .raspberry: (0xFFE8F3, 0x451540)
-        case .caramel: (0xFEF2C0, 0x3D1A05)
-        case .electricPurple: (0xECE8FF, 0x28186A)
-        case .safari: (0xDDF1FF, 0x0A2C47)
-        }
-        return Self.adaptiveColor(light: values.light, dark: values.dark)
-    }
-
-    var sidebarBackground: Color? {
-        switch self {
-        case .graphite: Color(nsColor: Self.adaptiveColor(light: 0xF3F3F3, dark: 0x242424))
-        case .safari: Color(nsColor: Self.adaptiveColor(light: 0xF5F7FA, dark: 0x222A34))
-        default: nil
-        }
-    }
-
-    private static func adaptiveColor(light: UInt32, dark: UInt32) -> NSColor {
+extension NSColor {
+    static func settingsColor(light: UInt32, dark: UInt32) -> NSColor {
         NSColor(name: nil) { appearance in
             let hex = appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? dark : light
-            return rgb(hex)
+            return NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
+                           green: CGFloat((hex >> 8) & 255) / 255,
+                           blue: CGFloat(hex & 255) / 255, alpha: 1)
         }
     }
+}
 
-    private static func rgb(_ hex: UInt32) -> NSColor {
-        NSColor(srgbRed: CGFloat((hex >> 16) & 255) / 255,
-                green: CGFloat((hex >> 8) & 255) / 255,
-                blue: CGFloat(hex & 255) / 255, alpha: 1)
+extension EnvironmentValues {
+    @Entry var appColorMode: AppColorMode = .graphite
+}
+
+extension View {
+    func settingsColors(_ mode: AppColorMode) -> some View {
+        environment(\.appColorMode, mode)
+            .accentColor(mode.tint)
+            .tint(mode.actionTint)
     }
 }

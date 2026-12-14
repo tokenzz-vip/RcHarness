@@ -8,13 +8,11 @@ struct ProfilesPage: View {
     let onNewProfile: () -> Void
     let onDuplicate: (UUID) -> Void
 
-    @FocusState private var searchFocused: Bool
     @FocusState private var focusedRowID: UUID?
     @State private var query = ""
     @State private var previewedID: UUID?
 
-    private let libraryWidth: CGFloat = 252
-    private let secondaryText = Color.primary.opacity(0.78)
+    private let secondaryText = SettingsStyle.secondaryText
 
     private var secondaryButton: SettingsActionButtonStyle {
         SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false)
@@ -30,10 +28,9 @@ struct ProfilesPage: View {
 
         HStack(spacing: 0) {
             library(profiles, selectedID: selectedID, bindings: bindings)
-                .frame(width: libraryWidth)
+                .frame(width: SettingsStyle.libraryWidth)
                 .frame(maxHeight: .infinity)
-                .background(SettingsStyle.subtle)
-                .background(SettingsStyle.pageBackground)
+                .background(SettingsStyle.libraryBackground)
             SettingsStyle.workspaceDivider.frame(width: 1)
                 .accessibilityHidden(true)
             if let selected {
@@ -53,7 +50,7 @@ struct ProfilesPage: View {
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(SettingsStyle.panelBackground)
+        .background(SettingsStyle.pageBackground)
         .clipShape(.rect(cornerRadius: SettingsStyle.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
@@ -95,7 +92,8 @@ struct ProfilesPage: View {
             .padding(.horizontal, SettingsStyle.Spacing.groups)
             .frame(height: 48)
 
-            searchField
+            SettingsSearchField(colorMode: model.colorMode, prompt: "搜索方案或应用", query: $query)
+                .onExitCommand { query = "" }
                 .padding(.horizontal, SettingsStyle.Spacing.groups)
                 .padding(.bottom, SettingsStyle.Spacing.controls)
             Divider()
@@ -115,40 +113,6 @@ struct ProfilesPage: View {
                     if let id { proxy.scrollTo(id) }
                 }
             }
-        }
-    }
-
-    private var searchField: some View {
-        HStack(spacing: SettingsStyle.Spacing.inline) {
-            Image(systemName: "magnifyingglass")
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
-            TextField("搜索方案或应用", text: $query)
-                .textFieldStyle(.plain)
-                .focused($searchFocused)
-            if !query.isEmpty {
-                Button {
-                    query = ""
-                    searchFocused = true
-                } label: {
-                    Image(systemName: "xmark.circle.fill")
-                        .foregroundStyle(secondaryText)
-                }
-                .buttonStyle(.plain)
-                .accessibilityLabel("清除搜索")
-                .help("清除搜索")
-            }
-        }
-        .padding(.horizontal, SettingsStyle.Spacing.inline)
-        .frame(height: 30)
-        .background(SettingsStyle.buttonBackground, in: .rect(cornerRadius: SettingsStyle.controlRadius))
-        .overlay {
-            RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                .strokeBorder(searchFocused ? model.colorMode.tint : .clear)
-                .allowsHitTesting(false)
-        }
-        .onExitCommand {
-            if !query.isEmpty { query = "" }
         }
     }
 
@@ -228,12 +192,12 @@ struct ProfilesPage: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
                 if isDefault {
-                    SettingsStatus(title: "默认", color: model.colorMode.tint)
+                    SettingsStatus(title: "默认")
                         .fixedSize(horizontal: true, vertical: false)
                         .help("前台应用没有可用的 Harness 绑定时使用此方案。")
                 }
                 if isActive {
-                    SettingsStatus(title: isMapping ? "当前生效" : "映射已暂停", color: secondaryText)
+                    SettingsStatus(title: isMapping ? "当前生效" : "映射已暂停", color: isMapping ? model.colorMode.tint : SettingsStyle.warningColor)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
@@ -362,7 +326,7 @@ struct ProfilesPage: View {
                         .font(SettingsStyle.Typography.small.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 6).padding(.vertical, 2)
-                        .background(Color.accentColor.opacity(0.09), in: Capsule())
+                        .background(model.colorMode.selectionBackground, in: Capsule())
                         .accessibilityHidden(true)
                 }
             }

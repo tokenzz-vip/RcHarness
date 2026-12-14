@@ -24,7 +24,9 @@ scripts/build_app.sh .build/RcHarness.app
 
 1. 使用 `RC_HARNESS_LOCAL_SIGNING_IDENTITY` 指定的固定 Apple 证书。非交互命令未继承该变量时，通过 `zsh -ic` 加载 `~/.zshrc`。确认变量非空、值不是 `-`，且与 `security find-identity -v -p codesigning` 列出的有效身份匹配。身份不可用时停止并报告原因。
 2. 运行 `scripts/build_app.sh .build/RcHarness.app`。核对应用及随包 HAL 驱动的签名证书均与固定证书一致，并分别执行 `codesign --verify --deep --strict`。
-3. 将通过校验的新应用包整体安装到 `/Applications/RcHarness.app`。替换前确认目标是 RcHarness（Bundle ID `vip.tokenzz.rcharness`），保留旧包直到已安装的新包通过 `codesign --verify --deep --strict`，并确认主程序与构建产物一致。安装或校验失败时保留构建产物、恢复旧包（若已移开），并报告失败步骤和系统错误。
+3. 替换前确认现有目标是 RcHarness（Bundle ID `vip.tokenzz.rcharness`）。如果 RcHarness 正在运行，正常退出并确认旧主进程及 `--remote-volume-guard` 子进程均已结束。退出失败时保留原安装和构建产物，报告仍在运行的进程。
+4. 将通过校验的新应用包整体安装到 `/Applications/RcHarness.app`。保留旧包直到已安装的新包通过 `codesign --verify --deep --strict`，并确认主程序与构建产物一致。安装或校验失败时保留构建产物、恢复旧包（若已移开），并报告失败步骤和系统错误。
+5. 若安装前 RcHarness 正在运行，从 `/Applications/RcHarness.app` 重新启动。用 `lsof -a -p <新主进程 PID> -d txt` 核对实际加载的主程序位于新包内。启动或进程路径校验失败时报告失败步骤和系统错误。
 
 ## 约定
 

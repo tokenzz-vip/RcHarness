@@ -6,21 +6,26 @@ enum DefaultMacros {
     // Each release adds only its new presets, preserving deletions from older sets.
     static let version = 6
 
-    /// Mapping cards show the action before the app prefix; saved names stay intact.
-    static func cardTitle(for macro: SavedMacro) -> String {
-        guard presetNames[macro.id] == macro.name,
+    /// Only shorten untouched preset names. Saved names and editor labels stay intact.
+    static func cardTitle(for macro: SavedMacro, compact: Bool = false) -> String {
+        guard let preset = presetsByID[macro.id], preset.name == macro.name,
               let separator = macro.name.firstIndex(of: "-") else { return macro.name }
-        return String(macro.name[macro.name.index(after: separator)...])
+        let title = macro.name[macro.name.index(after: separator)...]
+        guard compact else { return String(title) }
+        if title.hasPrefix("转到会话标签页") { return String(title.dropFirst("转到会话".count)) }
+        if title.hasPrefix("转到最近聊天") { return String(title.dropFirst("转到".count)) }
+        if let start = title.firstIndex(of: "（"), title[start...].contains("+"),
+           let shortcut = preset.steps.first?.mapping.shortcut {
+            return "\(title[..<start]) \(shortcut.label)"
+        }
+        return String(title)
     }
 
-    private static let presetNames = Dictionary(uniqueKeysWithValues:
-        (chatgpt + claude + cursor + deepSeek + workBuddy + openCode).map { ($0.id, $0.name) })
-
-    private static let presetTagIDs = Dictionary(uniqueKeysWithValues:
-        (chatgpt + claude + cursor + deepSeek + workBuddy + openCode).map { ($0.id, $0.tagIDs) })
+    private static let presetsByID = Dictionary(uniqueKeysWithValues:
+        (chatgpt + claude + cursor + deepSeek + workBuddy + openCode).map { ($0.id, $0) })
 
     static func legacyTagIDs(for id: UUID) -> Set<String> {
-        presetTagIDs[id] ?? [MacroTag.general.id]
+        presetsByID[id]?.tagIDs ?? [MacroTag.general.id]
     }
 
     // macOS defaults: https://learn.chatgpt.com/docs/reference/commands

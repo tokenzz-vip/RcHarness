@@ -65,6 +65,7 @@ private struct VoiceShortcutPopoverAnchor: NSViewRepresentable {
     let mode: VoiceTriggerMode
     @Binding var shortcut: RecordedShortcut
     @Binding var isPresented: Bool
+    @Environment(\.appColorMode) private var colorMode
 
     func makeCoordinator() -> Coordinator { Coordinator(configuration: self) }
 
@@ -115,7 +116,7 @@ private struct VoiceShortcutPopoverAnchor: NSViewRepresentable {
                     self.configuration.shortcut = choice.shortcut
                     self.popover.performClose(nil)
                 })
-            let controller = NSHostingController(rootView: content)
+            let controller = NSHostingController(rootView: content.settingsColors(configuration.colorMode))
             controller.view.appearance = sender.effectiveAppearance
             popover.contentViewController = controller
             popover.contentSize = NSSize(width: VoiceShortcutPopoverLayout.width, height: layout.contentHeight)
@@ -210,6 +211,7 @@ struct VoiceShortcutSelectionPanel: View {
 
 @MainActor
 private struct VoiceShortcutKeyButton: View {
+    @Environment(\.appColorMode) private var colorMode
     let key: VoiceShortcutKey
     let selected: Bool
     let action: () -> Void
@@ -235,7 +237,7 @@ private struct VoiceShortcutKeyButton: View {
             .padding(.horizontal, 10)
             .frame(maxWidth: .infinity)
             .frame(height: 40)
-            .background(selected ? Color.accentColor.opacity(0.11) : Color.primary.opacity(hovering ? 0.065 : 0.028),
+            .background(selected ? colorMode.selectionBackground : Color.primary.opacity(hovering ? 0.065 : 0.028),
                         in: RoundedRectangle(cornerRadius: 10))
             .overlay {
                 RoundedRectangle(cornerRadius: 10)

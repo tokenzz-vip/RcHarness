@@ -31,7 +31,7 @@ struct SettingsSelectionPopover<Label: View, Content: View>: View {
         .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: 6))
         .overlay {
             RoundedRectangle(cornerRadius: 6)
-                .strokeBorder(Color.primary.opacity(isPresented || hovering ? 0.22 : 0.12))
+                .strokeBorder(isPresented ? Color.accentColor : Color.primary.opacity(hovering ? 0.22 : 0.12))
         }
         .onHover { hovering = $0 }
         .accessibilityHidden(true)
@@ -60,6 +60,7 @@ extension SettingsSelectionPopover where Label == Text {
 @MainActor
 private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentable {
     @Binding var isPresented: Bool
+    @Environment(\.appColorMode) private var colorMode
     let accessibilityLabel: String
     let accessibilityValue: String
     let accessibilityHelp: String
@@ -118,7 +119,7 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
             let content = configuration.content(availableHeight, { [weak self] in self?.popover.performClose(nil) })
                 .frame(width: sender.bounds.width)
                 .background(Color(nsColor: .windowBackgroundColor))
-            let controller = NSHostingController(rootView: content)
+            let controller = NSHostingController(rootView: content.settingsColors(configuration.colorMode))
             controller.view.appearance = sender.effectiveAppearance
             popover.contentViewController = controller
             let height = controller.view.fittingSize.height
@@ -143,7 +144,6 @@ private struct SettingsSelectionPopoverAnchor<Content: View>: NSViewRepresentabl
 struct SettingsSelectionRow: View {
     let title: String
     let selected: Bool
-    var swatch: Color? = nil
     let action: () -> Void
 
     var body: some View {
@@ -154,7 +154,6 @@ struct SettingsSelectionRow: View {
                     .opacity(selected ? 1 : 0)
                     .frame(width: 14)
                     .accessibilityHidden(true)
-                if let swatch { SettingsColorSwatch(color: swatch) }
                 Text(title).lineLimit(1).truncationMode(.tail)
                 Spacer(minLength: 0)
             }
@@ -178,13 +177,14 @@ private struct SettingsSelectionRowStyle: ButtonStyle {
 
     private struct Row: View {
         let configuration: Configuration
+        @Environment(\.appColorMode) private var colorMode
         @State private var hovering = false
         @Environment(\.isEnabled) private var isEnabled
 
         var body: some View {
             configuration.label
                 .foregroundStyle(!isEnabled ? Color.secondary : hovering || configuration.isPressed ? Color.white : Color.primary)
-                .background(isEnabled && (hovering || configuration.isPressed) ? Color.accentColor : .clear,
+                .background(isEnabled && (hovering || configuration.isPressed) ? colorMode.actionTint : .clear,
                             in: RoundedRectangle(cornerRadius: 4))
                 .onHover { hovering = $0 }
         }

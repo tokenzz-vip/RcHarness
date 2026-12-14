@@ -4,7 +4,7 @@ import UniformTypeIdentifiers
 
 /// Keeps an enabled switch visibly on even when its window is inactive.
 struct SettingsSwitchStyle: ToggleStyle {
-    var tint: Color? = nil
+    let tint: Color
     var showsFocusRing = true
 
     func makeBody(configuration: Configuration) -> some View {
@@ -14,9 +14,8 @@ struct SettingsSwitchStyle: ToggleStyle {
 
 private struct SettingsSwitchBody: View {
     let configuration: ToggleStyleConfiguration
-    let tint: Color?
+    let tint: Color
     let showsFocusRing: Bool
-    @Environment(\.controlActiveState) private var activeState
     @Environment(\.isEnabled) private var isEnabled
     @Environment(\.controlSize) private var controlSize
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -38,10 +37,10 @@ private struct SettingsSwitchBody: View {
                     .accessibilityHidden(true)
                     .overlay {
                         Capsule()
-                            .fill(configuration.isOn ? onColor : SettingsStyle.switchOff)
+                            .fill(configuration.isOn ? tint : SettingsStyle.switchOff)
                             .overlay(alignment: configuration.isOn ? .trailing : .leading) {
                                 Circle()
-                                    .fill(tint == nil && configuration.isOn && colorScheme == .dark ? Color(white: 0.15) : .white)
+                                    .fill(.white)
                                     .shadow(color: .black.opacity(0.15), radius: 1, y: 1)
                                     .padding(2)
                             }
@@ -74,12 +73,6 @@ private struct SettingsSwitchBody: View {
             Toggle(configuration).toggleStyle(.switch)
         }
     }
-
-    private var onColor: Color {
-        tint ?? Color.accentColor.opacity(activeState == .key ? 1 : 0.68)
-    }
-
-    @Environment(\.colorScheme) private var colorScheme
 }
 
 /// The switch supplies its own state feedback; pressing must not dim its label.
@@ -108,17 +101,16 @@ struct SettingsActionButtonStyle: ButtonStyle {
 
         var body: some View {
             let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-            let foreground: Color = prominent ? .white : configuration.role == .destructive ? .red : .primary
+            let foreground: Color = prominent ? .white : configuration.role == .destructive ? SettingsStyle.errorColor : .primary
             let feedback: Color = prominent ? .black : .primary
             configuration.label
                 .font(SettingsStyle.Typography.body.weight(.medium))
                 .foregroundStyle(foreground)
                 .padding(.horizontal, SettingsStyle.Spacing.inline + 2)
                 .frame(minWidth: 28, minHeight: 28)
-                .background(prominent ? tint : SettingsStyle.buttonBackground, in: shape)
-                .overlay {
-                    shape.fill(feedback.opacity(configuration.isPressed ? 0.14 : hovered ? 0.06 : 0))
-                        .allowsHitTesting(false)
+                .background {
+                    shape.fill(prominent ? tint : SettingsStyle.buttonBackground)
+                        .overlay { shape.fill(feedback.opacity(configuration.isPressed ? 0.14 : hovered ? 0.06 : 0)) }
                 }
                 .contentShape(shape)
                 .opacity(enabled ? 1 : 0.42)
@@ -165,7 +157,7 @@ struct SettingsWorkspace<Library: View, Detail: View>: View {
             library()
                 .frame(width: SettingsStyle.libraryWidth)
                 .frame(maxHeight: .infinity, alignment: .top)
-                .background(SettingsStyle.subtle)
+                .background(SettingsStyle.libraryBackground)
             SettingsStyle.workspaceDivider.frame(width: 1)
             detail()
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -213,15 +205,16 @@ struct SettingsSearchField: View {
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
                 .accessibilityLabel("清除搜索")
+                .help("清除搜索")
             }
         }
         .font(SettingsStyle.Typography.body)
         .padding(.horizontal, SettingsStyle.Spacing.inline)
         .frame(height: 30)
-        .background(SettingsStyle.buttonBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
+        .background(Color(nsColor: .controlBackgroundColor), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                .strokeBorder(focused ? colorMode.tint : .clear)
+                .strokeBorder(focused ? colorMode.tint : SettingsStyle.workspaceDivider)
                 .allowsHitTesting(false)
         }
     }
@@ -233,7 +226,6 @@ struct SettingsPanel<Content: View>: View {
     let contentPadding: EdgeInsets
     let spacing: CGFloat
     @ViewBuilder var content: Content
-    @Environment(\.colorScheme) private var colorScheme
     init(_ title: String = "", symbol: String? = nil,
          contentPadding: EdgeInsets = SettingsStyle.panelInsets,
          spacing: CGFloat = SettingsStyle.Spacing.groups,
@@ -254,7 +246,7 @@ struct SettingsPanel<Content: View>: View {
         }
         .padding(contentPadding)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(SettingsStyle.panelBackground(in: colorScheme), in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
         .overlay {
             RoundedRectangle(cornerRadius: SettingsStyle.panelRadius)
                 .strokeBorder(SettingsStyle.workspaceDivider)
@@ -264,6 +256,9 @@ struct SettingsPanel<Content: View>: View {
 }
 
 struct SettingsStatus: View {
+    @Environment(\.settingsSuccessColor) private var successColor
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
     let title: String
     var color: Color = .secondary
     var fixedWidth: CGFloat?
@@ -275,9 +270,18 @@ struct SettingsStatus: View {
     }
 
     var body: some View {
+        let colors = badgeColors
         label
-            .foregroundStyle(color == .secondary ? Color.primary.opacity(0.6) : color)
-            .background(color.opacity(color == .secondary ? 0.07 : 0.12), in: Capsule())
+            .foregroundStyle(colors.text)
+            .background(colors.fill, in: Capsule())
+    }
+
+    private var badgeColors: (text: Color, fill: Color) {
+        if color == successColor, colorScheme == .light, contrast == .standard {
+            return (color, SettingsStyle.lightSuccessBadgeFill)
+        }
+        if color == .secondary { return (SettingsStyle.secondaryText, color.opacity(0.07)) }
+        return (color, color.opacity(0.10))
     }
 
     @ViewBuilder
@@ -319,7 +323,7 @@ struct SettingsPreference<Control: View>: View {
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(title).font(SettingsStyle.Typography.listTitle)
-                if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true).lineSpacing(1) }
+                if !detail.isEmpty { Text(detail).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText).fixedSize(horizontal: false, vertical: true).lineSpacing(1) }
             }
             .accessibilityElement(children: .combine)
             Spacer(minLength: 18)
@@ -330,6 +334,10 @@ struct SettingsPreference<Control: View>: View {
 
 func openSystemSettings(_ url: String) {
     if let url = URL(string: url) { NSWorkspace.shared.open(url) }
+}
+
+func batteryPercentageText(for level: Float) -> String {
+    "\(Int((level * 100).rounded()))%"
 }
 
 func batterySymbol(for level: Float) -> String {
@@ -440,10 +448,11 @@ struct LiveRemoteArtwork: View {
 }
 
 struct LivePressIndicator: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     @ObservedObject var live: RemoteLiveStatus
     let input: ControllerInput
     var body: some View {
-        if live.pressedInputs.contains(input) { Circle().fill(Color.green).frame(width: 6, height: 6) }
+        if live.pressedInputs.contains(input) { Circle().fill(successColor).frame(width: 6, height: 6) }
     }
 }
 

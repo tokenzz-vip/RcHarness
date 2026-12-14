@@ -21,6 +21,7 @@ enum RemoteProfileMenuContent {
         let menu = NSMenu(title: "更换遥控器")
         menu.autoenablesItems = false
         let font = NSFont.menuFont(ofSize: 0)
+        let connectedColor = SettingsStyle.successColor(increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         let titleWidth = model.availableRemoteProfiles.map {
             ($0.selectionName as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
@@ -31,7 +32,7 @@ enum RemoteProfileMenuContent {
             let item = NSMenuItem(title: profile.selectionName, action: action, keyEquivalent: "")
             let title = NSMutableAttributedString(string: profile.selectionName + "\t●",
                                                  attributes: [.font: font, .paragraphStyle: paragraph])
-            title.addAttributes([.foregroundColor: connected ? NSColor.systemGreen : NSColor.systemGray,
+            title.addAttributes([.foregroundColor: connected ? connectedColor : NSColor.systemGray,
                                  .font: NSFont.systemFont(ofSize: 9), .baselineOffset: 1],
                                 range: NSRange(location: title.length - 1, length: 1))
             item.attributedTitle = title

@@ -2,6 +2,7 @@ import AppKit
 import SwiftUI
 
 struct HarnessSettingsView: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     @ObservedObject var model: RemoteDashboardModel
     @State private var runningApplications: [NSRunningApplication] = []
     @State private var removalCandidate: HarnessConfiguration?
@@ -21,8 +22,8 @@ struct HarnessSettingsView: View {
                     }
                     .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint))
                 }
-                Text("当前遥控器：\(model.remoteProfile.shortName)。应用成为前台时自动使用其绑定方案，同一方案可绑定多个 Harness。")
-                    .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                Text("当前遥控器：\(model.remoteProfile.shortName)。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。")
+                    .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                 if model.harnesses.isEmpty {
                     SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "为应用创建 Harness",
                                   detail: "选择应用，为当前遥控器绑定专用按键方案。")
@@ -35,10 +36,9 @@ struct HarnessSettingsView: View {
                 }
             }
             Label("停用会保留方案绑定；移除 Harness 后，按键方案仍会保留。", systemImage: "info.circle")
-                .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .tint(model.colorMode.tint)
         .onAppear(perform: refreshApplications)
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in refreshApplications() }
@@ -84,11 +84,11 @@ struct HarnessSettingsView: View {
                                 .accessibilityHidden(model.selectedHarnessID != harness.id)
                         }
                         HStack(spacing: 5) {
-                            Circle().fill(harness.isEnabled && running ? Color.green : Color.secondary).frame(width: 7, height: 7)
+                            Circle().fill(harness.isEnabled && running ? successColor : Color.secondary).frame(width: 7, height: 7)
                                 .accessibilityHidden(true)
                             Text(status)
                             if harness.isBuiltIn { Text("· 内置") }
-                        }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                        }.font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     }
                 }
             }

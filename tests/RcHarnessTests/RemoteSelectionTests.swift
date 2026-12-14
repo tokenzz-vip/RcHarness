@@ -3,6 +3,41 @@ import XCTest
 
 @MainActor
 final class RemoteSelectionTests: XCTestCase {
+    func testBatteryPercentageMatchesAllValidBluetoothReadings() throws {
+        for raw in UInt8(0)...100 {
+            let level = try XCTUnwrap(XiaomiRemoteVoice.normalizedBatteryLevel(Data([raw])))
+            XCTAssertEqual(batteryPercentageText(for: level), "\(raw)%")
+        }
+        XCTAssertNil(XiaomiRemoteVoice.normalizedBatteryLevel(Data([101])))
+        XCTAssertNil(XiaomiRemoteVoice.normalizedBatteryLevel(Data()))
+    }
+
+    func testBatteryReportedBeforeHIDAppearsOnConnectionAndSurvivesHIDOnlyReconnect() {
+        let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        let level = XiaomiRemoteVoice.normalizedBatteryLevel(Data([84]))
+
+        model.setVoice(status: "正在连接", ready: false, battery: level)
+        model.setVoice(status: "已连接", ready: true, battery: level)
+        XCTAssertNil(model.batteryLevel)
+        model.setConnected(true)
+        XCTAssertEqual(model.batteryLevel, 0.84)
+
+        model.setConnected(false)
+        XCTAssertNil(model.batteryLevel)
+        model.setConnected(true)
+        XCTAssertEqual(model.batteryLevel, 0.84)
+
+        model.setConnected(false)
+        model.setVoice(status: "已断开", ready: false, battery: nil)
+        model.setConnected(true)
+        XCTAssertNil(model.batteryLevel)
+        model.setVoice(status: "已连接", ready: true, battery: 0)
+        XCTAssertEqual(model.batteryLevel, 0)
+    }
+
     func testSelectionClearsConnectionStatePersistsAndScopesKeyProfiles() {
         let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!
@@ -33,6 +68,8 @@ final class RemoteSelectionTests: XCTestCase {
         model.selectRemoteProfile(second.id)
         XCTAssertEqual(switches, [second.id])
         XCTAssertEqual(model.remoteProfile, second)
+        model.setConnected(true)
+        XCTAssertNil(model.batteryLevel, "The new remote must not inherit the previous remote's battery")
         XCTAssertFalse(model.profiles.contains { $0.name == "仅第一款遥控器" })
         XCTAssertNil(defaults.string(forKey: SettingsKeys.voicePeripheralUUID))
         let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults,

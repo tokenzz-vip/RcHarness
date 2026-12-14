@@ -38,6 +38,7 @@ final class HarnessSwitcherModel: ObservableObject {
     private let schedule: RemoteVoiceSessionController.Scheduler
     @Published private(set) var items: [HarnessSwitcherItem] = []
     @Published private(set) var selectedID: Int32?
+    @Published var colorMode: AppColorMode = .graphite
     @Published private(set) var isPresented = false
     private var heldInputs: Set<ControllerInput> = []
     private var consumedInputs: Set<ControllerInput> = []

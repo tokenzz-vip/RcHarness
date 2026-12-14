@@ -65,7 +65,7 @@ struct DeletionConfirmationSheet: View {
                 .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let notice = model.actionNotices.first(where: { $0.source == .configurationDeletion }) {
-                Text(notice.message).font(SettingsStyle.Typography.caption).foregroundStyle(.orange)
+                Text(notice.message).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.warningColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {

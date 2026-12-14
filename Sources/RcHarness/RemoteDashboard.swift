@@ -43,7 +43,9 @@ final class RemoteDashboardModel: ObservableObject {
             }
         }
     }
-    @Published var batteryLevel: Float?
+    // BLE may report the battery before HID connects or while HID is reconnecting.
+    @Published private var reportedBatteryLevel: Float?
+    var batteryLevel: Float? { isConnected ? reportedBatteryLevel : nil }
     @Published var microphoneInstalled = RemoteMicrophoneOutput.installed
     /// The HAL plug-in exists on disk (it may not be loaded until coreaudiod restarts).
     @Published var microphoneComponentPresent = RemoteMicrophoneInstallation.isInstalledOnDisk
@@ -281,7 +283,7 @@ final class RemoteDashboardModel: ObservableObject {
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
         openAtLaunch = defaults.object(forKey: SettingsKeys.openAtLaunch) as? Bool ?? true
         themeMode = defaults.string(forKey: SettingsKeys.themeMode).flatMap(AppThemeMode.init(rawValue:)) ?? .system
-        colorMode = defaults.string(forKey: SettingsKeys.colorMode).flatMap(AppColorMode.init(rawValue:)) ?? .graphite
+        colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
         defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
@@ -339,7 +341,6 @@ final class RemoteDashboardModel: ObservableObject {
     func setConnected(_ connected: Bool) {
         isConnected = connected
         if !connected {
-            batteryLevel = nil
             live.pressedInputs.removeAll()
             setStreaming(false)
         }
@@ -397,7 +398,7 @@ final class RemoteDashboardModel: ObservableObject {
         if voiceStatus != status { voiceStatus = status }
         if voiceReady != ready { voiceReady = ready }
         if ready { resolveNotices(from: .voiceConnection) }
-        if batteryLevel != battery { batteryLevel = battery }
+        if reportedBatteryLevel != battery { reportedBatteryLevel = battery }
     }
     func setStreaming(_ active: Bool) {
         if active, !isStreaming { voiceStartedAt = monotonicTime() }

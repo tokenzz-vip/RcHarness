@@ -131,7 +131,7 @@ struct VoiceInputToolSettingsButtons: View {
                 VStack(alignment: .leading, spacing: 10) { buttons }
             }
             if let failure {
-                Text(failure).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true)
+                Text(failure).foregroundStyle(SettingsStyle.errorColor).fixedSize(horizontal: false, vertical: true)
             }
         }
         .onAppear { refresh() }

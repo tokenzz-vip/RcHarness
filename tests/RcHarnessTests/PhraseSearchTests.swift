@@ -36,6 +36,18 @@ final class PhraseSearchTests: XCTestCase {
         XCTAssertEqual(PhraseSearch.filter(phrases, query: "ＦＩＸ"), [phrases[1]])
     }
 
+    func testSearchHandlesASCIISymbolsAndUnicodeInTheSameLibrary() {
+        let ascii = SavedPhrase(title: "C - + \r\n +", text: "M-a-p")
+        let unicode = SavedPhrase(title: "Ｃ＋＋", text: "MáP 目录")
+        let split = SavedPhrase(title: "C+", text: "+ map")
+        let library = [ascii, unicode, split]
+
+        XCTAssertEqual(PhraseSearch.filter(library, query: "c++ map"), [ascii, unicode])
+        XCTAssertEqual(PhraseSearch.filter(library, query: "C++ 目录"), [unicode])
+        XCTAssertEqual(PhraseSearch.filter(library, query: "ＭＡＰ"), library)
+        XCTAssertEqual(PhraseSearch.filter(library, query: " -?! "), library)
+    }
+
     func testNoMatchAndEmptyLibraryAreSupported() {
         XCTAssertTrue(PhraseSearch.filter(phrases, query: "不存在的内容").isEmpty)
         XCTAssertTrue(PhraseSearch.filter([], query: "测试").isEmpty)

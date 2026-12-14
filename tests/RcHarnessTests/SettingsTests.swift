@@ -1,4 +1,5 @@
 import AppKit
+import SwiftUI
 import XCTest
 @testable import RcHarness
 
@@ -31,6 +32,113 @@ final class SettingsTests: XCTestCase {
             XCTAssertEqual(RemoteDashboardModel(mapping: .defaults, defaults: defaults).themeMode, mode)
         }
         XCTAssertEqual(appliedModes, [.light, .dark, .system])
+    }
+
+    func testColorModeResolvesOldChoicesWithoutOverwritingThem() throws {
+        XCTAssertEqual(AppColorMode.allCases, [.graphite, .cobalt, .teal, .iris])
+        let suite = "RcHarness.ColorModeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(AppColorMode.resolve(nil), .graphite)
+        for mode in AppColorMode.allCases {
+            XCTAssertEqual(AppColorMode.resolve(mode.rawValue), mode)
+        }
+        let replacements: [String: AppColorMode] = [
+            "safari": .cobalt, "plum": .iris, "electricPurple": .iris, "raspberry": .iris, "caramel": .graphite
+        ]
+        for (saved, expected) in replacements {
+            defaults.set(saved, forKey: SettingsKeys.colorMode)
+            let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+            XCTAssertEqual(model.colorMode, expected, saved)
+            XCTAssertEqual(defaults.string(forKey: SettingsKeys.colorMode), saved)
+            model.colorMode = .teal
+            XCTAssertEqual(defaults.string(forKey: SettingsKeys.colorMode), "teal")
+        }
+    }
+
+    func testStandardSuccessGreenMatchesReferenceInBothAppearances() throws {
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                let green = SettingsStyle.successColor(increasedContrast: false)
+                guard let rgb = green.usingColorSpace(.sRGB) else {
+                    return XCTFail("Success color must resolve to sRGB")
+                }
+                XCTAssertEqual(rgb.redComponent, 53 / 255, accuracy: 0.0001)
+                XCTAssertEqual(rgb.greenComponent, 199 / 255, accuracy: 0.0001)
+                XCTAssertEqual(rgb.blueComponent, 89 / 255, accuracy: 0.0001)
+                XCTAssertEqual(rgb.alphaComponent, 1)
+            }
+        }
+    }
+
+    func testColorModesKeepLabelsLegibleInBothAppearances() throws {
+        func luminance(_ color: NSColor) -> CGFloat {
+            guard let rgb = color.usingColorSpace(.sRGB) else {
+                XCTFail("Invalid sRGB color: \(color)")
+                return 0
+            }
+            func linear(_ value: CGFloat) -> CGFloat {
+                value <= 0.04045 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+            }
+            return 0.2126 * linear(rgb.redComponent) + 0.7152 * linear(rgb.greenComponent)
+                + 0.0722 * linear(rgb.blueComponent)
+        }
+
+        func contrast(_ a: NSColor, _ b: NSColor) -> CGFloat {
+            let first = luminance(a) + 0.05
+            let second = luminance(b) + 0.05
+            return max(first, second) / min(first, second)
+        }
+
+        for name in [NSAppearance.Name.aqua, .darkAqua] {
+            let appearance = try XCTUnwrap(NSAppearance(named: name))
+            appearance.performAsCurrentDrawingAppearance {
+                for mode in AppColorMode.allCases {
+                    let label = "\(mode.title) / \(name.rawValue)"
+                    XCTAssertGreaterThanOrEqual(contrast(mode.selectionInk, mode.selectionFill), 4.5, label)
+                    XCTAssertGreaterThanOrEqual(contrast(.white, NSColor(mode.actionTint)), 4.5, label)
+                    XCTAssertGreaterThanOrEqual(contrast(NSColor(SettingsStyle.secondaryText), mode.selectionFill), 4.5, label)
+                }
+                let panel = NSColor(SettingsStyle.panelBackground)
+                for color in [SettingsStyle.warningColor, SettingsStyle.errorColor] {
+                    XCTAssertGreaterThanOrEqual(contrast(NSColor(color), panel), 4.5)
+                }
+                // The reference green on white needs a darker alternative for Increase Contrast.
+                XCTAssertGreaterThanOrEqual(contrast(SettingsStyle.successColor(increasedContrast: true), panel), 4.5)
+                if name == .darkAqua {
+                    XCTAssertGreaterThanOrEqual(contrast(SettingsStyle.successColor(increasedContrast: false), panel), 4.5)
+                }
+            }
+        }
+    }
+
+    func testColorModeSwatchesSelectAndPersistWithoutResizing() async throws {
+        _ = NSApplication.shared
+        let suite = "RcHarness.ColorModeTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        let selection = Binding(get: { model.colorMode }, set: { model.colorMode = $0 })
+        let host = NSHostingView(rootView: ColorModePicker(selection: selection).frame(width: 240, height: 40))
+        let window = NSWindow(contentRect: NSRect(x: 100, y: 100, width: 240, height: 40),
+                              styleMask: [.titled], backing: .buffered, defer: false)
+        window.isReleasedWhenClosed = false
+        window.contentView = host
+        window.makeKeyAndOrderFront(nil)
+        defer { window.close() }
+        await flushUI()
+        let size = host.fittingSize
+        for (offset, mode) in AppColorMode.allCases.reversed().enumerated() {
+            let center = NSPoint(x: host.bounds.maxX - 15 - CGFloat(offset) * (30 + SettingsStyle.Spacing.inline),
+                                 y: host.bounds.midY)
+            try clickInTestWindow(center, in: host)
+            await flushUI()
+            XCTAssertEqual(model.colorMode, mode)
+            XCTAssertEqual(defaults.string(forKey: SettingsKeys.colorMode), mode.rawValue)
+            XCTAssertEqual(host.fittingSize, size)
+        }
     }
 
     func testColorModePersistsIndependentlyOfAppearance() {

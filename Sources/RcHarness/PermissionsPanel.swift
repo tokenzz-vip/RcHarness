@@ -5,8 +5,8 @@ import SwiftUI
 
 @MainActor
 struct PermissionsPanel: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     @ObservedObject var model: RemoteDashboardModel
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
         SettingsPanel("权限", symbol: "shield.lefthalf.filled", spacing: SettingsStyle.Spacing.controls) {
@@ -37,17 +37,13 @@ struct PermissionsPanel: View {
                                required: Bool = true, action: @escaping () -> Void) -> some View {
         let buttonWidth: CGFloat = 84
         let titleForStatus = required ? (granted ? "已授权" : "待授权") : "无需授权"
-        let color: Color = required ? permissionInk(granted: granted) : .secondary
-        // Only the first un-granted required permission gets the prominent button style.
-        let isNextToGrant = required && !granted
+        let color: Color = required ? (granted ? successColor : SettingsStyle.warningColor) : .secondary
         return SettingsPreference(symbol: symbol, title: title, detail: detail) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 SettingsStatus(title: titleForStatus, color: color)
                 if required {
                     Button(granted ? "系统设置" : "前往授权", action: action)
-                        .buttonStyle(isNextToGrant
-                            ? SettingsActionButtonStyle(tint: .orange, prominent: true)
-                            : SettingsActionButtonStyle(tint: .secondary, prominent: false))
+                        .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: !granted))
                         .frame(width: buttonWidth)
                         .accessibilityLabel(granted ? "打开\(title)系统设置" : "授权\(title)")
                 } else {
@@ -55,12 +51,5 @@ struct PermissionsPanel: View {
                 }
             }
         }
-    }
-
-    private func permissionInk(granted: Bool) -> Color {
-        if granted { return .green }
-        return colorScheme == .dark
-            ? Color(red: 1, green: 0.74, blue: 0.45)
-            : Color(red: 0.54, green: 0.29, blue: 0.06)
     }
 }

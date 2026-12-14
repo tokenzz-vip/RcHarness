@@ -11,7 +11,8 @@ final class PhrasePickerController {
         model.onDismiss = { [weak self] in self?.panel?.orderOut(nil) }
     }
 
-    func show(phrases: [SavedPhrase], assignments: PhraseAssignments) {
+    func show(phrases: [SavedPhrase], assignments: PhraseAssignments, colorMode: AppColorMode) {
+        model.colorMode = colorMode
         model.present(phrases: phrases, assignments: assignments)
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let frame = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1024, height: 768)
@@ -84,6 +85,7 @@ struct PhrasePickerView: View {
         }
         .padding(12)
         .frame(width: Self.panelSize.width, height: Self.panelSize.height)
+        .settingsColors(model.colorMode)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
         .overlay { RoundedRectangle(cornerRadius: 16).strokeBorder(Color.primary.opacity(0.08)) }
     }

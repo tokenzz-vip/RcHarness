@@ -4,6 +4,7 @@ import Foundation
 /// Owns remote input only while the phrase panel is visible, plus outstanding releases.
 @MainActor
 final class PhrasePickerModel: ObservableObject {
+    @Published var colorMode: AppColorMode = .graphite
     @Published private(set) var isPresented = false
     @Published private(set) var phrases: [ControllerInput: SavedPhrase] = [:]
     @Published private(set) var message = "单击输入内容1 · 双击输入内容2"

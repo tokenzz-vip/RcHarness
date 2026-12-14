@@ -123,7 +123,7 @@ struct MacrosPage: View {
                                         .help(macro.name)
                                     Text(summary.isEmpty ? "\(macro.steps.count) 个步骤" : "\(macro.steps.count) 个步骤 · \(summary)")
                                         .font(SettingsStyle.Typography.caption)
-                                        .foregroundStyle(Color.secondary)
+                                        .foregroundStyle(SettingsStyle.secondaryText)
                                         .lineLimit(1)
                                         .help(summary)
                                 }
@@ -187,7 +187,7 @@ struct MacrosPage: View {
             }
             .animation(.easeInOut(duration: 0.15), value: macroNameDraft == macro.name)
             if let nameError {
-                Text(nameError).font(.caption).foregroundStyle(.red)
+                Text(nameError).font(.caption).foregroundStyle(SettingsStyle.errorColor)
             }
             tagEditor(macro)
             Divider()
@@ -262,7 +262,7 @@ struct MacrosPage: View {
                     model.requestDeletion(.macro(macro.id))
                 }
                 .buttonStyle(.borderless)
-                .foregroundStyle(.red.opacity(0.75))
+                .foregroundStyle(SettingsStyle.errorColor)
                 .font(SettingsStyle.Typography.caption)
                 Spacer()
                 Button {

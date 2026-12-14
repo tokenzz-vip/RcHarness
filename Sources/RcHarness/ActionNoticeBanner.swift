@@ -2,6 +2,7 @@ import SwiftUI
 
 @MainActor
 struct ActionNoticeBanner: View {
+    @Environment(\.settingsSuccessColor) private var successColor
     let notice: ActionNotice
     let count: Int
     let onDismiss: () -> Void
@@ -25,10 +26,10 @@ struct ActionNoticeBanner: View {
 
     private var color: Color {
         switch notice.level {
-        case .success: .green
+        case .success: successColor
         case .information: .accentColor
-        case .warning: .orange
-        case .error: .red
+        case .warning: SettingsStyle.warningColor
+        case .error: SettingsStyle.errorColor
         }
     }
 

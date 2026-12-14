@@ -46,7 +46,7 @@ struct MacroReferencePicker: View {
             }
             if let referenceID, !referenceID.isEmpty, selectedMacro == nil {
                 Text("引用的组合动作已删除，请重新选择。")
-                    .font(.caption).foregroundStyle(.red)
+                    .font(.caption).foregroundStyle(SettingsStyle.errorColor)
             }
         }
         .font(SettingsStyle.Typography.body)

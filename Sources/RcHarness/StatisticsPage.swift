@@ -14,15 +14,15 @@ enum StatisticsRange: String, CaseIterable, Identifiable {
 struct StatisticsPage: View {
     @ObservedObject var store: UsageStore
     let range: StatisticsRange
-    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.appColorMode) private var colorMode
 
     var body: some View {
         // Derive every figure once per render instead of once per use.
         let summary = UsageSummary(usage: store.usage, range: range)
         let recordedButtons = summary.buttonRanking.filter { $0.value > 0 }
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-            Text("所有遥控器累计 · 同名按键合并，不区分型号；以下指标、图表与排行使用同一范围。")
-                .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+            Text("统计所选时段内所有遥控器的使用情况，同名按键合并计数。")
+                .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
                 metric("按键总次数", value: "\(summary.pressCount)")
@@ -43,7 +43,7 @@ struct StatisticsPage: View {
                 HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
                     SettingsPanel("按键使用排行 · 全部按键", symbol: "chart.bar.xaxis") {
                         if recordedButtons.isEmpty {
-                            Text("此时间范围内还没有按键记录").font(.callout).foregroundStyle(.secondary)
+                            Text("此时间范围内还没有按键记录").font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                         } else {
                             VStack(spacing: SettingsStyle.Spacing.inline) {
                                 ForEach(Array(recordedButtons.enumerated()), id: \.element.key) { index, entry in
@@ -59,7 +59,7 @@ struct StatisticsPage: View {
                     }
                     SettingsPanel("单次语音时长排行 · 前 \(UsageSummary.voiceRankingLimit) 次", symbol: "waveform") {
                         if summary.rankedSessions.isEmpty {
-                            Text("此时间范围内还没有语音记录").font(.callout).foregroundStyle(.secondary)
+                            Text("此时间范围内还没有语音记录").font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                         } else {
                             VStack(spacing: SettingsStyle.Spacing.inline) {
                                 ForEach(Array(summary.rankedSessions.enumerated()), id: \.element.id) { index, session in
@@ -67,7 +67,7 @@ struct StatisticsPage: View {
                                         rank(index)
                                         Text(duration(session.seconds)).fontWeight(.semibold).monospacedDigit()
                                         Spacer()
-                                        Text(session.date, format: .dateTime.year().month().day().hour().minute()).foregroundStyle(.secondary)
+                                        Text(session.date, format: .dateTime.year().month().day().hour().minute()).foregroundStyle(SettingsStyle.secondaryText)
                                     }.font(SettingsStyle.Typography.caption).frame(minHeight: 24)
                                 }
                             }
@@ -80,14 +80,14 @@ struct StatisticsPage: View {
 
     private func metric(_ title: String, value: String) -> some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-            Text(title).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+            Text(title).font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
             Text(value).font(.system(size: 26, weight: .semibold, design: .rounded)).monospacedDigit()
                 .lineLimit(1).minimumScaleFactor(0.7)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(SettingsStyle.panelPadding)
-        .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
-        .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(Color.primary.opacity(0.07)) }
+        .background(SettingsStyle.panelBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.panelRadius))
+        .overlay { RoundedRectangle(cornerRadius: SettingsStyle.panelRadius).strokeBorder(SettingsStyle.workspaceDivider) }
     }
 
     private func rank(_ index: Int) -> some View {
@@ -96,7 +96,7 @@ struct StatisticsPage: View {
             .monospacedDigit()
             .foregroundStyle(index < 3 ? Color.accentColor : .secondary)
             .frame(width: 22, height: 22)
-            .background(index < 3 ? Color.accentColor.opacity(0.09) : Color.primary.opacity(0.045),
+            .background(index < 3 ? colorMode.selectionBackground : SettingsStyle.subtle,
                         in: RoundedRectangle(cornerRadius: SettingsStyle.itemRadius))
     }
 
@@ -105,16 +105,16 @@ struct StatisticsPage: View {
         return SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.inline) {
                 Image(systemName: voice ? "waveform" : "keyboard")
-                    .foregroundStyle(voice ? Color.accentColor.opacity(colorScheme == .dark ? 0.75 : 0.6) : .accentColor)
+                    .foregroundStyle(colorMode.tint)
                 Text(voice ? "语音时长" : "按键次数").font(SettingsStyle.Typography.panelTitle)
                 Spacer(minLength: 8)
-                Text(summary.chartResolution.title).font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
+                Text(summary.chartResolution.title).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             }
             if buckets.contains(where: { voice ? $0.voiceSeconds > 0 : $0.count > 0 }) {
                 chart(buckets, resolution: summary.chartResolution, voice: voice)
             } else {
                 Text("此时间范围内还没有\(voice ? "语音" : "按键")记录")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 185)
             }
         }
@@ -123,12 +123,12 @@ struct StatisticsPage: View {
     private func chart(_ days: [UsageDay], resolution: UsageChartResolution, voice: Bool) -> some View {
         Chart(days) { day in
             BarMark(x: .value("日期", day.date, unit: resolution.component), y: .value(voice ? "秒" : "次", voice ? day.voiceSeconds : Double(day.count)), width: .ratio(0.55))
-                .foregroundStyle(voice ? Color.accentColor.opacity(colorScheme == .dark ? 0.75 : 0.6) : Color.accentColor).cornerRadius(4)
+                .foregroundStyle(colorMode.tint.opacity(voice ? 0.78 : 1)).cornerRadius(4)
                 .annotation(position: .top, spacing: 4) {
                     if days.count <= 14 {
                         Text(voice ? "\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1))))秒" : "\(day.count)")
                             .font(SettingsStyle.Typography.caption.weight(.medium)).monospacedDigit()
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(SettingsStyle.secondaryText)
                             .lineLimit(1).minimumScaleFactor(0.75)
                     }
                 }

@@ -42,14 +42,14 @@ struct ConfigurationImportSheet: View {
                     }
                     ForEach(preview.prepared.notices, id: \.self) { Text($0) }
                 }
-                .font(SettingsStyle.Typography.caption).foregroundStyle(.orange)
+                .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.warningColor)
                 .fixedSize(horizontal: false, vertical: true)
             }
             Text("替换前会自动保存当前配置，可从设置中的“恢复替换前配置”找回，重启后仍可恢复。每次替换保留最近一份备份。")
                 .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             if let commitError {
-                Text(commitError).font(SettingsStyle.Typography.body).foregroundStyle(.red)
+                Text(commitError).font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.errorColor)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
             }
