@@ -6,6 +6,8 @@ import sys
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from release_version import parse_tag
+
 
 def read_dmg_info(archive):
     """Mount a read-only DMG, read the app metadata, then detach it."""
@@ -36,6 +38,7 @@ def read_dmg_info(archive):
 
 
 def validate(feed, archive, tag, repository, architecture):
+    version, prerelease = parse_tag(tag)
     if architecture not in {"arm64", "x86_64"}:
         raise ValueError("Unsupported target architecture")
     if Path(archive).name != f"RcHarness-{tag}-macos-{architecture}.dmg":
@@ -47,10 +50,14 @@ def validate(feed, archive, tag, repository, architecture):
     expected_feed = f"https://github.com/{repository}/releases/latest/download/appcast-{architecture}.xml"
     if info.get("SUFeedURL") != expected_feed:
         raise ValueError("Application update feed does not match the target architecture or repository")
+    if info.get("CFBundleShortVersionString") != version or info.get("RcHarnessPrerelease") != prerelease:
+        raise ValueError("App version differs from release tag")
     items = ET.parse(feed).findall("./channel/item")
     if len(items) != 1:
         raise ValueError("The release feed must contain exactly one update")
     item = items[0]
+    if item.findtext("s:channel", namespaces=ns) != ("prerelease" if prerelease else None):
+        raise ValueError("Appcast channel differs from release tag")
     enclosure = item.find("enclosure")
     if enclosure is None:
         raise ValueError("Missing update enclosure")
@@ -65,8 +72,6 @@ def validate(feed, archive, tag, repository, architecture):
     for key, value in expected.items():
         if item.findtext(key, namespaces=ns) != value:
             raise ValueError(f"Appcast {key} differs from the shipped application")
-    if info["CFBundleShortVersionString"] != tag.removeprefix("v"):
-        raise ValueError("App version differs from release tag")
     if enclosure.get("length") != str(Path(archive).stat().st_size):
         raise ValueError("Update archive size mismatch")
     url = f"https://github.com/{repository}/releases/download/{tag}/{Path(archive).name}"

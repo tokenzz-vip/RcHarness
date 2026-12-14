@@ -4,6 +4,11 @@ import XCTest
 
 private final class AutosaveRecordingDefaults: UserDefaults {
     var writes: [String] = []
+    var snapshotReads = 0
+    override func data(forKey key: String) -> Data? {
+        if key == "RcHarness." + SettingsKeys.Stored.configurationSnapshot { snapshotReads += 1 }
+        return super.data(forKey: key)
+    }
     override func set(_ value: Any?, forKey key: String) {
         writes.append(key)
         super.set(value, forKey: key)
@@ -22,6 +27,35 @@ final class SettingsAutosaveTests: XCTestCase {
 
     override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testStartupReaderDecodesOneSnapshotAndDoesNotConsultStaleSplitKeys() throws {
+        let key = SettingsKeys.Stored.phrases
+        let old = [SavedPhrase(title: "旧", text: "旧正文")]
+        let current = [SavedPhrase(title: "新", text: "新正文")]
+        SettingsStorage.save(old, key, defaults: defaults)
+        SettingsStorage.save([SavedMacro(name: "旧动作")], SettingsKeys.Stored.macros, defaults: defaults)
+        try SettingsStorage.commitConfigurationValues([key: JSONEncoder().encode(current)], recovery: nil, defaults: defaults)
+        defaults.snapshotReads = 0
+        let reader = SettingsStorage.Reader(defaults: defaults)
+        XCTAssertTrue(reader.contains(key))
+        XCTAssertEqual(reader.load([SavedPhrase].self, key), current)
+        XCTAssertFalse(reader.contains(SettingsKeys.Stored.macros))
+        XCTAssertNil(reader.load([SavedMacro].self, SettingsKeys.Stored.macros))
+        XCTAssertEqual(defaults.snapshotReads, 1)
+        SettingsStorage.save(old, key, defaults: defaults)
+        XCTAssertEqual(SettingsStorage.load([SavedPhrase].self, key, defaults: defaults), old)
+        XCTAssertEqual(SettingsStorage.Reader(defaults: defaults).load([SavedPhrase].self, key), old)
+    }
+
+    func testCorruptSnapshotPreservesRecoveryCopyAndFallsBackToSplitKeys() {
+        let phrases = [SavedPhrase(title: "保留", text: "正文")]
+        SettingsStorage.save(phrases, SettingsKeys.Stored.phrases, defaults: defaults)
+        let damaged = Data("broken".utf8)
+        defaults.set(damaged, forKey: "RcHarness." + SettingsKeys.Stored.configurationSnapshot)
+        let reader = SettingsStorage.Reader(defaults: defaults)
+        XCTAssertEqual(reader.load([SavedPhrase].self, SettingsKeys.Stored.phrases), phrases)
+        XCTAssertEqual(defaults.data(forKey: "RcHarness.recovery." + SettingsKeys.Stored.configurationSnapshot), damaged)
     }
 
     func testConsecutivePhraseEditsUpdateMemoryWithoutWritingEachKeystroke() {

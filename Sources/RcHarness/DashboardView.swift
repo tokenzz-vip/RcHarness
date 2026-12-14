@@ -18,7 +18,9 @@ struct RemoteDashboardView: View {
     var body: some View {
         HStack(spacing: 0) {
             sidebar.frame(width: SettingsStyle.sidebarWidth)
-            SettingsStyle.workspaceDivider.frame(width: 1)
+            SettingsStyle.workspaceDivider
+                .frame(width: 1)
+                .ignoresSafeArea(.container, edges: .top)
             VStack(spacing: 0) {
                 pageHeader
                 Divider()

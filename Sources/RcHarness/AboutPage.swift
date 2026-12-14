@@ -167,9 +167,15 @@ private struct AppUpdateSettingsView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Button("检查更新…", action: model.checkForUpdates)
+                Button("检查更新", action: model.checkForUpdates)
                     .disabled(!model.canCheckForUpdates)
                 Button("版本历史") { NSWorkspace.shared.open(AppInfo.history) }
+                Spacer(minLength: 0)
+                Toggle("包含预发布版", isOn: $model.includesPrereleases)
+                    .toggleStyle(.checkbox)
+                    .controlSize(.regular)
+                    .fixedSize()
+                    .help("检查更新时包含预发布版，可能存在尚未解决的问题")
             }.controlSize(.small)
             HStack(spacing: SettingsStyle.Spacing.inline) {
                 Toggle("自动检查更新", isOn: Binding(

@@ -28,15 +28,19 @@ struct MacroExecutionPlan {
     let duration: TimeInterval
 
     init(_ macro: SavedMacro, macros: [SavedMacro], phrases: [SavedPhrase] = []) throws {
-        let byID = Dictionary(macros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        let phrasesByID = Dictionary(phrases.map { ($0.id.uuidString, $0.text) }, uniquingKeysWith: { first, _ in first })
+        lazy var byID = Dictionary(macros.lazy.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        lazy var phrasesByID = Dictionary(phrases.lazy.map { ($0.id.uuidString, $0.text) }, uniquingKeysWith: { first, _ in first })
+        try self.init(macro, resolveMacro: { byID[$0] }, phraseText: { phrasesByID[$0] })
+    }
+
+    /// Resolve synchronously. The scheduled events retain only the values captured here.
+    init(_ macro: SavedMacro, resolveMacro: (UUID) -> SavedMacro?, phraseText: (String) -> String?) throws {
         var events: [Event] = []
         var offset: TimeInterval = 0
         var remainingSteps = 100
+        var path = Set<UUID>()
 
-        func expand(_ macro: SavedMacro, path: Set<UUID>) throws {
-            guard !path.contains(macro.id) else { throw MacroExecutionError.circularReference(macro.name) }
-            let path = path.union([macro.id])
+        func expand(_ macro: SavedMacro) throws {
             for step in macro.steps {
                 guard remainingSteps > 0 else { throw MacroExecutionError.tooManySteps }
                 remainingSteps -= 1
@@ -45,12 +49,15 @@ struct MacroExecutionPlan {
                 }
                 if step.mapping.action == .macro {
                     guard let reference = step.mapping.referenceID.flatMap(UUID.init(uuidString:)),
-                          let child = byID[reference] else { throw MacroExecutionError.missingReference }
-                    try expand(child, path: path)
+                          let child = resolveMacro(reference) else { throw MacroExecutionError.missingReference }
+                    path.insert(macro.id)
+                    guard !path.contains(child.id) else { throw MacroExecutionError.circularReference(child.name) }
+                    try expand(child)
+                    path.remove(macro.id)
                 } else {
                     var text: String?
                     if step.mapping.action == .phrase {
-                        guard let id = step.mapping.referenceID, let phrase = phrasesByID[id] else {
+                        guard let id = step.mapping.referenceID, let phrase = phraseText(id) else {
                             throw MacroExecutionError.missingReference
                         }
                         text = phrase
@@ -61,22 +68,35 @@ struct MacroExecutionPlan {
             }
         }
 
-        try expand(macro, path: [])
+        try expand(macro)
         self.events = events
         duration = offset
     }
+}
 
-    static func wouldCreateCycle(referencing childID: UUID, from parentID: UUID, macros: [SavedMacro]) -> Bool {
-        let byID = Dictionary(macros.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-        var pending = [childID]
-        var visited = Set<UUID>()
-        while let id = pending.popLast() {
-            if id == parentID { return true }
-            guard visited.insert(id).inserted, let macro = byID[id] else { continue }
-            pending.append(contentsOf: macro.steps.compactMap { step in
-                step.mapping.action == .macro ? step.mapping.referenceID.flatMap(UUID.init(uuidString:)) : nil
-            })
+/// Walk from a referenced action to its callers, including indirect callers.
+/// These are exactly the choices that would create a cycle in the editor.
+struct MacroDependencies {
+    private var callers: [UUID: [UUID]] = [:]
+
+    init(_ macros: some Sequence<SavedMacro>) {
+        for macro in macros {
+            for step in macro.steps where step.mapping.action == .macro {
+                if let id = step.mapping.referenceID.flatMap(UUID.init(uuidString:)) {
+                    callers[id, default: []].append(macro.id)
+                }
+            }
         }
-        return false
+    }
+
+    func includingCallers(of roots: Set<UUID>) -> Set<UUID> {
+        var pending = Array(roots)
+        var visited = roots
+        while let id = pending.popLast() {
+            for caller in callers[id] ?? [] where visited.insert(caller).inserted {
+                pending.append(caller)
+            }
+        }
+        return visited
     }
 }

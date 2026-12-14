@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing version tag to release (for example v0.1.1)
+        description: Existing version tag to release (for example v1.9.0 or v1.9.0-beta.1)
         required: true
         type: string
 
@@ -55,8 +55,8 @@ jobs:
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           SPARKLE_PRIVATE_KEY: ${{ secrets.SPARKLE_PRIVATE_KEY }}
         run: |
-          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-            echo '::error::Release tags must use vMAJOR.MINOR.PATCH, for example v0.1.1.'
+          if [[ ! "$RELEASE_TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-(alpha|beta|rc)\.[1-9][0-9]*)?$ ]]; then
+            echo '::error::Expected vMAJOR.MINOR.PATCH optionally followed by -alpha.N, -beta.N or -rc.N (N starts at 1).'
             exit 1
           fi
           for name in MACOS_CERTIFICATE_P12_BASE64 MACOS_CERTIFICATE_PASSWORD \
@@ -288,4 +288,8 @@ jobs:
             gh release create "$RELEASE_TAG" "${assets[@]}" --draft --verify-tag \
               --title "RcHarness $RELEASE_TAG" --generate-notes
           fi
-          gh release edit "$RELEASE_TAG" --draft=false
+          if [[ "$RELEASE_TAG" == *-* ]]; then
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease
+          else
+            gh release edit "$RELEASE_TAG" --draft=false --prerelease=false
+          fi

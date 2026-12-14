@@ -482,25 +482,30 @@ struct SavedMacro: Codable, Identifiable, Equatable {
 
     /// Repair old names without changing the IDs used by button mappings.
     static func normalizingNames(in macros: [Self]) -> [Self] {
-        let macros = macros.map { macro in
+        var result = macros.map { macro in
             var macro = macro
             macro.name = HarnessConfiguration.migratingLegacyName(macro.name)
+                .trimmingCharacters(in: .whitespacesAndNewlines)
             macro.tagIDs = Set(macro.tagIDs.map(HarnessConfiguration.migratingRenamedID))
             return macro
         }
-        let reservedNames = macros.map(\.name)
-        var usedNames: [String] = []
-        return macros.map { macro in
-            var macro = macro
-            let trimmed = macro.name.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.isEmpty || usedNames.contains(where: { $0.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-                macro.name = uniqueName(trimmed, existingNames: reservedNames + usedNames)
-            } else {
-                macro.name = trimmed
+        // Stable sorting keeps the first spelling in each group. Use the exact
+        // same comparison as the editor, including for non-ASCII names.
+        let names = result.map(\.name)
+        let order = names.indices.sorted { names[$0].caseInsensitiveCompare(names[$1]) == .orderedAscending }
+        var repairs = names.indices.filter { names[$0].isEmpty }
+        for (previous, current) in zip(order, order.dropFirst()) where !names[current].isEmpty {
+            if names[previous].caseInsensitiveCompare(names[current]) == .orderedSame {
+                repairs.append(current)
             }
-            usedNames.append(macro.name)
-            return macro
         }
+        // Preserve later, explicitly named suffixes and assign repairs in library order.
+        var reserved = names
+        for index in repairs.sorted() {
+            result[index].name = uniqueName(names[index], existingNames: reserved)
+            reserved.append(result[index].name)
+        }
+        return result
     }
 }
 struct UsageDay: Codable, Identifiable {

@@ -15,22 +15,46 @@ enum SettingsStorage {
     ]
 
     private static func snapshot(defaults: UserDefaults) -> ConfigurationSnapshot? {
-        load(ConfigurationSnapshot.self, SettingsKeys.Stored.configurationSnapshot, defaults: defaults)
+        let key = SettingsKeys.Stored.configurationSnapshot
+        guard let data = defaults.data(forKey: "RcHarness." + key) else { return nil }
+        return decode(ConfigurationSnapshot.self, from: data, key: key, defaults: defaults)
     }
 
-    private static func data(for key: String, defaults: UserDefaults) -> Data? {
-        if configurationKeys.contains(key), let snapshot = snapshot(defaults: defaults) {
-            return snapshot.values[key]
+    /// A short-lived reader for startup. Never share decoded values across
+    /// writes or UserDefaults suites. Standalone reads still see the latest data.
+    struct Reader {
+        private let defaults: UserDefaults
+        private let values: [String: Data]?
+
+        init(defaults: UserDefaults, includeSnapshot: Bool = true) {
+            self.defaults = defaults
+            values = includeSnapshot ? SettingsStorage.snapshot(defaults: defaults)?.values : nil
         }
-        return defaults.data(forKey: "RcHarness." + key)
+
+        private func data(for key: String) -> Data? {
+            if configurationKeys.contains(key), let values { return values[key] }
+            return defaults.data(forKey: "RcHarness." + key)
+        }
+
+        func contains(_ key: String) -> Bool {
+            data(for: key) != nil
+        }
+
+        func load<T: Decodable>(_ type: T.Type, _ key: String) -> T? {
+            guard let data = data(for: key) else { return nil }
+            return decode(type, from: data, key: key, defaults: defaults)
+        }
     }
 
     static func contains(_ key: String, defaults: UserDefaults = .standard) -> Bool {
-        data(for: key, defaults: defaults) != nil
+        Reader(defaults: defaults, includeSnapshot: configurationKeys.contains(key)).contains(key)
     }
 
     static func load<T: Decodable>(_ type: T.Type, _ key: String, defaults: UserDefaults = .standard) -> T? {
-        guard let data = data(for: key, defaults: defaults) else { return nil }
+        Reader(defaults: defaults, includeSnapshot: configurationKeys.contains(key)).load(type, key)
+    }
+
+    private static func decode<T: Decodable>(_ type: T.Type, from data: Data, key: String, defaults: UserDefaults) -> T? {
         do {
             return try JSONDecoder().decode(type, from: data)
         } catch {

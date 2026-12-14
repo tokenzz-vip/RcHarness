@@ -42,13 +42,99 @@ final class AppUpdateTests: XCTestCase {
                       === secondBuild)
     }
 
-    private func release(version: String, build: String) throws -> SUAppcastItem {
-        // These fixtures only use version fields, never system-dependent properties.
-        try XCTUnwrap(SUAppcastItem(dictionary: [
+    func testDisplayVersionIncludesBundledSuffixOnlyForPrereleases() {
+        var info = ["CFBundleShortVersionString": "1.9.0"]
+        XCTAssertEqual(AppInfo.displayVersion(info), "1.9.0")
+        info["RcHarnessPrerelease"] = "beta.10"
+        XCTAssertEqual(AppInfo.displayVersion(info), "1.9.0-beta.10")
+    }
+
+    func testPrereleasePreferencePersistsIndependentlyOfScheduledChecks() throws {
+        let suite = "RcHarness.UpdateChannelTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults).updates
+        let driver = UpdateDriverStub()
+        model.start(driver: driver)
+        XCTAssertFalse(model.includesPrereleases)
+        model.includesPrereleases = true
+        XCTAssertTrue(driver.includesPrereleases)
+        XCTAssertFalse(driver.automaticallyChecksForUpdates)
+        XCTAssertEqual(driver.checks, 0)
+
+        let next = AppUpdateModel(defaults: defaults)
+        let restarted = UpdateDriverStub()
+        next.start(driver: restarted)
+        XCTAssertTrue(restarted.includesPrereleasesAtStart)
+        next.setAutomaticallyChecksForUpdates(true)
+        next.includesPrereleases = false
+        XCTAssertTrue(restarted.automaticallyChecksForUpdates)
+        XCTAssertFalse(restarted.includesPrereleases)
+        XCTAssertFalse(AppUpdateModel(defaults: defaults).includesPrereleases)
+    }
+
+    func testPrereleaseOrderingAndPromotionToStable() throws {
+        let versions = ["1.8.9", "1.9.0-alpha.1", "1.9.0-beta.2", "1.9.0-beta.10", "1.9.0-rc.1", "1.9.0"]
+        for (old, new) in zip(versions, versions.dropFirst()) {
+            XCTAssertEqual(AppUpdateReleasePolicy.compare(old, new), .orderedAscending)
+        }
+        let stable = try release(version: "1.8.9", build: "10")
+        let beta = try release(version: "1.9.0-beta.10", build: "11", channel: "prerelease")
+        let final = try release(version: "1.9.0", build: "12")
+        let items = [beta, stable]
+        XCTAssertTrue(AppUpdateReleasePolicy.bestUpdate(in: items, currentVersion: "1.8.0") === stable)
+        XCTAssertTrue(AppUpdateReleasePolicy.bestUpdate(in: items, currentVersion: "1.8.0",
+                                                        includesPrereleases: true) === beta)
+        XCTAssertTrue(AppUpdateReleasePolicy.bestUpdate(in: [final], currentVersion: "1.9.0-rc.1") === final)
+        for current in ["1.9.0-beta.10", "1.9.0"] {
+            for optedIn in [false, true] {
+                XCTAssertTrue(AppUpdateReleasePolicy.bestUpdate(in: items, currentVersion: current,
+                                                                includesPrereleases: optedIn) === SUAppcastItem.empty())
+            }
+        }
+    }
+
+    func testUnexpectedAndMissingChannelsAreIgnored() throws {
+        let items = try [release(version: "1.9.0-beta.1", build: "10"),
+                         release(version: "1.9.0-beta.2", build: "11", channel: "nightly"),
+                         release(version: "1.9.0-beta.01", build: "11", channel: "prerelease"),
+                         release(version: "1.9.0", build: "12", channel: "prerelease")]
+        XCTAssertTrue(AppUpdateReleasePolicy.bestUpdate(in: items, currentVersion: "1.8.0",
+                                                        includesPrereleases: true) === SUAppcastItem.empty())
+    }
+
+    func testDiscoverySelectsNewestPublishedReleaseForInstalledArchitecture() throws {
+        let root = AppInfo.history
+        let arm = root.appending(path: "latest/download/appcast-arm64.xml")
+        let intel = root.appending(path: "latest/download/appcast-x86_64.xml")
+        let releases = Data("""
+        [
+          {"tag_name":"v1.9.0-beta.10","draft":false,"prerelease":true,"assets":[{"name":"appcast-arm64.xml"}]},
+          {"tag_name":"v1.9.0","draft":false,"prerelease":false,"assets":[{"name":"appcast-x86_64.xml"}]},
+          {"tag_name":"v2.0.0-rc.1","draft":true,"prerelease":true,"assets":[{"name":"appcast-arm64.xml"}]},
+          {"tag_name":"v1.9.0-rc.1","draft":false,"prerelease":true,"assets":[{"name":"appcast-x86_64.xml"}]},
+          {"tag_name":"v2.0.0","draft":false,"prerelease":true,"assets":[{"name":"appcast-arm64.xml"}]},
+          {"tag_name":"v2.0.0-rc.0","draft":false,"prerelease":true,"assets":[{"name":"appcast-arm64.xml"}]},
+          {"tag_name":"v1.9.0-beta.2","draft":false,"prerelease":true,"assets":[{"name":"appcast-arm64.xml"}]},
+          {"tag_name":"v1.8.9","draft":false,"prerelease":false,"assets":[{"name":"appcast-arm64.xml"}]}
+        ]
+        """.utf8)
+        XCTAssertEqual(try AppUpdateFeed.prereleaseURL(for: arm, releases: releases),
+                       root.appending(path: "download/v1.9.0-beta.10/appcast-arm64.xml"))
+        XCTAssertNil(try AppUpdateFeed.prereleaseURL(for: intel, releases: releases))
+        XCTAssertNil(try AppUpdateFeed.prereleaseURL(for: arm, releases: Data("[]".utf8)))
+        XCTAssertNil(try AppUpdateFeed.prereleaseURL(for: root.appending(path: "appcast-arm64.xml"), releases: releases))
+    }
+
+    private func release(version: String, build: String, channel: String? = nil) throws -> SUAppcastItem {
+        // Fixtures use only version and channel metadata, never system-dependent properties.
+        var fields: [String: Any] = [
             "sparkle:version": build,
             "sparkle:shortVersionString": version,
             "enclosure": ["url": "https://example.com/RcHarness-\(version).dmg"],
-        ]))
+        ]
+        fields["sparkle:channel"] = channel
+        return try XCTUnwrap(SUAppcastItem(dictionary: fields))
     }
 
     func testConfigurationRequiresHTTPSAndAnEd25519PublicKey() {
@@ -169,12 +255,17 @@ final class AppUpdateTests: XCTestCase {
 private final class UpdateDriverStub: AppUpdateDriving {
     var canCheckForUpdates = true
     var automaticallyChecksForUpdates = false
+    var includesPrereleases = false
+    var includesPrereleasesAtStart = false
     var lastUpdateCheckDate: Date?
     var onChange: (() -> Void)?
     var onError: ((String) -> Void)?
     var checks = 0
     var startError: Error?
-    func start() throws { if let startError { throw startError } }
+    func start() throws {
+        if let startError { throw startError }
+        includesPrereleasesAtStart = includesPrereleases
+    }
     func checkForUpdates() {
         checks += 1
         canCheckForUpdates = false

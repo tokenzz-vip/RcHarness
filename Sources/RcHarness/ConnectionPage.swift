@@ -153,10 +153,10 @@ struct ConnectionPage: View {
                 Button(microphoneInstallTitle) { model.installMicrophone() }
                     .disabled(model.microphoneOperationInProgress)
                 if model.microphoneComponentPresent {
-                    Button("卸载…") { uninstallMicrophoneVisible = true }
+                    Button("卸载") { uninstallMicrophoneVisible = true }
                         .disabled(model.microphoneOperationInProgress)
                 }
-                Button("系统默认输入…") { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
+                Button("系统默认输入") { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
             }.controlSize(.small)
             .confirmationDialog("卸载 RcHarness 麦克风组件？", isPresented: $uninstallMicrophoneVisible, titleVisibility: .visible) {
                 Button("卸载", role: .destructive) { model.uninstallMicrophone() }
@@ -174,8 +174,8 @@ struct ConnectionPage: View {
     }
 
     private var microphoneInstallTitle: String {
-        if model.microphoneUpdateAvailable { return "更新麦克风组件…" }
-        return model.microphoneComponentPresent ? "重新安装麦克风组件…" : "安装麦克风组件…"
+        if model.microphoneUpdateAvailable { return "更新麦克风组件" }
+        return model.microphoneComponentPresent ? "重新安装麦克风组件" : "安装麦克风组件"
     }
 
     private var audioPanel: some View {

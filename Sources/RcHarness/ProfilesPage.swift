@@ -423,9 +423,9 @@ struct ProfilesPage: View {
                 Button("设为默认") { model.setDefaultProfile(profile.id) }
             }
             Button("复制方案") { onDuplicate(profile.id) }
-            if model.canRenameProfile(profile.id) { Button("重命名…") { onRename(profile.id) } }
+            if model.canRenameProfile(profile.id) { Button("重命名") { onRename(profile.id) } }
             if model.canDeleteProfile(profile.id) {
-                Button("删除方案…", role: .destructive) {
+                Button("删除方案", role: .destructive) {
                     model.requestDeletion(.profile(profile.id, remoteID: model.remoteProfile.id))
                 }
             }

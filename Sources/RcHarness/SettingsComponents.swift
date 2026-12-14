@@ -352,7 +352,12 @@ func batterySymbol(for level: Float) -> String {
 
 enum AppInfo {
     /// Single source of truth: the bundle's Info.plist (set by build_app.sh).
-    static var version: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版本" }
+    static var version: String { displayVersion(Bundle.main.infoDictionary ?? [:]) }
+    static func displayVersion(_ info: [String: Any]) -> String {
+        guard let version = info["CFBundleShortVersionString"] as? String else { return "开发版本" }
+        guard let suffix = info["RcHarnessPrerelease"] as? String, !suffix.isEmpty else { return version }
+        return "\(version)-\(suffix)"
+    }
     static var build: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "dev" }
     static let repository = URL(string: "https://github.com/tokenzz-vip/RcHarness")!
     static let website = URL(string: "https://rcharness.tokenzz.vip")!

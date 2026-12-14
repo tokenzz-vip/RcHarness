@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app_architecture import architectures, thin, verify
+from release_version import parse_tag, stamp
 from validate_update_feed import read_dmg_info, validate
 
 
@@ -276,16 +277,46 @@ class DMGPackagingTests(unittest.TestCase):
 
 
 class ReleasePublicationTests(unittest.TestCase):
+    def test_workflow_and_local_tools_accept_the_same_tags(self):
+        workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
+        step = workflow.split("      - name: Validate version and release secrets\n", 1)[1]
+        commands = textwrap.dedent(step.split("        run: |\n", 1)[1].split("          for name in ", 1)[0])
+        valid = ["v0.1.0", "v1.2.3-alpha.1", "v1.2.3-beta.10", "v1.2.3-rc.2"]
+        invalid = ["1.2.3", "v1.2", "v01.2.3", "v1.2.3-beta", "v1.2.3-rc.0",
+                   "v1.2.3-beta.01", "v1.2.3-nightly.1", "v1.2.3-alpha.1+build"]
+        for tag in valid + invalid:
+            with self.subTest(tag=tag):
+                result = subprocess.run(["/bin/bash", "-e", "-c", commands], env={"RELEASE_TAG": tag},
+                                        capture_output=True)
+                self.assertEqual(result.returncode == 0, tag in valid)
+                if tag in valid:
+                    self.assertEqual(parse_tag(tag)[0], tag[1:].split("-")[0])
+                else:
+                    with self.assertRaises(ValueError):
+                        parse_tag(tag)
+
+    def test_promoting_a_build_to_stable_clears_the_suffix(self):
+        with tempfile.TemporaryDirectory() as scratch:
+            info = Path(scratch) / "Info.plist"
+            info.write_bytes(plistlib.dumps({"CFBundleVersion": "123"}))
+            stamp(info, *parse_tag("v1.2.3-beta.10"))
+            self.assertEqual(plistlib.loads(info.read_bytes()), {
+                "CFBundleShortVersionString": "1.2.3", "RcHarnessPrerelease": "beta.10", "CFBundleVersion": "123"})
+            stamp(info, *parse_tag("v1.2.3"))
+            self.assertEqual(plistlib.loads(info.read_bytes()), {
+                "CFBundleShortVersionString": "1.2.3", "CFBundleVersion": "123"})
+
     def test_publication_assets_and_failure_gates(self):
         workflow = (Path(__file__).resolve().parents[2] / ".github/workflows/release.yml").read_text()
         step = workflow.split("      - name: Publish GitHub Release\n", 1)[1]
         commands = textwrap.dedent(step.split("        run: |\n", 1)[1])
-        expected = {"SHA256SUMS", "appcast-arm64.xml", "appcast-x86_64.xml",
-                    "RcHarness-v1.2.3-macos-arm64.dmg", "RcHarness-v1.2.3-macos-x86_64.dmg",
-                    "RcHarness-macos-arm64.dmg", "RcHarness-macos-x86_64.dmg"}
-        for scenario in ("new", "draft", "published", "unexpected-assets", "upload-failure",
+        for scenario in ("new", "draft", "new-beta", "draft-beta", "published", "unexpected-assets", "upload-failure",
                          "missing-fixed-dmg", "mismatched-fixed-dmg"):
             with self.subTest(scenario=scenario), tempfile.TemporaryDirectory() as scratch:
+                tag = "v1.2.3-beta.1" if scenario.endswith("-beta") else "v1.2.3"
+                expected = {"SHA256SUMS", "appcast-arm64.xml", "appcast-x86_64.xml",
+                            f"RcHarness-{tag}-macos-arm64.dmg", f"RcHarness-{tag}-macos-x86_64.dmg",
+                            "RcHarness-macos-arm64.dmg", "RcHarness-macos-x86_64.dmg"}
                 root = Path(scratch)
                 dist = root / "dist"
                 dist.mkdir()
@@ -295,7 +326,7 @@ class ReleasePublicationTests(unittest.TestCase):
                     (dist / "RcHarness-macos-x86_64.dmg").unlink()
                 elif scenario == "mismatched-fixed-dmg":
                     (dist / "RcHarness-macos-x86_64.dmg").write_text("different release")
-                state = None if scenario == "new" else {
+                state = None if scenario.startswith("new") else {
                     "isDraft": scenario != "published",
                     "assets": [{"name": "unexpected.txt" if scenario == "unexpected-assets" else "SHA256SUMS"}],
                 }
@@ -308,7 +339,7 @@ class ReleasePublicationTests(unittest.TestCase):
                     from pathlib import Path
                     root = Path(os.environ["RUNNER_TEMP"])
                     args = sys.argv[1:]
-                    assert args[0] == "release" and args[2] == "v1.2.3"
+                    assert args[0] == "release" and args[2] == os.environ["RELEASE_TAG"]
                     action = args[1]
                     with (root / "calls.jsonl").open("a") as calls:
                         calls.write(json.dumps(args) + "\\n")
@@ -337,15 +368,16 @@ class ReleasePublicationTests(unittest.TestCase):
                 gh.chmod(0o755)
                 result = subprocess.run(["/bin/bash", "-e", "-o", "pipefail", "-c", commands],
                     env={**os.environ, "PATH": str(binaries) + os.pathsep + os.defpath,
-                         "RUNNER_TEMP": str(root), "DIST_DIR": str(dist), "RELEASE_TAG": "v1.2.3",
+                         "RUNNER_TEMP": str(root), "DIST_DIR": str(dist), "RELEASE_TAG": tag,
                          "SCENARIO": scenario}, capture_output=True, text=True)
                 state = json.loads((root / "state.json").read_text())
                 call_log = root / "calls.jsonl"
                 calls = [json.loads(line) for line in call_log.read_text().splitlines()] if call_log.exists() else []
-                succeeds = scenario in ("new", "draft")
+                succeeds = scenario in ("new", "draft", "new-beta", "draft-beta")
                 self.assertEqual(result.returncode == 0, succeeds, result.stdout + result.stderr)
                 if succeeds:
                     self.assertFalse(state["isDraft"])
+                    self.assertIn("--prerelease" if "-" in tag else "--prerelease=false", calls[-1])
                     self.assertEqual({item["name"] for item in state["assets"]}, expected)
                 else:
                     self.assertFalse(any(call[1] == "edit" for call in calls))
@@ -358,13 +390,15 @@ class ReleasePublicationTests(unittest.TestCase):
 
 
 class UpdateFeedTests(unittest.TestCase):
-    def fixture(self, root, arch, bundled_arch=None):
-        repository, tag = "tokenzz-vip/RcHarness", "v1.2.3"
+    def fixture(self, root, arch, bundled_arch=None, tag="v1.2.3", suffix=None, channel=None):
+        repository = "tokenzz-vip/RcHarness"
         archive = root / f"RcHarness-{tag}-macos-{arch}.dmg"
         feed = root / f"appcast-{arch}.xml"
         info = {"CFBundleVersion": "123", "CFBundleShortVersionString": "1.2.3",
                 "LSMinimumSystemVersion": "14.0",
                 "SUFeedURL": f"https://github.com/{repository}/releases/latest/download/appcast-{bundled_arch or arch}.xml"}
+        if suffix:
+            info["RcHarnessPrerelease"] = suffix
         stage = root / f"stage-{arch}"
         app_info = stage / "RcHarness.app/Contents/Info.plist"
         app_info.parent.mkdir(parents=True)
@@ -374,7 +408,9 @@ class UpdateFeedTests(unittest.TestCase):
         ns = "http://www.andymatuschak.org/xml-namespaces/sparkle"
         rss = ET.Element("rss")
         item = ET.SubElement(ET.SubElement(rss, "channel"), "item")
-        for key, value in (("version", "123"), ("shortVersionString", "1.2.3"), ("minimumSystemVersion", "14.0")):
+        if channel:
+            ET.SubElement(item, f"{{{ns}}}channel").text = channel
+        for key, value in (("version", "123"), ("shortVersionString", tag[1:]), ("minimumSystemVersion", "14.0")):
             ET.SubElement(item, f"{{{ns}}}{key}").text = value
         ET.SubElement(item, "enclosure", {"url": f"https://github.com/{repository}/releases/download/{tag}/{archive.name}",
                                          "length": str(archive.stat().st_size),
@@ -387,6 +423,25 @@ class UpdateFeedTests(unittest.TestCase):
             for arch in ("arm64", "x86_64"):
                 with self.subTest(arch=arch):
                     validate(*self.fixture(Path(scratch), arch))
+
+    def test_prerelease_requires_matching_bundle_and_channel(self):
+        tag = "v1.2.3-rc.1"
+        with tempfile.TemporaryDirectory() as scratch:
+            args = self.fixture(Path(scratch), "arm64", tag=tag, suffix="rc.1", channel="prerelease")
+            validate(*args)
+            feed = args[0]
+            feed.write_text(feed.read_text().replace(">1.2.3-rc.1<", ">1.2.3<"))
+            with self.assertRaisesRegex(ValueError, "shortVersionString"):
+                validate(*args)
+        for release, suffix, channel, error in [
+            (tag, "beta.1", "prerelease", "App version"),
+            (tag, "rc.1", None, "Appcast channel"),
+            ("v1.2.3", None, "prerelease", "Appcast channel"),
+        ]:
+            with self.subTest(release=release, suffix=suffix), tempfile.TemporaryDirectory() as scratch:
+                args = self.fixture(Path(scratch), "x86_64", tag=release, suffix=suffix, channel=channel)
+                with self.assertRaisesRegex(ValueError, error):
+                    validate(*args)
 
     def test_swapped_architecture_feed_inside_archive_is_rejected(self):
         with tempfile.TemporaryDirectory() as scratch:

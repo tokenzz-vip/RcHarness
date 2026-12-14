@@ -13,6 +13,7 @@ enum SettingsKeys {
     static let themeMode = "RcHarness.themeMode"
     static let colorMode = "RcHarness.colorMode"
     static let openAtLaunch = "RcHarness.openAtLaunch"
+    static let includesPrereleases = "RcHarness.includesPrereleases"
     static let selectedProfileID = "RcHarness.selectedProfileID"
     static let selectedHarnessID = "RcHarness.selectedHarnessID"
     static let profileBindingsVersion = "RcHarness.profileBindingsVersion"

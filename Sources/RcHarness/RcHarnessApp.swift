@@ -370,7 +370,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let openItem = NSMenuItem(title: "打开 RcHarness", action: #selector(showWindow), keyEquivalent: "o")
         openItem.target = self
         statusMenu.addItem(openItem)
-        let setupItem = NSMenuItem(title: "设置向导…", action: #selector(showSetup), keyEquivalent: "")
+        let setupItem = NSMenuItem(title: "设置向导", action: #selector(showSetup), keyEquivalent: "")
         setupItem.target = self
         statusMenu.addItem(setupItem)
         statusMenu.addItem(.separator())
@@ -385,7 +385,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let shortcutsItem = NSMenuItem(title: RemoteAction.showShortcuts.label, action: #selector(toggleShortcutOverview), keyEquivalent: "")
         shortcutsItem.target = self
         statusMenu.addItem(shortcutsItem)
-        let resetItem = NSMenuItem(title: "恢复当前方案的默认映射…", action: #selector(resetMapping), keyEquivalent: "")
+        let resetItem = NSMenuItem(title: "恢复当前方案的默认映射", action: #selector(resetMapping), keyEquivalent: "")
         resetItem.target = self
         statusMenu.addItem(resetItem)
         statusMenu.addItem(.separator())
@@ -634,11 +634,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         } else if button.action == .showShortcuts {
             if pressed { toggleShortcutOverview() }
         } else if button.action == .phrase {
-            if pressed, let phrase = dashboardModel?.phrases.first(where: { $0.id.uuidString == button.referenceID }) {
+            if pressed, let phrase = dashboardModel?.phrase(for: button.referenceID) {
                 sender.typeText(phrase.text)
             }
         } else if button.action == .macro {
-            if pressed, let macro = dashboardModel?.macros.first(where: { $0.id.uuidString == button.referenceID }) { runMacro(macro) }
+            if pressed, let macro = dashboardModel?.macro(for: button.referenceID) { runMacro(macro) }
         } else {
             sender.send(button, pressed: pressed)
         }
@@ -699,7 +699,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         cancelMacros()
         let plan: MacroExecutionPlan
         do {
-            plan = try MacroExecutionPlan(macro, macros: dashboardModel?.macros ?? [], phrases: dashboardModel?.phrases ?? [])
+            plan = try dashboardModel.executionPlan(for: macro)
         } catch {
             dashboardModel?.postNotice(error.localizedDescription, level: .error, recoveryAction: .macros)
             return

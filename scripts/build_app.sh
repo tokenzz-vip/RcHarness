@@ -37,7 +37,7 @@ cp "${ROOT}/Sources/RcHarness/Info.plist" "${APP}/Contents/Info.plist"
 cp "${ROOT}/LICENSE" "${APP}/Contents/Resources/LICENSE"
 # Info.plist is the single version source; optionally stamp a release version.
 if [[ -n "${RC_HARNESS_VERSION:-}" ]]; then
-  /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString ${RC_HARNESS_VERSION}" "${APP}/Contents/Info.plist"
+  python3 "${ROOT}/scripts/release_version.py" "v${RC_HARNESS_VERSION}" "${APP}/Contents/Info.plist"
 fi
 if [[ -n "${RC_HARNESS_BUILD:-}" ]]; then
   /usr/libexec/PlistBuddy -c "Set :CFBundleVersion ${RC_HARNESS_BUILD}" "${APP}/Contents/Info.plist"

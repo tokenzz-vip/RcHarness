@@ -397,7 +397,7 @@ struct MappingCanvas: View {
         case .showAllWindows: "查看所有窗口"
         case .switchApplications: "切换应用"
         case .macro:
-            if let macro = model.macros.first(where: { $0.id.uuidString == mapping.referenceID }) {
+            if let macro = model.macro(for: mapping.referenceID) {
                 DefaultMacros.cardTitle(for: macro, compact: true)
             } else {
                 model.mappingTitle(mapping)
@@ -507,7 +507,7 @@ struct MappingFooter: View {
             }
             Spacer(minLength: SettingsStyle.Spacing.inline)
             Button("设置全局按键", action: onGlobalButtons)
-            Button("恢复默认…", role: .destructive) { SettingsDialogs.resetMapping(model) }
+            Button("恢复默认", role: .destructive) { SettingsDialogs.resetMapping(model) }
                 .help("恢复当前方案的默认映射")
         }
         .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
@@ -861,7 +861,7 @@ struct ActionMappingEditor: View {
                     Text(value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "尚未选择 App")
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                     Spacer()
-                    Button("选择 App…") { if let url = FilePanels.chooseApplication() { value.applicationPath = url.path } }
+                    Button("选择 App") { if let url = FilePanels.chooseApplication() { value.applicationPath = url.path } }
                 }
             }
             if value.action == .phrase {
@@ -873,7 +873,7 @@ struct ActionMappingEditor: View {
                         missingSelectionTitle: "已删除的常用语")
                 }
                 if let referenceID = value.referenceID, !referenceID.isEmpty,
-                   !model.phrases.contains(where: { $0.id.uuidString == referenceID }) {
+                   model.phrase(for: referenceID) == nil {
                     Text("引用的常用语已删除，请重新选择。")
                         .font(.caption).foregroundStyle(SettingsStyle.errorColor)
                 }

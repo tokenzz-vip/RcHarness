@@ -45,30 +45,26 @@ struct DeletionImpact: Equatable {
     var remoteCount: Int { Set(mappings.map(\.remoteID)).count }
 
     init(target: DeletionTarget, backup: SettingsBackup) {
+        let referenceID = target.objectID.uuidString
         func directlyReferences(_ mapping: ButtonMapping) -> Bool {
-            mapping.action == target.referenceAction && mapping.referenceID == target.objectID.uuidString
+            mapping.action == target.referenceAction && mapping.referenceID == referenceID
         }
-        var affected = Set<UUID>()
+        let roots: Set<UUID>
         let deletedMacroID: UUID?
-        if case .macro(let id) = target {
+        switch target {
+        case .macro(let id):
             deletedMacroID = id
-            affected.insert(id)
-        } else {
+            roots = [id]
+        case .phrase:
             deletedMacroID = nil
+            roots = Set(backup.macros.compactMap { macro in
+                macro.steps.contains { directlyReferences($0.mapping) } ? macro.id : nil
+            })
+        case .profile:
+            deletedMacroID = nil
+            roots = []
         }
-        var changed = true
-        while changed {
-            changed = false
-            for macro in backup.macros where !affected.contains(macro.id) {
-                if macro.steps.contains(where: { step in
-                    directlyReferences(step.mapping) || (step.mapping.action == .macro &&
-                        step.mapping.referenceID.flatMap(UUID.init(uuidString:)).map(affected.contains) == true)
-                }) {
-                    affected.insert(macro.id)
-                    changed = true
-                }
-            }
-        }
+        let affected = roots.isEmpty ? roots : MacroDependencies(backup.macros).includingCallers(of: roots)
         macros = backup.macros.filter { affected.contains($0.id) && $0.id != deletedMacroID }.map { macro in
             MacroUse(id: macro.id, name: macro.name,
                      directSteps: macro.steps.filter { directlyReferences($0.mapping) }.count)

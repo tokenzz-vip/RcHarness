@@ -10,10 +10,7 @@ ARCH="${4:?target architecture required: arm64 or x86_64}"
 case "$ARCH" in arm64|x86_64) ;; *) echo "Unsupported architecture: $ARCH" >&2; exit 1 ;; esac
 ARCHIVE="$DIST/RcHarness-$TAG-macos-$ARCH.dmg"
 FEED_NAME="appcast-$ARCH.xml"
-FEED="$DIST/$FEED_NAME"
-if [[ ! "$TAG" =~ ^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
-  echo 'Expected a stable vMAJOR.MINOR.PATCH tag.' >&2; exit 1
-fi
+python3 "$ROOT/scripts/release_version.py" "$TAG"
 if [[ ! -f "$ARCHIVE" ]]; then
   echo 'Final release DMG is missing.' >&2; exit 1
 fi
@@ -24,26 +21,35 @@ fi
 ARGS=(--maximum-deltas 0 --maximum-versions 1 \
   --download-url-prefix "https://github.com/$REPO/releases/download/$TAG/" \
   --link "https://github.com/$REPO/releases/tag/$TAG")
+if [[ "$TAG" == *-* ]]; then ARGS+=(--channel prerelease); fi
+
+run_sparkle_tool() {
+  local tool="$TOOLS/bin/$1"
+  shift
+  if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
+    printf '%s' "$SPARKLE_PRIVATE_KEY" | "$tool" --ed-key-file - "$@"
+  else
+    "$tool" --account vip.tokenzz.rcharness "$@"
+  fi
+}
+
 STAGE="$(mktemp -d "${DIST}/.rcharness-appcast.XXXXXX")"
 trap 'rm -rf "$STAGE"' EXIT
+FEED="$STAGE/$FEED_NAME"
 cp "$ARCHIVE" "$STAGE/"
-if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-  printf '%s' "$SPARKLE_PRIVATE_KEY" | "$TOOLS/bin/generate_appcast" \
-    --ed-key-file - "${ARGS[@]}" "$STAGE"
-else
-  "$TOOLS/bin/generate_appcast" --account vip.tokenzz.rcharness "${ARGS[@]}" "$STAGE"
-fi
-if [[ ! -f "$STAGE/$FEED_NAME" ]]; then
+run_sparkle_tool generate_appcast "${ARGS[@]}" "$STAGE"
+if [[ ! -f "$FEED" ]]; then
   echo 'No architecture-specific appcast was generated.' >&2; exit 1
 fi
-mv "$STAGE/$FEED_NAME" "$FEED"
-if [[ ! -f "$FEED" ]]; then echo 'No architecture-specific appcast was generated.' >&2; exit 1; fi
-if [[ -n "${SPARKLE_PRIVATE_KEY:-}" ]]; then
-  printf '%s' "$SPARKLE_PRIVATE_KEY" | "$TOOLS/bin/sign_update" \
-    --ed-key-file - --verify "$FEED"
-else
-  "$TOOLS/bin/sign_update" --account vip.tokenzz.rcharness --verify "$FEED"
+if [[ "$TAG" == *-* ]]; then
+  # Sparkle reads the numeric bundle version. Restore the suffix for display
+  # and sign the final XML without changing the signed DMG enclosure.
+  sed -E "s#(<(title|sparkle:shortVersionString)>)[0-9.]+</#\1${TAG#v}</#g" "$FEED" > "$STAGE/display.xml"
+  mv "$STAGE/display.xml" "$FEED"
+  run_sparkle_tool sign_update "$FEED"
 fi
+run_sparkle_tool sign_update --verify "$FEED"
 # Fail closed if the archive was not signed (e.g. wrong key), or metadata
 # differs from the app that will actually be shipped.
-python3 "$ROOT/scripts/validate_update_feed.py" "$FEED" "$ARCHIVE" "$TAG" "$REPO" "$ARCH"
+python3 -B "$ROOT/scripts/validate_update_feed.py" "$FEED" "$ARCHIVE" "$TAG" "$REPO" "$ARCH"
+mv "$FEED" "$DIST/$FEED_NAME"

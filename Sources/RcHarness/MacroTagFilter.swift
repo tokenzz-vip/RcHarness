@@ -10,7 +10,7 @@ struct MacroTagFilter: View {
         tags.filter { selection.contains($0.id) }.map(\.name)
     }
 
-    private var emptyTitle: String { isAssignment ? "选择标签…" : "全部标签" }
+    private var emptyTitle: String { isAssignment ? "选择标签" : "全部标签" }
 
     var body: some View {
         SettingsSelectionPopover(title: emptyTitle, accessibilityLabel: isAssignment ? "选择动作标签" : "按标签筛选组合动作",

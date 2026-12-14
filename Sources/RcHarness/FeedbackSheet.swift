@@ -142,7 +142,7 @@ struct FeedbackSheet: View {
 
     private func actionTitle(needsBodyPaste: Bool) -> String {
         if endpoint != nil { return "提交到 GitHub" }
-        return needsBodyPaste ? "复制正文并前往 GitHub" : "前往 GitHub…"
+        return needsBodyPaste ? "复制正文并前往 GitHub" : "前往 GitHub"
     }
 
     private func openDraft(_ draft: (url: URL, needsBodyPaste: Bool), feedback: IssueFeedback) {

@@ -11,7 +11,7 @@ import SwiftUI
 /// re-renders only the views that show it.
 @MainActor
 final class RemoteDashboardModel: ObservableObject {
-    let updates = AppUpdateModel()
+    let updates: AppUpdateModel
     let setup: SetupFlow
     @Published var page: SettingsPage = .mapping {
         didSet { if page != oldValue { flushPendingWrites() } }
@@ -88,6 +88,8 @@ final class RemoteDashboardModel: ObservableObject {
     }
     @Published private(set) var macros: [SavedMacro] {
         didSet {
+            macroIndex = nil
+            nestingExclusions = nil
             guard !isCommittingConfiguration else { return }
             settingsWrites.debounce(SettingsKeys.Stored.macros) { [weak self] in self?.macros ?? [] }
         }
@@ -96,6 +98,7 @@ final class RemoteDashboardModel: ObservableObject {
     var macroTags: [MacroTag] { MacroTag.all + customMacroTags }
     @Published var phrases: [SavedPhrase] {
         didSet {
+            phraseIndex = nil
             guard !isCommittingConfiguration else { return }
             settingsWrites.debounce(SettingsKeys.Stored.phrases) { [weak self] in self?.phrases ?? [] }
         }
@@ -255,6 +258,7 @@ final class RemoteDashboardModel: ObservableObject {
          noticeSchedule: @escaping RemoteVoiceSessionController.Scheduler = RemoteVoiceSessionController.mainQueue,
          settingsSchedule: @escaping RemoteVoiceSessionController.Scheduler = RemoteVoiceSessionController.mainQueue) {
         self.defaults = defaults
+        self.updates = AppUpdateModel(defaults: defaults)
         self.setup = SetupFlow(defaults: defaults)
         self.monotonicTime = monotonicTime
         self.noticeSchedule = noticeSchedule
@@ -266,14 +270,15 @@ final class RemoteDashboardModel: ObservableObject {
         self.mapping = mapping
         globalButtons = .defaults(for: remoteProfile)
         // Configurations saved before profiles owned the default mapping kept it separately.
-        let legacyDefaultMapping = SettingsStorage.load(RemoteMapping.self, SettingsKeys.Stored.legacyBaseMapping, defaults: defaults) ?? mapping
-        profiles = SettingsStorage.load([SavedKeyProfile].self, SettingsKeys.Stored.profiles, defaults: defaults) ?? []
-        customMacroTags = SettingsStorage.load([MacroTag].self, SettingsKeys.Stored.customMacroTags, defaults: defaults) ?? []
-        macros = SavedMacro.normalizingNames(in: SettingsStorage.load([SavedMacro].self, SettingsKeys.Stored.macros, defaults: defaults) ?? [])
-        phrases = SettingsStorage.load([SavedPhrase].self, SettingsKeys.Stored.phrases, defaults: defaults) ?? []
-        phraseAssignments = SettingsStorage.load(PhraseAssignments.self, SettingsKeys.Stored.phraseAssignments, defaults: defaults) ?? PhraseAssignments()
+        let reader = SettingsStorage.Reader(defaults: defaults)
+        let legacyDefaultMapping = reader.load(RemoteMapping.self, SettingsKeys.Stored.legacyBaseMapping) ?? mapping
+        profiles = reader.load([SavedKeyProfile].self, SettingsKeys.Stored.profiles) ?? []
+        customMacroTags = reader.load([MacroTag].self, SettingsKeys.Stored.customMacroTags) ?? []
+        macros = SavedMacro.normalizingNames(in: reader.load([SavedMacro].self, SettingsKeys.Stored.macros) ?? [])
+        phrases = reader.load([SavedPhrase].self, SettingsKeys.Stored.phrases) ?? []
+        phraseAssignments = reader.load(PhraseAssignments.self, SettingsKeys.Stored.phraseAssignments) ?? PhraseAssignments()
         usageStore = UsageStore(defaults: defaults)
-        harnesses = SettingsStorage.load([HarnessConfiguration].self, SettingsKeys.Stored.harnesses, defaults: defaults) ?? HarnessConfiguration.defaults
+        harnesses = reader.load([HarnessConfiguration].self, SettingsKeys.Stored.harnesses) ?? HarnessConfiguration.defaults
         selectedHarnessID = defaults.string(forKey: SettingsKeys.selectedHarnessID)
         let savedGain = defaults.double(forKey: SettingsKeys.gain)
         gain = savedGain.isFinite ? min(24, max(0, savedGain)) : 0
@@ -288,18 +293,20 @@ final class RemoteDashboardModel: ObservableObject {
         setup.usesRemoteMicrophone = useRemoteMicrophone
         defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
-        let hasSavedConfiguration = SettingsStorage.contains(SettingsKeys.Stored.harnesses, defaults: defaults)
-            || SettingsStorage.contains(SettingsKeys.Stored.profiles, defaults: defaults)
+        let hasSavedConfiguration = reader.contains(SettingsKeys.Stored.harnesses)
+            || reader.contains(SettingsKeys.Stored.profiles)
         // Detect legacy settings before normalization writes the initial profiles.
         let hasLegacyGlobalSettings = hasSavedConfiguration || legacyDefaultMapping != .defaults
-            || SettingsStorage.contains(SettingsKeys.Stored.legacyBaseMapping, defaults: defaults)
-            || RemoteProfiles.all.contains { SettingsStorage.contains(SettingsKeys.Stored.legacyMapping(profileID: $0.id), defaults: defaults) }
+            || reader.contains(SettingsKeys.Stored.legacyBaseMapping)
+            || RemoteProfiles.all.contains { reader.contains(SettingsKeys.Stored.legacyMapping(profileID: $0.id)) }
             || defaults.object(forKey: SettingsKeys.voiceFnTap) != nil
         settingsWrites.batch {
-            initializeDefaultMacros(version: configurationMacroPresetsVersion)
+            let version = reader.load(Int.self, SettingsKeys.Stored.macroPresetsVersion)
+                ?? defaults.integer(forKey: SettingsKeys.macroPresetsVersion)
+            initializeDefaultMacros(version: version)
             initializeDefaultPhrases()
-            remoteKeyConfigurations = SettingsStorage.load([String: RemoteKeyConfiguration].self,
-                                                           SettingsKeys.Stored.remoteKeyConfigurations, defaults: defaults)?.mapValues { $0.normalized() } ?? [:]
+            remoteKeyConfigurations = reader.load([String: RemoteKeyConfiguration].self,
+                                                  SettingsKeys.Stored.remoteKeyConfigurations)?.mapValues { $0.normalized() } ?? [:]
             let remoteConfiguration = remoteKeyConfigurations[remoteProfile.id]
             if remoteConfiguration != nil || !remoteKeyConfigurations.isEmpty {
                 restoreRemoteKeyConfiguration(remoteConfiguration)
@@ -309,7 +316,7 @@ final class RemoteDashboardModel: ObservableObject {
                                   ? legacyDefaultMapping : .defaults(for: remoteProfile, macros: macros))
             restoreKeySelection()
             globalButtons = remoteConfiguration?.globalButtons
-                ?? (!remoteKeyConfigurations.isEmpty ? .defaults(for: remoteProfile) : SettingsStorage.load(GlobalButtonSettings.self, SettingsKeys.Stored.globalButtons, defaults: defaults))
+                ?? (!remoteKeyConfigurations.isEmpty ? .defaults(for: remoteProfile) : reader.load(GlobalButtonSettings.self, SettingsKeys.Stored.globalButtons))
                 ?? (hasLegacyGlobalSettings
                     ? .migrating(self.mapping, voiceFnTap: defaults.bool(forKey: SettingsKeys.voiceFnTap))
                     : .defaults(for: remoteProfile))
@@ -871,6 +878,37 @@ final class RemoteDashboardModel: ObservableObject {
 
     // MARK: Macros
 
+    // Build only on demand. Imports, deletion and undo bypass autosave but must
+    // invalidate the same lookups as ordinary edits. Legacy duplicate IDs use the first entry.
+    private var macroIndex: [String: SavedMacro]?
+    private var phraseIndex: [String: SavedPhrase]?
+    private var nestingExclusions: (parent: UUID, ids: Set<UUID>)?
+
+    private var macrosByReference: [String: SavedMacro] {
+        if let macroIndex { return macroIndex }
+        let index = Dictionary(macros.lazy.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        macroIndex = index
+        return index
+    }
+
+    func macro(for referenceID: String?) -> SavedMacro? {
+        guard let referenceID, !referenceID.isEmpty else { return nil }
+        return macrosByReference[referenceID]
+    }
+
+    func phrase(for referenceID: String?) -> SavedPhrase? {
+        guard let referenceID, !referenceID.isEmpty else { return nil }
+        if phraseIndex == nil {
+            phraseIndex = Dictionary(phrases.lazy.map { ($0.id.uuidString, $0) }, uniquingKeysWith: { first, _ in first })
+        }
+        return phraseIndex?[referenceID]
+    }
+
+    func executionPlan(for macro: SavedMacro) throws -> MacroExecutionPlan {
+        try MacroExecutionPlan(macro, resolveMacro: { self.macro(for: $0.uuidString) },
+                              phraseText: { self.phrase(for: $0)?.text })
+    }
+
     func saveCustomMacroTag(name: String, id: String? = nil) throws {
         let name = try MacroTag.validatedName(name, in: macroTags, excluding: id)
         var tags = customMacroTags
@@ -954,7 +992,12 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func canNestMacro(_ childID: UUID, in parentID: UUID) -> Bool {
-        !MacroExecutionPlan.wouldCreateCycle(referencing: childID, from: parentID, macros: macros)
+        if let nestingExclusions, nestingExclusions.parent == parentID {
+            return !nestingExclusions.ids.contains(childID)
+        }
+        let excluded = MacroDependencies(macrosByReference.values).includingCallers(of: [parentID])
+        nestingExclusions = (parentID, excluded)
+        return !excluded.contains(childID)
     }
 
     @discardableResult
@@ -977,8 +1020,8 @@ final class RemoteDashboardModel: ObservableObject {
     func mappingTitle(_ value: ButtonMapping) -> String {
         if value.action == .recordedShortcut { return value.shortcut?.label ?? "选择快捷键" }
         if value.action == .openApplication { return value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "选择应用" }
-        if value.action == .phrase { return phrases.first(where: { $0.id.uuidString == value.referenceID })?.title ?? "选择常用语" }
-        if value.action == .macro { return macros.first(where: { $0.id.uuidString == value.referenceID })?.name ?? "选择组合动作" }
+        if value.action == .phrase { return phrase(for: value.referenceID)?.title ?? "选择常用语" }
+        if value.action == .macro { return macro(for: value.referenceID)?.name ?? "选择组合动作" }
         return value.action.label
     }
 

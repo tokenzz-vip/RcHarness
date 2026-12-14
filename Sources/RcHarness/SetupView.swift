@@ -295,7 +295,7 @@ struct SetupView: View {
                        pending: !model.useRemoteMicrophone ? "未使用遥控器麦克风" : model.microphoneOperationInProgress ? "正在处理…" : model.microphoneUpdateAvailable ? "需要更新" : "未就绪")
                 Text("如果还没有可用的回环设备，请安装随应用提供的麦克风组件。")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
-                Button(model.microphoneUpdateAvailable ? "更新麦克风组件…" : model.microphoneComponentPresent ? "重新安装麦克风组件…" : "安装麦克风组件…") {
+                Button(model.microphoneUpdateAvailable ? "更新麦克风组件" : model.microphoneComponentPresent ? "重新安装麦克风组件" : "安装麦克风组件") {
                     model.installMicrophone()
                 }.disabled(!model.useRemoteMicrophone || model.microphoneOperationInProgress)
                 if model.microphoneOperationInProgress { ProgressView().controlSize(.small) }

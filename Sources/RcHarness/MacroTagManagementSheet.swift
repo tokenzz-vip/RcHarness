@@ -83,7 +83,7 @@ struct MacroTagManagementSheet: View {
             Text(tag.name).lineLimit(1).help(tag.name)
             Spacer(minLength: 4)
             Button("改名") { startEditing(tag) }.accessibilityLabel("修改「\(tag.name)」名称")
-            Button("删除…", role: .destructive) {
+            Button("删除", role: .destructive) {
                 page = .delete(tag)
                 message = nil
             }

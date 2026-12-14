@@ -86,7 +86,7 @@ RcHarness 是一款原生 macOS 菜单栏应用，通过蓝牙遥控器操作 Ch
 ## 快速开始
 
 1. 下载对应架构的 DMG：Apple Silicon 选 [RcHarness-macos-arm64.dmg](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-arm64.dmg)，Intel 选 [RcHarness-macos-x86_64.dmg](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-x86_64.dmg)（固定链接始终指向最新正式版），打开后将 `RcHarness.app` 拖入“应用程序”。
-2. 打开 RcHarness，跟随首次设置向导授予系统权限、选择遥控器型号并完成蓝牙配对。可以从菜单栏的「设置向导…」继续未完成的步骤。
+2. 打开 RcHarness，跟随首次设置向导授予系统权限、选择遥控器型号并完成蓝牙配对。可以从菜单栏的「设置向导」继续未完成的步骤。
 3. 在「Harness」页启用或添加应用，为当前遥控器选择键位方案，再到「按键映射」点击实体按键卡片配置动作。
 
 ### 配置语音输入
@@ -154,11 +154,13 @@ RC_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/RcHarness.app
 
 ### 应用内更新与发布
 
-在「设置」点击「检查更新…」，可在应用内查看新版本、下载、校验签名并重启安装。「自动检查更新」默认关闭，开启后由 Sparkle 定期检查，安装仍需用户确认。上次检查时间随设置保留。
+在「设置」点击「检查更新」，可在应用内查看新版本、下载、校验签名并重启安装。默认只检查正式版。勾选「包含预发布版」后，手动和自动检查也会查找 alpha、beta 和 rc 版本。「自动检查更新」独立控制 Sparkle 的定期检查，默认关闭，安装仍需用户确认。
 
 应用升级重启后，若本机已安装的虚拟麦克风组件版本较旧，会自动发起同步更新并请求 macOS 管理员授权；更新会短暂重启系统音频服务。取消或失败时在「连接与语音」重试。未安装组件的用户不会被自动安装。
 
-更新源为 GitHub Releases 最新正式版本的 `appcast-arm64.xml` 或 `appcast-x86_64.xml` 附件，分别对应 Apple Silicon 和 Intel 的 DMG 安装包。旧版 Universal 应用仍使用 `appcast.xml`，切换时需从版本历史手动下载一次对应架构的新版，之后自动沿用该架构更新源。实现及发布维护步骤见 [更新发布说明](docs/app-updates.md)。
+推送 `v1.9.0` 这样的标签会发布正式版。追加 `-alpha.N`、`-beta.N` 或 `-rc.N` 会发布 GitHub Pre-release，例如 `v1.9.0-beta.1`。序号从 1 开始，首页的固定下载链接仍指向最新正式版。
+
+每个版本都附带 Apple Silicon 的 `appcast-arm64.xml` 和 Intel 的 `appcast-x86_64.xml`。旧版 Universal 应用仍使用 `appcast.xml`，切换时需从版本历史手动下载一次对应架构的新版，之后自动沿用该架构更新源。实现及发布维护步骤见 [更新发布说明](docs/app-updates.md)。
 
 ## 赞助商
 

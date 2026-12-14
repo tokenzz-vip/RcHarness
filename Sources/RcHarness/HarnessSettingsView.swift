@@ -27,7 +27,7 @@ struct HarnessSettingsView: View {
                 if model.harnesses.isEmpty {
                     SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "为应用创建 Harness",
                                   detail: "选择应用，为当前遥控器绑定专用按键方案。")
-                    Button("选择一个应用…", action: addApplication)
+                    Button("选择一个应用", action: addApplication)
                         .frame(maxWidth: .infinity)
                 }
                 ForEach(model.harnesses) { harness in
@@ -124,7 +124,7 @@ struct HarnessSettingsView: View {
                 Button("打开应用") { if let url { NSWorkspace.shared.open(url) } }.disabled(url == nil)
                 if !harness.isBuiltIn {
                     Divider()
-                    Button("移除 Harness…", role: .destructive) { removalCandidate = harness }
+                    Button("移除 Harness", role: .destructive) { removalCandidate = harness }
                 }
             } label: {
                 Image(systemName: "ellipsis")

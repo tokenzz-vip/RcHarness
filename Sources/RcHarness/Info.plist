@@ -14,8 +14,9 @@
     <string>en</string>
   </array>
   <key>CFBundleAllowMixedLocalizations</key><true/>
-  <key>CFBundleVersion</key><string>1.8.0</string>
-  <key>CFBundleShortVersionString</key><string>1.8.0</string>
+  <key>CFBundleVersion</key><string>1.9.0</string>
+  <key>CFBundleShortVersionString</key><string>1.9.0</string>
+  <key>RcHarnessPrerelease</key><string>alpha.1</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <!-- build_app.sh stamps the target architecture's feed URL. -->
   <key>SUFeedURL</key><string>https://github.com/tokenzz-vip/RcHarness/releases/latest/download/appcast-arm64.xml</string>

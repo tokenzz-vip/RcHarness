@@ -9,11 +9,12 @@ struct MacroReferencePicker: View {
     var parentMacroID: UUID? = nil
 
     var matchingMacros: [SavedMacro] {
-        model.macros.filter { tagIDs.isEmpty || !$0.tagIDs.isDisjoint(with: tagIDs) }
+        let tags = tagIDs
+        return tags.isEmpty ? model.macros : model.macros.filter { !$0.tagIDs.isDisjoint(with: tags) }
     }
 
     var selectedMacro: SavedMacro? {
-        model.macros.first { $0.id.uuidString == referenceID }
+        model.macro(for: referenceID)
     }
 
     var selectedOutsideFilter: SavedMacro? {
@@ -65,27 +66,22 @@ private struct MacroReferenceMenu: View {
     let maximumHeight: CGFloat
     let dismiss: () -> Void
 
-    private var matchingMacros: [SavedMacro] {
-        model.macros.filter { tagIDs.isEmpty || !$0.tagIDs.isDisjoint(with: tagIDs) }
-    }
-
     private var selectedOutsideFilter: SavedMacro? {
-        model.macros.first {
-            $0.id.uuidString == referenceID && !tagIDs.isEmpty && $0.tagIDs.isDisjoint(with: tagIDs)
-        }
+        guard !tagIDs.isEmpty, let referenceID else { return nil }
+        return model.macros.first { $0.id.uuidString == referenceID && $0.tagIDs.isDisjoint(with: tagIDs) }
     }
 
     private var hasDeletedReference: Bool {
         guard let referenceID, !referenceID.isEmpty else { return false }
-        return !model.macros.contains { $0.id.uuidString == referenceID }
-    }
-
-    private var listHeight: CGFloat {
-        let count = matchingMacros.count + (selectedOutsideFilter == nil ? 0 : 1) + (hasDeletedReference ? 1 : 0)
-        return min(maximumHeight - 45, CGFloat(max(1, count)) * 28)
+        return model.macro(for: referenceID) == nil
     }
 
     var body: some View {
+        let matches = tagIDs.isEmpty ? model.macros : model.macros.filter { !$0.tagIDs.isDisjoint(with: tagIDs) }
+        let outside = selectedOutsideFilter
+        let deleted = hasDeletedReference
+        let count = matches.count + (outside == nil ? 0 : 1) + (deleted ? 1 : 0)
+        let listHeight = min(maximumHeight - 45, CGFloat(max(1, count)) * 28)
         VStack(spacing: 0) {
             SettingsSelectionRow(title: "选择组合动作", selected: (referenceID ?? "").isEmpty) {
                 referenceID = ""
@@ -95,13 +91,13 @@ private struct MacroReferenceMenu: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        if let macro = selectedOutsideFilter { option(macro, suffix: "（当前已选）") }
-                        if hasDeletedReference {
+                        if let macro = outside { option(macro, suffix: "（当前已选）") }
+                        if deleted {
                             SettingsSelectionRow(title: "已删除的组合动作", selected: true, action: {})
                                 .disabled(true)
                         }
-                        ForEach(matchingMacros) { macro in option(macro) }
-                        if matchingMacros.isEmpty && selectedOutsideFilter == nil && !hasDeletedReference {
+                        ForEach(matches) { macro in option(macro) }
+                        if count == 0 {
                             Text("没有匹配的组合动作")
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
@@ -120,7 +116,7 @@ private struct MacroReferenceMenu: View {
         let createsCycle = parentMacroID.map { !model.canNestMacro(macro.id, in: $0) } ?? false
         return SettingsSelectionRow(title: macro.name + suffix + (createsCycle ? "（循环引用）" : ""),
                                     selected: referenceID == macro.id.uuidString) {
-            guard model.macros.contains(where: { $0.id == macro.id }),
+            guard model.macro(for: macro.id.uuidString) != nil,
                   parentMacroID.map({ model.canNestMacro(macro.id, in: $0) }) ?? true else { return }
             referenceID = macro.id.uuidString
             dismiss()
