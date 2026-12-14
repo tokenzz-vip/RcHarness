@@ -1,5 +1,15 @@
 # 遥控器图片
 
+## Apple Siri Remote 第 2、3、4 代
+
+三张透明 PNG 均为 248 × 945，仅保留正面。充电接口说明由界面以文字显示。按键中心、轮廓和连线在 `RemoteArtworkView` 中按这一尺寸校准。图片取自 [Apple 遥控器识别页](https://support.apple.com/en-us/103233)及 Apple Store，采集于 2026-12-14。
+
+- `controller-dashboard-siri-remote-2.png` 使用[第 2 代正面图](https://cdsassets.apple.com/live/7WUAS350/images/apple-tv/apple-tv-siri-remote-2gen.png)，从 (226, 2) 裁剪。
+- `controller-dashboard-siri-remote-3.png` 使用[第 3 代产品图](https://cdsassets.apple.com/live/7WUAS350/images/apple-tv/fall-2022-apple-tv-usb-c-remote.png)，从 (231, 2) 裁剪正面。
+- `controller-dashboard-siri-remote-4.png` 使用 [Apple Store 第 4 代产品图](https://store.storeimages.cdn-apple.com/1/as-images.apple.com/is/MLFC4?wid=1600&hei=1600&fmt=png-alpha)，从 (628, 136) 裁剪 350 × 1334 后缩放至 248 × 945。Apple 识别页的第 3、4 代图片内容相同。
+
+图片及商标权利归 Apple 所有，本仓库未将其重新授权为开源素材。
+
 ## Google Chromecast Voice Remote（G9N9N）
 
 - 文件：`controller-dashboard-google-g9n9n.png`（392 × 1333，透明 PNG）。

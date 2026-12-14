@@ -49,6 +49,9 @@ cp "${ROOT}/assets/brand/RcHarness-v2.icns" "${APP}/Contents/Resources/RcHarness
 cp "${ROOT}/assets/app/controller-dashboard-xiaomi-rc001.png" "${APP}/Contents/Resources/controller-dashboard-xiaomi-rc001.png"
 cp "${ROOT}/assets/app/controller-dashboard-xiaomi-remote.png" "${APP}/Contents/Resources/controller-dashboard-xiaomi-remote.png"
 cp "${ROOT}/assets/app/controller-dashboard-google-g9n9n.png" "${APP}/Contents/Resources/controller-dashboard-google-g9n9n.png"
+cp "${ROOT}/assets/app/controller-dashboard-siri-remote-2.png" \
+   "${ROOT}/assets/app/controller-dashboard-siri-remote-3.png" \
+   "${ROOT}/assets/app/controller-dashboard-siri-remote-4.png" "${APP}/Contents/Resources/"
 RC_HARNESS_ARCH="${ARCH}" "${ROOT}/scripts/build_microphone_driver.sh" "${APP}/Contents/PlugIns" "${SIGNING_MODE}"
 RC_HARNESS_ARCH="${ARCH}" bash "${ROOT}/scripts/embed_sparkle.sh" "${APP}" "${SIGNING_MODE}"
 python3 "${ROOT}/scripts/app_architecture.py" verify "${APP}" "${ARCH}"

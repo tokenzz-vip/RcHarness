@@ -8,15 +8,15 @@ struct HarnessSwitcherView: View {
         VStack(spacing: 16) {
             HStack(spacing: 8) {
                 HarnessIcon(size: 15)
-                Text("运行中的 Harness").font(.system(size: 13, weight: .semibold))
+                Text("运行中的应用").font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Text("\(model.items.count)").font(.caption).foregroundStyle(.secondary)
             }
             if model.items.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "app.dashed").font(.system(size: 38)).foregroundStyle(.secondary)
-                    Text("没有正在运行的 Harness").font(.headline)
-                    Text("先打开已启用的 Harness 应用，再使用运行列表。")
+                    Text("没有正在运行的应用").font(.headline)
+                    Text("请先在「\(SettingsPage.harness.title)」中启用应用，再打开该应用。")
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)

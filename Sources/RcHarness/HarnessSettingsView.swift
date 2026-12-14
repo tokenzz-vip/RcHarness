@@ -12,7 +12,7 @@ struct HarnessSettingsView: View {
             SettingsPanel {
                 HStack(spacing: SettingsStyle.Spacing.inline) {
                     HarnessIcon(size: 15).foregroundStyle(.secondary).accessibilityHidden(true)
-                    Text("应用 Harness").font(SettingsStyle.Typography.panelTitle)
+                    Text("应用列表").font(SettingsStyle.Typography.panelTitle)
                         .accessibilityAddTraits(.isHeader)
                     Spacer(minLength: 12)
                     Button {
@@ -25,7 +25,7 @@ struct HarnessSettingsView: View {
                 Text("当前遥控器：\(model.remoteProfile.shortName)。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。")
                     .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                 if model.harnesses.isEmpty {
-                    SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "为应用创建 Harness",
+                    SettingsEmpty(symbol: "app.connected.to.app.below.fill", title: "尚未添加应用",
                                   detail: "选择应用，为当前遥控器绑定专用按键方案。")
                     Button("选择一个应用", action: addApplication)
                         .frame(maxWidth: .infinity)
@@ -35,7 +35,7 @@ struct HarnessSettingsView: View {
                     applicationRow(harness)
                 }
             }
-            Label("停用会保留方案绑定；移除 Harness 后，按键方案仍会保留。", systemImage: "info.circle")
+            Label("停用应用会保留绑定。移除应用绑定后，按键方案仍会保留。", systemImage: "info.circle")
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -43,11 +43,11 @@ struct HarnessSettingsView: View {
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didLaunchApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { _ in refreshApplications() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in refreshApplications() }
-        .confirmationDialog("移除应用 Harness？", isPresented: Binding(
+        .confirmationDialog("移除应用绑定？", isPresented: Binding(
             get: { removalCandidate != nil },
             set: { if !$0 { removalCandidate = nil } }
         ), titleVisibility: .visible, presenting: removalCandidate) { harness in
-            Button("移除 Harness", role: .destructive) {
+            Button("移除应用绑定", role: .destructive) {
                 model.removeHarness(harness.id)
                 removalCandidate = nil
             }
@@ -114,17 +114,17 @@ struct HarnessSettingsView: View {
                 model.editHarnessProfile(harness.id)
             }
             .controlSize(.small).disabled(harness.profileID == nil)
-            Toggle("启用 \(harness.name) Harness", isOn: Binding(
+            Toggle("启用「\(harness.name)」的应用绑定", isOn: Binding(
                 get: { model.harnesses.first(where: { $0.id == harness.id })?.isEnabled ?? false },
                 set: { model.setHarnessEnabled(harness.id, enabled: $0) }
             ))
             .labelsHidden().toggleStyle(SettingsSwitchStyle(tint: model.colorMode.actionTint)).controlSize(.small)
-            .help("启用 \(harness.name) Harness")
+            .help("启用「\(harness.name)」的应用绑定")
             Menu {
                 Button("打开应用") { if let url { NSWorkspace.shared.open(url) } }.disabled(url == nil)
                 if !harness.isBuiltIn {
                     Divider()
-                    Button("移除 Harness", role: .destructive) { removalCandidate = harness }
+                    Button("移除应用绑定", role: .destructive) { removalCandidate = harness }
                 }
             } label: {
                 Image(systemName: "ellipsis")

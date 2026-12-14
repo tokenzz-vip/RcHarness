@@ -11,7 +11,14 @@ struct RemoteKeyMapping: Codable, Hashable {
 enum RemoteVolumeSuppression {
     // Keep the existing guard/journal name so prior installations can restore
     // their mappings. Native keys must not accompany the mapped action.
-    static let sources: [UInt64] = Set(RemoteProfiles.all.flatMap { RemoteHIDUsages.bindings(for: $0) }.map(\.source)).sorted()
+    // Older journals without explicit sources owned the Xiaomi/Google union.
+    // Do not expand their recovery scope when adding new families.
+    static let sources: [UInt64] = Set((RemoteHIDUsages.xiaomi + RemoteHIDUsages.google).map(\.source)).sorted()
+
+    static func sources(for profile: RemoteProfile) -> [UInt64] {
+        guard profile.adapter == .siriRemote else { return sources }
+        return RemoteHIDUsages.bindings(for: profile).map(\.source).sorted()
+    }
 
     /// Inactive Xiaomi remotes still send a system F5/voice shortcut. Consume
     /// only its aliases; their other native keys keep working.
@@ -334,12 +341,12 @@ final class RemoteVolumeGuardWorker {
                     && ($0["ProductID"] as? NSNumber)?.intValue == product
             }.compactMap { ($0["LocationID"] as? NSNumber)?.int32Value })
             let deviceModel = (device["IORegistryEntryID"] as? NSNumber).flatMap { modelNumber($0.uint64Value) }
-            let selected = profiles.contains {
+            let selected = profiles.first {
                 $0.matchesHIDDevice(vendorID: vendor, productID: product, name: device["Product"] as? String,
                                     confirmedModelNumber: $0.model, deviceModelNumber: deviceModel,
                                     isOnlyCandidate: physicalCandidates.count == 1)
             }
-            if selected { return (device, RemoteVolumeSuppression.sources) }
+            if let selected { return (device, RemoteVolumeSuppression.sources(for: selected)) }
             // VID/PID identifies the supported Xiaomi family sufficiently to
             // suppress shared voice usages, even while model lookup is pending.
             // It never enables this device's application mappings or BLE audio.

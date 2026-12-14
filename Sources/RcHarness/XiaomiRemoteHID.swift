@@ -36,11 +36,22 @@ enum RemoteHIDUsages {
         (0x77, .youtube), (0x78, .netflix)
     ])
 
+    // On macOS the clickpad's center reports Selection, the TV key reports
+    // Data On Screen and the side button reports Microphone. Back is on GD.
+    static let siriRemote: [Binding] = bindings(page: 0x01, [(0x86, .buttonB)])
+        + bindings(page: 0x0C, [
+            (0x30, .power), (0x80, .buttonA), (0x41, .buttonA),
+            (0x42, .dpadUp), (0x43, .dpadDown), (0x44, .dpadLeft), (0x45, .dpadRight),
+            (0x224, .buttonB), (0x60, .home), (0x223, .home), (0x04, .options),
+            (0xCD, .playPause), (0xE2, .mute), (0xE9, .rightShoulder), (0xEA, .leftShoulder)
+        ])
+
     static func bindings(for profile: RemoteProfile) -> [Binding] {
         let candidates: [Binding]
         switch profile.adapter {
         case .xiaomi: candidates = xiaomi
         case .chromecast: candidates = google
+        case .siriRemote: candidates = siriRemote
         }
         return candidates.filter { profile.inputs.contains($0.input) }
     }
@@ -77,7 +88,7 @@ final class XiaomiRemoteHIDParser {
         }
         // On-request firmware may expose Voice Command independently of the
         // audio stream. Keep the verified hold parser unchanged.
-        let tapVoice: ControllerInput? = (profile.supportsVoiceTap || voiceTapAvailable) && voiceMode == .tap
+        let tapVoice: ControllerInput? = profile.supportsBLEVoice && (profile.supportsVoiceTap || voiceTapAvailable) && voiceMode == .tap
             && usagePage == 0x0C && usage == 0xCF ? .options : nil
         guard let input = bindings[source] ?? tapVoice ?? active[source]?.first else { return [] }
         if value != 0 {

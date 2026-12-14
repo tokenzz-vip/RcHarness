@@ -91,7 +91,10 @@ final class RemoteSelectionTests: XCTestCase {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         XCTAssertEqual(model.remoteProfile, RemoteProfiles.xiaomiRC003)
         XCTAssertEqual(model.availableRemoteProfiles, RemoteProfiles.all)
-        XCTAssertEqual(model.availableRemoteProfiles.map(\.id), ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n"])
+        XCTAssertEqual(model.availableRemoteProfiles.map(\.id), [
+            "xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n",
+            "apple-siri-remote-2", "apple-siri-remote-3", "apple-siri-remote-4"
+        ])
     }
 
     private func otherProfile() -> RemoteProfile {

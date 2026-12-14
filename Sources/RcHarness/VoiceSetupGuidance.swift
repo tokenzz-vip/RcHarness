@@ -1,5 +1,6 @@
 /// Shared guidance for the receiver path, independent of the system default input.
 enum VoiceSetupGuidance {
+    static let siriRemote = "Siri 键用于触发听写。请在输入法或听写工具中选择 Mac 内建麦克风或外接麦克风。当前不接收遥控器音频。"
     static let selectReceiver = "在目标语音应用的麦克风设置中，选择上方接收设备。"
     static let checkInputLevel = "发送测试音时，在目标语音应用的麦克风设置中查看输入电平；无需从扬声器听到声音。"
     static let systemDefault = "仅当目标应用使用系统默认输入时，才需要在系统声音设置中选择同一设备。"

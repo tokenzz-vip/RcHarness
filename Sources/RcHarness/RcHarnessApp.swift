@@ -208,12 +208,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         inputPermissionsWereReady = dashboardModel.inputGranted && dashboardModel.accessibilityGranted
         if !dashboardModel.inputGranted || !dashboardModel.accessibilityGranted {
             dashboardModel.showVoicePermissionNotice()
-        } else if dashboardModel.microphoneUpdateAvailable {
+        } else if dashboardModel.remoteProfile.supportsBLEVoice && dashboardModel.microphoneUpdateAvailable {
             dashboardModel.postNotice(RemoteMicrophoneInstallation.updateNotice, level: .warning,
                                       recoveryAction: .connection, source: .microphoneUpdate)
         }
         updateStatusItem()
-        if dashboardModel.microphoneComponentPresent && dashboardModel.microphoneUpdateAvailable {
+        if dashboardModel.remoteProfile.supportsBLEVoice && dashboardModel.microphoneComponentPresent && dashboardModel.microphoneUpdateAvailable {
             DispatchQueue.main.async { [weak self] in self?.installMicrophone(synchronizing: true) }
         }
     }
@@ -247,6 +247,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         voiceSession.cancel { [weak self] in
             guard let self, self.remoteSelectionRevision == revision else { return }
             self.hid = XiaomiRemoteHIDManager(profiles: [profile])
+            self.microphone.setEnabled(self.dashboardModel.useRemoteMicrophone)
             self.voice = XiaomiRemoteVoice(profile: profile, defaults: self.settingsDefaults)
             self.voice.setVoiceMode(self.dashboardModel.voiceMode, allowTap: self.dashboardModel.voiceTapAvailable)
             self.voice.setRemoteAudioEnabled(self.dashboardModel.useRemoteMicrophone)
@@ -427,7 +428,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self.updateStatusItem()
         }
         hid.onButtonInput = { [weak self] input, pressed in
-            if Self.shouldRouteTapThroughRemoteVoice(
+            if self?.dashboardModel?.remoteProfile.supportsBLEVoice == true, Self.shouldRouteTapThroughRemoteVoice(
                 input: input,
                 voiceMode: self?.voice.voiceMode ?? .hold,
                 applicationSwitcherPresented: self?.applicationSwitcher.isPresented == true
@@ -451,7 +452,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             }
         }
         voice.onStatus = { [weak self] in
-            guard let self else { return }
+            guard let self, self.dashboardModel.remoteProfile.supportsBLEVoice else { return }
             self.hid.updateModelNumber(self.voice.detectedModelNumber)
             self.dashboardModel?.setVoice(status: self.voice.status, ready: self.voice.isReady,
                                          battery: self.voice.batteryLevel)

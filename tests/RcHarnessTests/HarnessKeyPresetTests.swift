@@ -58,8 +58,14 @@ final class HarnessKeyPresetTests: XCTestCase {
                 let menu: ControllerInput = remote.adapter == .chromecast ? .youtube : .menu
                 var gestures: [(ControllerInput, ButtonTrigger)] = [
                     (.dpadUp, .double), (.dpadRight, .double), (.dpadDown, .double), (.dpadLeft, .double),
-                    (.rightShoulder, .double), (.leftShoulder, .double), (.buttonA, .double), (menu, .single), (menu, .double),
+                    (.rightShoulder, .double), (.leftShoulder, .double), (.buttonA, .double)
                 ]
+                if remote.adapter == .siriRemote {
+                    XCTAssertEqual(model.effectiveMapping[.mute].action, .mute)
+                    gestures += [(.mute, .double), (.mute, .long)]
+                } else {
+                    gestures += [(menu, .single), (menu, .double)]
+                }
                 if remote.adapter == .chromecast { gestures += [(.mute, .double), (.netflix, .double)] }
                 for ((input, trigger), name) in zip(gestures, names) {
                     let button = model.effectiveMapping[input, trigger]

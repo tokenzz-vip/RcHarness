@@ -2,17 +2,16 @@ import AppKit
 import SwiftUI
 
 enum RemoteArtwork: Hashable {
-    case xiaomi2, xiaomi2Pro, chromecast
+    case xiaomi2, xiaomi2Pro, chromecast, siriRemote(SiriRemoteGeneration)
 
     var assetName: String {
         switch self {
         case .xiaomi2: "controller-dashboard-xiaomi-rc001.png"
         case .xiaomi2Pro: "controller-dashboard-xiaomi-remote.png"
         case .chromecast: "controller-dashboard-google-g9n9n.png"
+        case .siriRemote(let generation): "controller-dashboard-siri-remote-\(generation.rawValue).png"
         }
     }
-
-    var isXiaomi: Bool { self == .xiaomi2 || self == .xiaomi2Pro }
 }
 
 struct RemoteArtworkView: View {
@@ -67,6 +66,18 @@ struct RemoteArtworkView: View {
     ]
 
     static func markerPositions(for artwork: RemoteArtwork) -> [ControllerInput: CGPoint] {
+        if case .siriRemote = artwork {
+            // All three front views are aligned to the same 248 × 945 crop.
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 248, y: y / 945) }
+            return [
+                .power: point(195, 48), .buttonA: point(122, 198),
+                .dpadUp: point(122, 102), .dpadDown: point(122, 293),
+                .dpadLeft: point(27, 198), .dpadRight: point(218, 198),
+                .options: point(245, 198), .buttonB: point(70, 357), .home: point(174, 357),
+                .playPause: point(70, 459), .mute: point(70, 562),
+                .rightShoulder: point(174, 459), .leftShoulder: point(174, 562)
+            ]
+        }
         if artwork == .xiaomi2 {
             // Xiaomi Youpin RC001 front photo, cropped to 249 × 984.
             return [
@@ -94,6 +105,17 @@ struct RemoteArtworkView: View {
     }
 
     static func connectorPositions(for artwork: RemoteArtwork) -> [ControllerInput: CGPoint] {
+        if case .siriRemote = artwork {
+            var positions = markerPositions(for: artwork)
+            for input: ControllerInput in [.buttonA, .buttonB, .playPause, .mute] {
+                positions[input]?.x -= 0.12
+            }
+            for input: ControllerInput in [.home, .rightShoulder, .leftShoulder] {
+                positions[input]?.x += 0.12
+            }
+            positions[.power]?.x += 0.06
+            return positions
+        }
         if artwork == .xiaomi2 {
             var positions = markerPositions(for: artwork)
             for input: ControllerInput in [.power, .dpadLeft, .buttonB, .home, .menu] {
@@ -140,7 +162,7 @@ struct RemoteArtworkView: View {
             let navigation = positions[.buttonA]!
             let origin = CGPoint(x: bounds.minX + navigation.x * bounds.width,
                                  y: bounds.minY + navigation.y * bounds.height)
-            if !artwork.isXiaomi {
+            if artwork == .chromecast {
                 // The photographed outer rim is narrower and offset to the
                 // right of confirmation. Calibrate each ellipse separately;
                 // scaling both around confirmation spills onto the left body.
@@ -159,13 +181,39 @@ struct RemoteArtworkView: View {
                 sector.closeSubpath()
                 return sector
             }
+            let radii: (outer: CGFloat, inner: CGFloat)
+            if case .siriRemote = artwork { radii = (108 / 248, 62 / 248) }
+            else { radii = (0.415, 0.225) }
             var sector = Path()
-            sector.addArc(center: origin, radius: bounds.width * 0.415,
+            sector.addArc(center: origin, radius: bounds.width * radii.outer,
                           startAngle: .degrees(angle - 42), endAngle: .degrees(angle + 42), clockwise: false)
-            sector.addArc(center: origin, radius: bounds.width * 0.225,
+            sector.addArc(center: origin, radius: bounds.width * radii.inner,
                           startAngle: .degrees(angle + 42), endAngle: .degrees(angle - 42), clockwise: true)
             sector.closeSubpath()
             return sector
+        }
+        if case .siriRemote = artwork {
+            let scale = bounds.width / 248
+            switch input {
+            case .options:
+                // Widen the slender side key into the gap beside the ring.
+                let rect = CGRect(x: bounds.maxX - 16 * scale, y: point.y - 52 * scale,
+                                  width: 16 * scale, height: 105 * scale)
+                return Path(roundedRect: rect, cornerRadius: rect.width / 2)
+            case .leftShoulder, .rightShoulder:
+                // Each half of the volume rocker has one flat and one round end.
+                let top = input == .rightShoulder
+                let rect = CGRect(x: point.x - 41 * scale, y: bounds.minY + (top ? 416 : 511) * scale,
+                                  width: 82 * scale, height: 94 * scale)
+                let upper: CGFloat = top ? 41 * scale : 0
+                let lower: CGFloat = top ? 0 : 41 * scale
+                return UnevenRoundedRectangle(topLeadingRadius: upper, bottomLeadingRadius: lower,
+                                              bottomTrailingRadius: lower, topTrailingRadius: upper).path(in: rect)
+            default:
+                let radius = (input == .power ? 21 : input == .buttonA ? 60 : 43) * scale
+                return Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                              width: 2 * radius, height: 2 * radius))
+            }
         }
         if artwork == .chromecast {
             let size: CGSize
@@ -206,6 +254,7 @@ struct RemoteArtworkView: View {
         case .xiaomi2: 249.0 / 984.0
         case .xiaomi2Pro: 260.0 / 1025.0
         case .chromecast: 392.0 / 1333.0
+        case .siriRemote: 248.0 / 945.0
         }
     }
 
@@ -264,8 +313,8 @@ struct RemoteArtworkView: View {
                         .focused(focusedInput ?? $localFocusedInput, equals: input)
                         .frame(width: buttonBounds.width, height: buttonBounds.height)
                         .position(x: buttonBounds.midX, y: buttonBounds.midY)
-                        .help("点击编辑\(input.label)")
-                        .accessibilityLabel(input.label)
+                        .help("点击编辑\(profile.label(for: input))")
+                        .accessibilityLabel(profile.label(for: input))
                         .accessibilityHint("编辑此按键的动作")
                     }
                 }
@@ -285,7 +334,7 @@ struct RemoteArtworkView: View {
 private enum RemoteDashboardAssets {
     private static let images: [RemoteArtwork: NSImage] = {
         var images: [RemoteArtwork: NSImage] = [:]
-        for artwork: RemoteArtwork in [.xiaomi2, .xiaomi2Pro, .chromecast] {
+        for artwork in Set(RemoteProfiles.all.map(\.artwork)) {
             images[artwork] = load(artwork.assetName)
         }
         return images

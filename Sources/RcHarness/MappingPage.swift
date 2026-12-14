@@ -22,12 +22,14 @@ struct MappingLayout {
     private static let artworkLabelSpace: CGFloat = 24
 
     var leftInputs: [ControllerInput] {
+        if profile.adapter == .siriRemote { return [.buttonA, .buttonB, .playPause, .mute] }
         if profile.adapter == .chromecast {
             return [.buttonA, .buttonB, .home, .youtube, .power]
         }
         return [.power, .buttonB, .home, .menu]
     }
     var rightInputs: [ControllerInput] {
+        if profile.adapter == .siriRemote { return [.power, .options, .home, .rightShoulder, .leftShoulder] }
         if profile.adapter == .chromecast {
             return [.rightShoulder, .leftShoulder, .options, .mute, .netflix, .inputSource]
         }
@@ -165,7 +167,7 @@ struct MappingCanvas: View {
                             )
                                 .frame(width: layout.remoteWidth, height: layout.remoteHeight)
                                 .shadow(color: .black.opacity(0.15), radius: 8, y: 4)
-                            Text(model.remoteProfile.model)
+                            Text(model.remoteProfile.modelCaption)
                                 .font(.system(size: SettingsStyle.Typography.smallSize, design: .monospaced))
                                 .foregroundStyle(SettingsStyle.secondaryText)
                         }
@@ -273,7 +275,7 @@ struct MappingCanvas: View {
     private func summaryCard(_ input: ControllerInput, title: String, badge: String, height: CGFloat) -> some View {
         let label = VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Label(input.label, systemImage: input.symbol)
+                Label(model.remoteProfile.label(for: input), systemImage: input.symbol)
                     .font(.system(size: 12, weight: .semibold))
                 Spacer()
                 Text(badge).font(SettingsStyle.Typography.caption).foregroundStyle(Color.accentColor)
@@ -295,14 +297,14 @@ struct MappingCanvas: View {
             }
         }
         .help(title)
-        .accessibilityLabel("\(input.label) · \(badge)")
+        .accessibilityLabel("\(model.remoteProfile.label(for: input)) · \(badge)")
         .accessibilityValue(title)
     }
 
     private func mappingButton(_ input: ControllerInput, height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Label(input.label, systemImage: input.symbol)
+                Label(model.remoteProfile.label(for: input), systemImage: input.symbol)
                     .fontWeight(.semibold)
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
@@ -382,14 +384,14 @@ struct MappingCanvas: View {
                     .focusEffectDisabled()
             }
         }
-        .help("\(input.label) · \(trigger.title)：\(title)")
-        .accessibilityLabel("\(input.label)\(trigger.title)")
+        .help("\(model.remoteProfile.label(for: input)) · \(trigger.title)：\(title)")
+        .accessibilityLabel("\(model.remoteProfile.label(for: input))\(trigger.title)")
         .accessibilityValue(title)
     }
 
     private func cardTitle(_ mapping: ButtonMapping) -> String {
         switch mapping.action {
-        case .openHarnessSwitcher: "Harness 列表"
+        case .openHarnessSwitcher: "应用列表"
         case .showDesktop: "显示桌面"
         case .switchToNativeMode: "停止映射"
         case .toggleMouseMode: "鼠标模式"
@@ -469,7 +471,7 @@ private struct ProfileBindingStatus: View {
     }
 
     private var statusDescription: String {
-        harnesses.isEmpty ? "未绑定 Harness" : "已绑定 \(harnesses.count) 个 Harness：\(harnesses.map(\.name).joined(separator: "、"))"
+        harnesses.isEmpty ? "未绑定应用" : "已绑定 \(harnesses.count) 个应用：\(harnesses.map(\.name).joined(separator: "、"))"
     }
 
     private var boundIcons: some View {
@@ -572,10 +574,10 @@ struct MappingEditorSheet: View {
                     .frame(width: 44, height: 44)
                     .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("\(draft.input.label) · \(draft.input == .options ? "语音模式" : draft.trigger.title)")
+                    Text("\(model.remoteProfile.label(for: draft.input)) · \(draft.input == .options ? "语音模式" : draft.trigger.title)")
                         .font(SettingsStyle.Typography.dialogTitle)
-                    Text(draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和 Harness 生效" :
-                         draft.isGlobal ? "全局按键 · 对当前遥控器的所有方案和 Harness 生效" : "按键方案：\(draft.mappingName)")
+                    Text(draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和应用生效" :
+                         draft.isGlobal ? "全局按键 · 对当前遥控器的所有方案和应用生效" : "按键方案：\(draft.mappingName)")
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -627,17 +629,23 @@ struct MappingEditorSheet: View {
                     if draft.input == .options {
                         Text("两种模式分别绑定快捷键，请与语音工具的设置保持一致。")
                             .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
-                        HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
-                            Toggle("使用遥控器麦克风", isOn: $model.useRemoteMicrophone)
-                                .toggleStyle(.switch)
-                            Text(model.useRemoteMicrophone
-                                 ? "开启后使用遥控器麦克风，语音工具请选择 RcHarness 遥控器麦克风。"
-                                 : "关闭后使用其他麦克风，需在语音工具内做调整。")
+                        if model.remoteProfile.supportsBLEVoice {
+                            HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
+                                Toggle("使用遥控器麦克风", isOn: $model.useRemoteMicrophone)
+                                    .toggleStyle(.switch)
+                                Text(model.useRemoteMicrophone
+                                     ? "开启后使用遥控器麦克风，语音工具请选择 RcHarness 遥控器麦克风。"
+                                     : "关闭后使用其他麦克风，需在语音工具内做调整。")
+                                    .font(.caption).foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        } else {
+                            Text(VoiceSetupGuidance.siriRemote)
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
-                                .frame(maxWidth: .infinity, alignment: .leading)
                         }
-                        voiceModeCard(.hold, title: "长按模式", detail: "按住说话，松手结束。尾音排空后释放快捷键。", shortcut: $draft.voiceHoldShortcut)
+                        voiceModeCard(.hold, title: "长按模式", detail: model.useRemoteMicrophone ? "按住说话，松手结束。尾音排空后释放快捷键。" : "按住说话，松手结束。", shortcut: $draft.voiceHoldShortcut)
                         voiceModeCard(.tap, title: "点按模式", detail: "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", shortcut: $draft.voiceTapShortcut)
                         if !model.voiceTapAvailable {
                             Text("使用遥控器麦克风时，\(model.remoteProfile.shortName) 仅支持长按模式。关闭后可使用点按模式。")
@@ -840,7 +848,7 @@ struct ActionMappingEditor: View {
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .openHarnessSwitcher {
-                Text("展示已启用且正在运行的 Harness。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。")
+                Text("仅显示在「\(SettingsPage.harness.title)」中已启用且正在运行的应用。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。")
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .openPhrases {

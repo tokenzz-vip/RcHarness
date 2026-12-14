@@ -2,14 +2,25 @@ import Foundation
 import CoreGraphics
 
 enum RemoteAdapter: Equatable {
-    case xiaomi, chromecast
+    case xiaomi, chromecast, siriRemote
 
-    var usesATVVVoiceButton: Bool { self != .xiaomi }
+    var usesATVVVoiceButton: Bool { self == .chromecast }
 }
 
 enum RemoteValidation: String {
     case voiceVerified = "语音已实测"
     case awaitingHardware = "待真机验收"
+}
+
+enum SiriRemoteGeneration: Int {
+    case second = 2, third, fourth
+
+    var chargingPort: String {
+        switch self {
+        case .second: "Lightning"
+        case .third, .fourth: "USB-C"
+        }
+    }
 }
 
 /// Hardware-specific identity lives in a profile so additional Bluetooth/HID
@@ -51,8 +62,19 @@ struct RemoteProfile: Identifiable, Equatable {
     var selectionName: String {
         validation == .voiceVerified ? shortName : shortName + "（" + validation.rawValue + "）"
     }
+    var modelCaption: String {
+        guard case .siriRemote(let generation) = artwork else { return model }
+        return "\(model) · \(generation.chargingPort)"
+    }
+
     var hidMatching: [[String: Any]] {
         if let vendorID, let productID {
+            // AppleBluetoothRemote exposes separate button, audio, touch and
+            // management interfaces with the same IDs. Only open the buttons.
+            if adapter == .siriRemote {
+                return [["VendorID": vendorID, "ProductID": productID,
+                         "PrimaryUsagePage": 0x0C, "PrimaryUsage": 0x01]]
+            }
             return [["VendorID": vendorID, "ProductID": productID]]
         }
         return hidProductNames.map { ["Product": $0] }
@@ -89,6 +111,14 @@ struct RemoteProfile: Identifiable, Equatable {
 
     var supportsBLEVoice: Bool { !voiceModelNumbers.isEmpty }
     var supportsVoicePnPIdentity: Bool { adapter == .chromecast && vendorID != nil && productID != nil }
+
+    func label(for input: ControllerInput) -> String {
+        if adapter == .siriRemote {
+            if input == .home { return "TV / 主页" }
+            if input == .options { return "Siri 键" }
+        }
+        return input.label
+    }
 
     func matchesBluetoothName(_ name: String?) -> Bool {
         guard let name else { return false }
@@ -175,14 +205,37 @@ enum RemoteProfiles {
         pairingHint: "同时长按约 3 秒，直到指示灯开始闪烁，再在蓝牙设置中选择遥控器并点击“连接”。"
     )
 
-    static let all: [RemoteProfile] = [xiaomiRC001, xiaomiRC003, googleG9N9N]
+    // AppleEmbeddedBluetoothButtons uses the Bluetooth SIG vendor ID.
+    // The advertised product name can be the individual remote's serial.
+    static let siriRemote2 = siriRemote(generation: .second, model: "A2540", productID: 0x0314)
+    static let siriRemote3 = siriRemote(generation: .third, model: "A2854", productID: 0x0315)
+    static let siriRemote4 = siriRemote(generation: .fourth, model: "A3592", productID: 0x0316)
+
+    private static func siriRemote(generation: SiriRemoteGeneration, model: String, productID: Int) -> RemoteProfile {
+        let number = generation.rawValue
+        return RemoteProfile(
+            id: "apple-siri-remote-\(number)",
+            displayName: "Apple Siri Remote \(number) (\(model))",
+            shortName: "Siri Remote 第 \(number) 代", model: model, keyProfilePrefix: "SR\(number)-",
+            vendorID: 0x004C, productID: productID,
+            voiceModelNumbers: [], supportsVoiceTap: true,
+            bluetoothNames: [], bluetoothNameFragments: [],
+            inputs: [.power, .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .buttonA,
+                     .buttonB, .home, .options, .playPause, .rightShoulder, .mute, .leftShoulder],
+            adapter: .siriRemote, artwork: .siriRemote(generation),
+            pairingButtons: [.buttonB, .rightShoulder],
+            pairingHint: "将遥控器靠近 Mac，同时按住约 5 秒，在蓝牙设置中选择新出现的设备并连接。设备名可能是一串序列号。"
+        )
+    }
+
+    static let all: [RemoteProfile] = [xiaomiRC001, xiaomiRC003, googleG9N9N, siriRemote2, siriRemote3, siriRemote4]
 }
 
 enum ControllerInput: String, Hashable, CaseIterable, Codable {
     case buttonA, buttonB, buttonY, options, menu, home, power
     case dpadUp, dpadDown, dpadLeft, dpadRight
     case leftShoulder, rightShoulder
-    case mute, inputSource, youtube, netflix
+    case mute, inputSource, youtube, netflix, playPause
 
     var label: String {
         switch self {
@@ -203,6 +256,7 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
         case .inputSource: "输入源"
         case .youtube: "YouTube"
         case .netflix: "Netflix"
+        case .playPause: "播放 / 暂停"
         }
     }
 
@@ -226,6 +280,7 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
         case .inputSource: "rectangle.on.rectangle"
         case .youtube: "play.rectangle"
         case .netflix: "film"
+        case .playPause: "playpause"
         }
     }
 }
@@ -320,7 +375,7 @@ enum RemoteAction: String, CaseIterable, Codable, Identifiable, Hashable {
         case .mute: "系统静音"
         case .phrase: "输入常用语"
         case .macro: "执行组合动作"
-        case .openHarnessSwitcher: "打开运行 Harness 列表"
+        case .openHarnessSwitcher: "打开运行中的应用列表"
         case .openPhrases: "唤出常用语"
         case .showShortcuts: "查看快捷键"
         case .focusChatGPT: "打开聚焦ChatGPT"

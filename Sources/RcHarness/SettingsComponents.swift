@@ -421,7 +421,7 @@ enum SettingsDialogs {
         alert.messageText = "恢复「\(model.activeMappingName)」的默认映射？"
         alert.informativeText = "将覆盖此方案的自定义按键映射，且无法撤销。全局按键和语音快捷键保持不变。"
         if !harnesses.isEmpty {
-            alert.informativeText += "\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些 Harness 同时生效。"
+            alert.informativeText += "\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些应用同时生效。"
         }
         alert.addButton(withTitle: "取消")
         let resetButton = alert.addButton(withTitle: "恢复当前方案")

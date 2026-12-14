@@ -48,7 +48,8 @@ final class ProfilePrefixTests: XCTestCase {
     }
 
     func testEveryRemoteKeepsItsPrefixAcrossNamingAndReloading() throws {
-        let expected = ["RC1-", "RC3-", "G9N-"]
+        let expected = ["RC1-", "RC3-", "G9N-", "SR2-", "SR3-", "SR4-"]
+        XCTAssertEqual(RemoteProfiles.all.count, expected.count)
         for (remote, prefix) in zip(RemoteProfiles.all, expected) {
             let suite = "RcHarness.ProfilePrefixTests." + UUID().uuidString
             let defaults = UserDefaults(suiteName: suite)!

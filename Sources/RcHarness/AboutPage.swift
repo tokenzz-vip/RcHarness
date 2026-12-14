@@ -50,7 +50,7 @@ struct AboutPage: View {
             PermissionsPanel(model: model)
                 .id(Self.permissionsSectionID)
             SettingsPanel("通用", symbol: "gearshape", spacing: SettingsStyle.Spacing.controls) {
-                SettingsPreference(symbol: "arrow.up.arrow.down", title: "配置导入与导出", detail: "备份全局按键、鼠标设置、键位方案、Harness 绑定、组合动作和常用语。") {
+                SettingsPreference(symbol: "arrow.up.arrow.down", title: "配置导入与导出", detail: "备份全局按键、鼠标设置、键位方案、应用绑定、组合动作和常用语。") {
                     HStack(spacing: SettingsStyle.Spacing.inline) {
                         Button("导出配置") { if let url = FilePanels.chooseConfigurationDestination() { model.exportConfiguration(to: url) } }
                         Button("导入配置") { if let url = FilePanels.chooseConfigurationSource() { model.importConfiguration(from: url) } }

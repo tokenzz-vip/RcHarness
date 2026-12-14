@@ -163,7 +163,7 @@ final class RemoteInputBoundaryTests: XCTestCase {
                 let parser = XiaomiRemoteHIDParser(profile: profile)
                 XCTAssertEqual(parser.parse(usagePage: binding.page, usage: binding.usage, value: 1),
                                [.init(input: binding.input, isPressed: true)])
-                let suppressed = RemoteVolumeSuppression.suppress([])
+                let suppressed = RemoteVolumeSuppression.suppress([], sources: RemoteVolumeSuppression.sources(for: profile))
                 XCTAssertTrue(suppressed.contains(.init(source: binding.source, destination: 0)))
                 XCTAssertEqual(parser.reset(), [.init(input: binding.input, isPressed: false)])
             }

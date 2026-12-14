@@ -15,7 +15,7 @@ final class RemoteProfileMenuTests: XCTestCase {
         let devices = [device(remote2, physicalID: "a"), device(pro, physicalID: "b"),
                        device(chromecast, physicalID: "c")]
         XCTAssertEqual(RemoteHIDPresence.connectedProfiles(devices: devices, profiles: RemoteProfiles.all,
-                                                         confirmedModelNumber: nil), Set(RemoteProfiles.all.map(\.id)))
+                                                         confirmedModelNumber: nil), [remote2.id, pro.id, chromecast.id])
         XCTAssertEqual(RemoteHIDPresence.connectedProfiles(devices: [devices[0]], profiles: RemoteProfiles.all,
                                                          confirmedModelNumber: nil), [remote2.id])
         XCTAssertTrue(RemoteHIDPresence.connectedProfiles(devices: [], profiles: RemoteProfiles.all,

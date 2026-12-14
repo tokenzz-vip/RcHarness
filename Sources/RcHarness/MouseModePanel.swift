@@ -57,7 +57,7 @@ struct MouseModePanel: View {
                 Text("未设置").tag(nil as ControllerInput?)
                 ForEach(RemoteMouseSettings.buttonChoices(for: model.remoteProfile, globals: model.globalButtons)
                     .filter { $0 != model.mouseSettings[keyPath: other] }, id: \.self) { input in
-                    Text(input.label).tag(Optional(input))
+                    Text(model.remoteProfile.label(for: input)).tag(Optional(input))
                 }
             }
             .labelsHidden()

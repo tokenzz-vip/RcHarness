@@ -17,8 +17,18 @@ struct ConnectionPage: View {
                 ScrollView {
                     VStack(spacing: SettingsStyle.Spacing.groups) {
                         connectionInfoPanel
-                        audioPanel.id(Section.audio)
-                        microphonePanel
+                        if model.remoteProfile.supportsBLEVoice {
+                            audioPanel.id(Section.audio)
+                            microphonePanel
+                        } else {
+                            SettingsPanel("Siri 键与听写", symbol: "mic") {
+                                Text(VoiceSetupGuidance.siriRemote)
+                                Text("在「按键映射」中选择 Siri 键，可设置长按或点按快捷键。长按电源键可能让 Mac 进入睡眠，默认使用长按 TV 键停止映射。")
+                                    .foregroundStyle(SettingsStyle.secondaryText)
+                            }
+                            .font(SettingsStyle.Typography.body)
+                            .id(Section.audio)
+                        }
                         GlobalButtonsPanel(model: model).id(Section.globalButtons)
                         MouseModePanel(model: model)
                     }
@@ -46,7 +56,7 @@ struct ConnectionPage: View {
                     Text(model.remoteProfile.shortName)
                         .font(.system(size: 14, weight: .semibold))
                         .multilineTextAlignment(.center)
-                    Text(model.remoteProfile.model)
+                    Text(model.remoteProfile.modelCaption)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                     if model.remoteProfile.validation != .voiceVerified {
@@ -122,12 +132,16 @@ struct ConnectionPage: View {
                     value: model.isConnected ? "已连接" : "等待连接",
                     color: model.isConnected ? successColor : .secondary
                 )
-                ConnectionInfoItem(
-                    title: "语音连接",
-                    value: model.voiceReady ? "已连接" : "等待连接",
-                    color: model.voiceReady ? successColor : .secondary
-                )
-                .help(model.voiceStatus)
+                if model.remoteProfile.supportsBLEVoice {
+                    ConnectionInfoItem(
+                        title: "语音连接",
+                        value: model.voiceReady ? "已连接" : "等待连接",
+                        color: model.voiceReady ? successColor : .secondary
+                    )
+                    .help(model.voiceStatus)
+                } else {
+                    ConnectionInfoItem(title: "语音输入", value: "由听写工具收音", color: .secondary)
+                }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("电量").font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     Label(model.batteryLevel.map(batteryPercentageText(for:)) ?? "未知",

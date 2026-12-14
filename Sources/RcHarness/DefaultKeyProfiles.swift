@@ -28,6 +28,12 @@ extension RemoteMapping {
             mapping[input, .double] = preset.action(named: name, macros: macros)
         }
         mapping[.buttonA, .double] = preset.action(named: preset.newConversation, macros: macros)
+        if profile.adapter == .siriRemote {
+            // Keep single press for mute. The Siri Remote has no Menu button.
+            mapping[.mute, .double] = preset.action(named: preset.menuSingle, macros: macros)
+            mapping[.mute, .long] = preset.action(named: preset.menuDouble, macros: macros)
+            return mapping
+        }
         let menu: ControllerInput = profile.adapter == .chromecast ? .youtube : .menu
         mapping[menu] = preset.action(named: preset.menuSingle, macros: macros)
         let menuDouble = profile.adapter == .chromecast

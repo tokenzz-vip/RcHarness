@@ -194,7 +194,7 @@ struct ProfilesPage: View {
                 if isDefault {
                     SettingsStatus(title: "默认")
                         .fixedSize(horizontal: true, vertical: false)
-                        .help("前台应用没有可用的 Harness 绑定时使用此方案。")
+                        .help("前台应用没有绑定可用方案时，使用此方案。")
                 }
                 if isActive {
                     SettingsStatus(title: isMapping ? "当前生效" : "映射已暂停", color: isMapping ? model.colorMode.tint : SettingsStyle.warningColor)
@@ -232,14 +232,14 @@ struct ProfilesPage: View {
                 let assigned = pairs.compactMap { trigger, mapping -> (ButtonTrigger, String)? in
                     mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
                 }
-                return KeyPreviewItem(id: input.rawValue, label: input.label,
+                return KeyPreviewItem(id: input.rawValue, label: model.remoteProfile.label(for: input),
                                       symbol: input.symbol, isGlobal: true, assigned: assigned)
             }
             let assigned = ButtonTrigger.allCases.compactMap { trigger -> (ButtonTrigger, String)? in
                 let value = profile.mapping[input, trigger]
                 return value.action == .disabled ? nil : (trigger, model.mappingTitle(value))
             }
-            return KeyPreviewItem(id: input.rawValue, label: input.label,
+            return KeyPreviewItem(id: input.rawValue, label: model.remoteProfile.label(for: input),
                                   symbol: input.symbol, isGlobal: false, assigned: assigned)
         }
         // Global entries whose input is NOT in the regular list (extra global-only keys).
@@ -253,7 +253,7 @@ struct ProfilesPage: View {
                 mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
             }
             items.append(KeyPreviewItem(id: entry.id.uuidString,
-                                        label: input.label, symbol: input.symbol,
+                                        label: model.remoteProfile.label(for: input), symbol: input.symbol,
                                         isGlobal: true, assigned: assigned))
         }
         return items

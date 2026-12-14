@@ -154,9 +154,12 @@ final class RemoteDashboardModel: ObservableObject {
     }
     /// When enabled, the target voice tool uses the remote's virtual microphone.
     /// Disabling it leaves microphone capture to the target tool.
-    @Published var useRemoteMicrophone: Bool {
-        didSet {
-            guard useRemoteMicrophone != oldValue else { return }
+    @Published private var prefersRemoteMicrophone: Bool
+    var useRemoteMicrophone: Bool {
+        get { remoteProfile.supportsBLEVoice && prefersRemoteMicrophone }
+        set {
+            guard remoteProfile.supportsBLEVoice, newValue != prefersRemoteMicrophone else { return }
+            prefersRemoteMicrophone = newValue
             defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
             setup.usesRemoteMicrophone = useRemoteMicrophone
             let normalized = globalButtons.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
@@ -282,7 +285,7 @@ final class RemoteDashboardModel: ObservableObject {
         selectedHarnessID = defaults.string(forKey: SettingsKeys.selectedHarnessID)
         let savedGain = defaults.double(forKey: SettingsKeys.gain)
         gain = savedGain.isFinite ? min(24, max(0, savedGain)) : 0
-        useRemoteMicrophone = defaults.object(forKey: SettingsKeys.useRemoteMicrophone) as? Bool ?? true
+        prefersRemoteMicrophone = defaults.object(forKey: SettingsKeys.useRemoteMicrophone) as? Bool ?? true
         outputUID = defaults.string(forKey: SettingsKeys.outputUID) ?? RemoteMicrophoneOutput.deviceUID
         showDockIcon = defaults.object(forKey: SettingsKeys.showDockIcon) as? Bool ?? true
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
@@ -291,7 +294,7 @@ final class RemoteDashboardModel: ObservableObject {
         colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
-        defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
+        defaults.set(prefersRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
         let hasSavedConfiguration = reader.contains(SettingsKeys.Stored.harnesses)
             || reader.contains(SettingsKeys.Stored.profiles)
@@ -376,10 +379,11 @@ final class RemoteDashboardModel: ObservableObject {
             persistRemoteKeyConfiguration()
             isRestoringRemoteConfiguration = true
             remoteProfile = profile
+            setup.usesRemoteMicrophone = useRemoteMicrophone
             restoreRemoteKeyConfiguration(remoteKeyConfigurations[profile.id])
             normalizeProfiles(migrateLegacy: false, defaultMapping: .defaults(for: profile, macros: macros))
             restoreKeySelection()
-            globalButtons = globalButtons.normalized(for: profile, voiceTapAvailable: profile.supportsVoiceTap || !useRemoteMicrophone)
+            globalButtons = globalButtons.normalized(for: profile, voiceTapAvailable: voiceTapAvailable)
             isRestoringRemoteConfiguration = false
             if !profile.inputs.contains(selectedInput) { selectedInput = .buttonA }
             defaults.set(profile.id, forKey: SettingsKeys.selectedRemoteProfileID)
@@ -719,7 +723,7 @@ final class RemoteDashboardModel: ObservableObject {
         if let index = harnesses.firstIndex(where: { $0.matches(applicationPath: url.path, bundleIdentifier: identifier) }) {
             harnesses[index].applicationPath = url.path
             harnesses[index].isEnabled = true
-            postNotice("「\(harnesses[index].name)」已在 Harness 列表中", level: .warning)
+            postNotice("「\(harnesses[index].name)」已在应用列表中", level: .warning)
             return harnesses[index].id
         }
         let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -734,7 +738,7 @@ final class RemoteDashboardModel: ObservableObject {
         guard let harness = harnesses.first(where: { $0.id == id }), !harness.isBuiltIn else { return }
         if selectedHarnessID == id { activateProfile(nil) }
         harnesses.removeAll { $0.id == id }
-        postNotice("已移除 \(harness.name) Harness", level: .success)
+        postNotice("已移除「\(harness.name)」的应用绑定", level: .success)
     }
     func canDeleteProfile(_ id: UUID) -> Bool {
         guard id != SavedKeyProfile.defaultID,

@@ -46,7 +46,7 @@ struct FeedbackSheet: View {
          "输入监控：\(model.inputGranted ? "已授权" : "未授权")",
          "蓝牙：\(model.bluetoothGranted ? "已授权" : "未授权")",
          "麦克风：\(model.microphoneGranted ? "已授权" : "未授权")",
-         "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")",
+         model.remoteProfile.supportsBLEVoice ? "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")" : "语音输入由听写工具收音",
          "虚拟麦克风：\(model.microphoneInstalled ? "已安装" : "未安装")"].joined(separator: "\n")
     }
 

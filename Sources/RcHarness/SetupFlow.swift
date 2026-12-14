@@ -175,13 +175,13 @@ final class SetupFlow: ObservableObject {
 extension RemoteDashboardModel {
     var setupReadiness: SetupReadiness {
         SetupReadiness(
-            permissions: bluetoothGranted && inputGranted && accessibilityGranted
+            permissions: (!remoteProfile.supportsBLEVoice || bluetoothGranted) && inputGranted && accessibilityGranted
                 && (!useRemoteMicrophone || microphoneGranted),
             remote: isConnected && (!useRemoteMicrophone || voiceReady),
             audio: !useRemoteMicrophone || (outputDevices.contains { $0.id == outputUID }
                 && (outputUID != RemoteMicrophoneOutput.deviceUID || (microphoneInstalled && !microphoneUpdateAvailable))
                 && !microphoneOperationInProgress),
-            outputHealthy: !audioOutputFailed
+            outputHealthy: !useRemoteMicrophone || !audioOutputFailed
         )
     }
 

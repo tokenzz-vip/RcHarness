@@ -8,7 +8,7 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     var title: String {
         switch self {
         case .mapping: "按键映射"
-        case .harness: "Harness"
+        case .harness: "应用绑定"
         case .macros: "组合动作"
         case .profiles: "键位方案"
         case .connection: "连接与语音"
@@ -228,13 +228,23 @@ struct GlobalButtonSettings: Codable, Equatable {
 
     /// Seed each remote only when it has no saved global-button settings.
     static func defaults(for profile: RemoteProfile) -> Self {
-        let input: ControllerInput = profile.adapter == .chromecast ? .inputSource : .buttonY
+        if profile.adapter == .siriRemote {
+            // macOS can put the Mac to sleep on a held Power button.
+            var tv = homeButton
+            tv.long = ButtonMapping(action: .switchToNativeMode)
+            return Self(long: ButtonMapping(action: .disabled), additionalButtons: [
+                tv,
+                GlobalButtonEntry(input: .playPause, single: ButtonMapping(action: .playPause),
+                                  double: ButtonMapping(action: .switchApplications),
+                                  long: ButtonMapping(action: .showAllWindows))
+            ])
+        }
         let tapShortcut = profile.adapter == .chromecast
             ? VoiceShortcutChoice.pairs.first { $0.keys == [.function, .leftCommand] }!.shortcut
             : .voiceTapDefault
         return Self(double: ButtonMapping(action: .disabled), additionalButtons: [
             homeButton,
-            GlobalButtonEntry(input: input,
+            GlobalButtonEntry(input: profile.adapter == .chromecast ? .inputSource : .buttonY,
                 single: ButtonMapping(action: .switchApplications),
                 double: ButtonMapping(action: .showAllWindows),
                 long: ButtonMapping(action: .showDesktop))
@@ -255,7 +265,8 @@ struct GlobalButtonSettings: Codable, Equatable {
         // Upgrade the previous two-key defaults without changing either key's
         // gestures. Custom one/two-key configurations receive empty optional rows.
         let thirdInput: ControllerInput = profile.adapter == .chromecast ? .inputSource : .buttonY
-        if result.buttons.count == 2, result.buttons[0].input == .power, result.buttons[1].input == thirdInput,
+        if profile.adapter != .siriRemote, result.buttons.count == 2,
+           result.buttons[0].input == .power, result.buttons[1].input == thirdInput,
            !result.buttons.contains(where: { $0.input == .home }) {
             result.buttons.insert(Self.homeButton, at: 1)
         }

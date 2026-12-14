@@ -10,7 +10,9 @@ struct PermissionsPanel: View {
 
     var body: some View {
         SettingsPanel("权限", symbol: "shield.lefthalf.filled", spacing: SettingsStyle.Spacing.controls) {
-            permissionRow("蓝牙", detail: "连接遥控器及其语音服务", symbol: "antenna.radiowaves.left.and.right", granted: model.bluetoothGranted) {
+            permissionRow("蓝牙", detail: model.remoteProfile.supportsBLEVoice ? "连接遥控器及其语音服务" : "在系统蓝牙设置中配对遥控器",
+                          symbol: "antenna.radiowaves.left.and.right", granted: model.bluetoothGranted,
+                          required: model.remoteProfile.supportsBLEVoice) {
                 openSystemSettings("x-apple.systempreferences:com.apple.BluetoothSettings")
             }
             Divider()

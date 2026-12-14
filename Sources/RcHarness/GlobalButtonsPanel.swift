@@ -5,13 +5,13 @@ struct GlobalButtonsPanel: View {
 
     var body: some View {
         SettingsPanel("全局按键 · 当前遥控器", symbol: "globe") {
-            Text("仅对当前遥控器的所有方案和 Harness 生效。前三项固定保留，默认依次为电源键、主页键、\(model.remoteProfile.adapter == .chromecast ? "输入源键" : "TV 键")；第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置，语音键固定用于语音触发。")
+            Text("仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为\(defaultButtons)。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置，语音键固定用于语音触发。")
                 .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
 
             VStack(spacing: 8) {
                 ForEach(Array(model.globalButtons.buttons.enumerated()), id: \.element.id) { index, button in
                     HStack(spacing: SettingsStyle.Spacing.inline) {
-                        Label(button.input?.label ?? "未设置按键",
+                        Label(button.input.map(model.remoteProfile.label(for:)) ?? "未设置按键",
                               systemImage: button.input?.symbol ?? "questionmark.circle")
                             .font(.system(size: 13, weight: .medium))
                             .foregroundStyle(button.input == nil ? .secondary : .primary)
@@ -27,7 +27,7 @@ struct GlobalButtonsPanel: View {
                                 Text("未设置").tag(nil as ControllerInput?)
                             }
                             ForEach(model.globalInputChoices(at: index), id: \.self) { input in
-                                Text(input.label).tag(Optional(input))
+                                Text(model.remoteProfile.label(for: input)).tag(Optional(input))
                             }
                         }
                         .labelsHidden()
@@ -62,6 +62,14 @@ struct GlobalButtonsPanel: View {
                 .foregroundStyle(Color.accentColor)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
+        }
+    }
+
+    private var defaultButtons: String {
+        switch model.remoteProfile.adapter {
+        case .xiaomi: "电源键、主页键、TV 键"
+        case .chromecast: "电源键、主页键、输入源键"
+        case .siriRemote: "电源键、TV 键、播放 / 暂停键"
         }
     }
 }
