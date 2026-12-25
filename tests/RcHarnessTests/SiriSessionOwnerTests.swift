@@ -159,7 +159,14 @@ final class SiriSessionOwnerTests: XCTestCase {
         }
         xpc_connection_activate(listener)
         let peer = xpc_connection_create_from_endpoint(xpc_endpoint_create(listener))
-        xpc_connection_set_event_handler(peer) { _ in }
+        let invalidated = expectation(description: "Client received connection invalidation")
+        // Match SiriSessionClient. Older SDKs infer MainActor isolation for this handler.
+        xpc_connection_set_target_queue(peer, .main)
+        xpc_connection_set_event_handler(peer) { event in
+            guard event === XPC_ERROR_CONNECTION_INVALID else { return }
+            XCTAssertTrue(Thread.isMainThread)
+            invalidated.fulfill()
+        }
         xpc_connection_activate(peer)
         defer {
             xpc_connection_cancel(peer)
@@ -172,7 +179,7 @@ final class SiriSessionOwnerTests: XCTestCase {
             XCTAssertEqual(result, .deviceUnconfirmed)
             completed.fulfill()
         }
-        await fulfillment(of: [completed], timeout: 2)
+        await fulfillment(of: [completed, invalidated], timeout: 2)
         clock.advance(3)
     }
 
