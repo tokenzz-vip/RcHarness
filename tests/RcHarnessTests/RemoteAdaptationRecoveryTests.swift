@@ -6,7 +6,7 @@ import XCTest
 final class RemoteAdaptationRecoveryTests: XCTestCase {
     private final class Guard: RemoteVolumeGuarding {
         var onFailure: ((String) -> Void)?
-        func update(mapping: Bool) {}
+        func update(_ protection: RemoteKeyProtection) {}
         func stop() {}
     }
 

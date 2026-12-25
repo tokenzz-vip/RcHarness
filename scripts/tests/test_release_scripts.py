@@ -11,6 +11,7 @@ import textwrap
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from app_architecture import architectures, thin, verify
@@ -389,8 +390,12 @@ class ReleasePublicationTests(unittest.TestCase):
                         self.assertTrue(state["isDraft"])
 
 
+def read_plist_fixture(archive):
+    return plistlib.loads(Path(archive).read_bytes())
+
+
 class UpdateFeedTests(unittest.TestCase):
-    def fixture(self, root, arch, bundled_arch=None, tag="v1.2.3", suffix=None, channel=None):
+    def fixture(self, root, arch, bundled_arch=None, tag="v1.2.3", suffix=None, channel=None, *, real_dmg=False):
         repository = "tokenzz-vip/RcHarness"
         archive = root / f"RcHarness-{tag}-macos-{arch}.dmg"
         feed = root / f"appcast-{arch}.xml"
@@ -399,12 +404,17 @@ class UpdateFeedTests(unittest.TestCase):
                 "SUFeedURL": f"https://github.com/{repository}/releases/latest/download/appcast-{bundled_arch or arch}.xml"}
         if suffix:
             info["RcHarnessPrerelease"] = suffix
-        stage = root / f"stage-{arch}"
-        app_info = stage / "RcHarness.app/Contents/Info.plist"
-        app_info.parent.mkdir(parents=True)
-        app_info.write_bytes(plistlib.dumps(info))
-        subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", str(stage),
-                        "-format", "UDZO", "-ov", str(archive)], check=True)
+        if real_dmg:
+            stage = root / f"stage-{arch}"
+            app_info = stage / "RcHarness.app/Contents/Info.plist"
+            app_info.parent.mkdir(parents=True)
+            app_info.write_bytes(plistlib.dumps(info))
+            subprocess.run(["hdiutil", "create", "-quiet", "-srcfolder", str(stage),
+                            "-format", "UDZO", "-ov", str(archive)], check=True)
+        else:
+            # Keep the archive name and file size checks, but skip mounting a
+            # disk image for cases that exercise only the metadata rules.
+            archive.write_bytes(plistlib.dumps(info))
         ns = "http://www.andymatuschak.org/xml-namespaces/sparkle"
         rss = ET.Element("rss")
         item = ET.SubElement(ET.SubElement(rss, "channel"), "item")
@@ -422,8 +432,9 @@ class UpdateFeedTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             for arch in ("arm64", "x86_64"):
                 with self.subTest(arch=arch):
-                    validate(*self.fixture(Path(scratch), arch))
+                    validate(*self.fixture(Path(scratch), arch, real_dmg=True))
 
+    @patch("validate_update_feed.read_dmg_info", new=read_plist_fixture)
     def test_prerelease_requires_matching_bundle_and_channel(self):
         tag = "v1.2.3-rc.1"
         with tempfile.TemporaryDirectory() as scratch:
@@ -443,12 +454,14 @@ class UpdateFeedTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, error):
                     validate(*args)
 
+    @patch("validate_update_feed.read_dmg_info", new=read_plist_fixture)
     def test_swapped_architecture_feed_inside_archive_is_rejected(self):
         with tempfile.TemporaryDirectory() as scratch:
             args = self.fixture(Path(scratch), "x86_64", bundled_arch="arm64")
             with self.assertRaisesRegex(ValueError, "Application update feed"):
                 validate(*args)
 
+    @patch("validate_update_feed.read_dmg_info", new=read_plist_fixture)
     def test_mislabeled_release_archive_is_rejected(self):
         with tempfile.TemporaryDirectory() as scratch:
             args = self.fixture(Path(scratch), "arm64")

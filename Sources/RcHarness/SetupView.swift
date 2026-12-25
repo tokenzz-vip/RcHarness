@@ -25,6 +25,11 @@ struct SetupView: View {
     @ObservedObject var model: RemoteDashboardModel
     @ObservedObject var setup: SetupFlow
 
+    private var siriRemote: Bool { model.remoteProfile.adapter == .siriRemote }
+    private var usesSiri: Bool { model.voiceTarget == .siri }
+    private func title(_ step: SetupStep) -> String {
+        siriRemote && step == .voice ? "Siri 键用途" : step.title
+    }
     private var readiness: SetupReadiness { model.setupReadiness }
 
     var body: some View {
@@ -34,7 +39,7 @@ struct SetupView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.sections) {
                     VStack(alignment: .leading, spacing: 10) {
-                        Text(setup.step.title).font(SettingsStyle.Typography.pageTitle)
+                        Text(title(setup.step)).font(SettingsStyle.Typography.pageTitle)
                             .accessibilityAddTraits(.isHeader)
                         Text(subtitle).font(.system(size: 13)).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
@@ -92,7 +97,7 @@ struct SetupView: View {
         return Button { setup.goBack(to: step) } label: {
             VStack(spacing: 10) {
                 stepIndicator(for: step, current: current, previous: previous)
-                Text(step.title)
+                Text(title(step))
                     .font(.system(size: 12, weight: current ? .semibold : .regular))
                     .foregroundStyle(current ? Color.primary : Color.secondary)
                     .lineLimit(1)
@@ -102,7 +107,7 @@ struct SetupView: View {
         }
         .buttonStyle(SetupStepButtonStyle())
         .disabled(step.index > setup.step.index)
-        .accessibilityLabel("第 \(step.index + 1) 步，\(step.title)")
+        .accessibilityLabel("第 \(step.index + 1) 步，\(title(step))")
         .accessibilityValue(current ? "当前步骤" : previous ? "已完成，可返回" : "待完成")
         .accessibilityAddTraits(current ? .isSelected : [])
     }
@@ -184,8 +189,8 @@ struct SetupView: View {
         case .permissions: "逐项授权后返回 RcHarness，状态会自动刷新。权限由 macOS 管理。"
         case .remote: "选择手中的型号，在 macOS 蓝牙设置中完成配对，再按一下非语音键。"
         case .audio: model.useRemoteMicrophone ? "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。" : "在输入法或听写工具中选择收音设备。"
-        case .voice: "让 RcHarness 发送的快捷键，与目标输入法或听写工具的语音快捷键保持一致。"
-        case .test: "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。"
+        case .voice: siriRemote ? "选择 Siri 键的用途。两种用途都需要按住侧键说话。" : "让 RcHarness 发送的快捷键，与目标输入法或听写工具的语音快捷键保持一致。"
+        case .test: usesSiri ? "按住 Siri 键，向遥控器说一句话，确认 Siri 能听到你。" : "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。"
         case .complete: "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。"
         }
     }
@@ -203,11 +208,19 @@ struct SetupView: View {
                 audio
             } else {
                 SettingsPanel("选择麦克风", symbol: "mic") {
-                    Text(model.remoteProfile.supportsBLEVoice ? "请在语音工具中选择要使用的麦克风。" : VoiceSetupGuidance.siriRemote)
+                    Text("请在语音工具中选择要使用的麦克风。")
                     VoiceInputToolSettingsButtons()
                 }
             }
-        case .voice: voice
+        case .voice:
+            if siriRemote { SiriKeyTargetPicker(target: $model.voiceTarget) }
+            if usesSiri {
+                SettingsPanel("唤起 Siri", symbol: "mic") {
+                    Text("在 Mac 上开启 Siri，再将系统声音输入设为「\(receiverName)」。")
+                    Button("打开系统声音输入设置") { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
+                    Toggle("已开启 Siri 并选择接收设备", isOn: $setup.toolConfigured).toggleStyle(.checkbox)
+                }
+            } else { voice }
         case .test: trial
         case .complete: completion
         }
@@ -227,7 +240,7 @@ struct SetupView: View {
                 remotePicker
                 Text(model.remoteProfile.supportsBLEVoice ? "准备好支持的蓝牙遥控器和一个语音输入工具。安装或更新麦克风组件时，macOS 会请求管理员授权，并短暂重启音频服务。" : VoiceSetupGuidance.siriRemote)
                     .fixedSize(horizontal: false, vertical: true)
-                Text("RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
+                Text(siriRemote ? "可以选择唤起 Siri 或语音输入。使用遥控器麦克风需要安装语音服务和虚拟麦克风，并启用蓝牙实时诊断。退出应用后诊断仍会保留，可在「连接与语音」中停用。" : "RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
                     .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }.font(.system(size: 13))
@@ -235,7 +248,7 @@ struct SetupView: View {
 
     private var remotePicker: some View {
         Picker("选择型号", selection: Binding(get: { model.remoteProfile.id }, set: { model.selectRemoteProfile($0) })) {
-            ForEach(model.availableRemoteProfiles) { Text($0.selectionName).tag($0.id) }
+            ForEach(model.availableRemoteProfiles) { Text($0.shortName).tag($0.id) }
         }
     }
 
@@ -247,7 +260,8 @@ struct SetupView: View {
             VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
                 SettingsPanel("遥控器型号", symbol: "appletvremote.gen4") {
                     remotePicker
-                    Text(model.remoteProfile.modelCaption + " · " + model.remoteProfile.validation.rawValue)
+                    Text([model.remoteProfile.modelCaption, model.remoteProfile.validation?.rawValue]
+                        .compactMap { $0 }.joined(separator: " · "))
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     if !model.remoteProfile.pairingButtons.isEmpty {
                         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
@@ -277,6 +291,8 @@ struct SetupView: View {
                         status("语音连接", ready: model.voiceReady)
                         Text(model.voiceStatus).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
+                    } else {
+                        SiriMicrophoneControls(model: model)
                     }
                     Divider()
                     if setup.testedInputs.isEmpty {
@@ -303,7 +319,7 @@ struct SetupView: View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
             SettingsPanel("虚拟麦克风组件", symbol: "mic") {
                 status("RcHarness 麦克风", ready: model.microphoneInstalled && !model.microphoneUpdateAvailable,
-                       pending: model.microphoneOperationInProgress ? "正在处理…" : model.microphoneUpdateAvailable ? "需要更新" : "未就绪")
+                       pending: model.microphoneOperationInProgress ? "正在处理" : model.microphoneUpdateAvailable ? "需要更新" : "未就绪")
                 Text("如果还没有可用的回环设备，请安装随应用提供的麦克风组件。")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
                 Button(model.microphoneUpdateAvailable ? "更新麦克风组件" : model.microphoneComponentPresent ? "重新安装麦克风组件" : "安装麦克风组件") {
@@ -318,7 +334,7 @@ struct SetupView: View {
                     }
                     ForEach(model.outputDevices) { Text($0.name).tag($0.id) }
                 }
-                Text(VoiceSetupGuidance.selectReceiver).fixedSize(horizontal: false, vertical: true)
+                Text(siriRemote ? "请让 Siri 或听写工具使用上方接收设备。" : VoiceSetupGuidance.selectReceiver).fixedSize(horizontal: false, vertical: true)
                 Text(VoiceSetupGuidance.systemDefault).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 HStack {
                     Button("刷新设备") { model.refreshDevices(forceReload: true) }
@@ -337,8 +353,6 @@ struct SetupView: View {
                          ? "使用遥控器麦克风，并在语音工具中选择 RcHarness 遥控器麦克风。"
                          : "关闭后使用其他麦克风，需在语音工具内做调整。")
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
-                } else {
-                    Text(VoiceSetupGuidance.siriRemote)
                 }
                 if model.voiceTapAvailable {
                     Picker("触发方式", selection: Binding(get: { model.voiceMode }, set: { model.voiceMode = $0 })) {
@@ -352,7 +366,8 @@ struct SetupView: View {
                 ))
                 Text(model.voiceMode == .hold ? "在语音工具中，把“按住说话”快捷键设为上方按键。" : "在语音工具中，把“点按开始 / 结束”快捷键设为上方按键。")
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                Text(model.useRemoteMicrophone ? "点按模式会让遥控器麦克风持续收音，第二次按键结束。" : "目标工具使用其他麦克风，请在语音工具内做调整。")
+                Text(siriRemote ? VoiceSetupGuidance.siriHold
+                     : model.useRemoteMicrophone ? "点按模式会让遥控器麦克风持续收音，第二次按键结束。" : "目标工具使用其他麦克风，请在语音工具内做调整。")
                     .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText).fixedSize(horizontal: false, vertical: true)
             }
             SettingsPanel("在输入工具中检查", symbol: "checklist") {
@@ -373,7 +388,8 @@ struct SetupView: View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
             SettingsPanel("说一句话，检查整条链路", symbol: "waveform") {
                 let key = model.remoteProfile.label(for: .options)
-                Text(model.voiceMode == .tap
+                Text(usesSiri ? "按住 Siri 键，对着遥控器问“现在几点了”，松开后确认 Siri 的回应。"
+                     : model.voiceMode == .tap
                      ? "在目标应用中点击文本输入框，点按\(key)说“用遥控器开始工作”，再按一次结束。确认文字出现后，返回这里。"
                      : "在目标应用中点击文本输入框，按住\(key)说“用遥控器开始工作”，松开结束。确认文字出现后，返回这里。")
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
@@ -383,12 +399,14 @@ struct SetupView: View {
                     status("收到遥控器音频", ready: setup.voiceSamplesReceived, pending: "等待遥控器音频")
                     status("音频输出", ready: readiness.audio && readiness.outputHealthy, pending: model.audioOutputDescription)
                 }
-                status("语音会话已结束", ready: setup.voiceEnded, pending: model.voiceMode == .tap ? "等待再次按键" : "等待松开语音键")
-                Toggle("已在目标应用中确认语音输入正常", isOn: $setup.transcriptConfirmed)
+                status("语音会话已结束", ready: setup.voiceEnded, pending: !usesSiri && model.voiceMode == .tap ? "等待再次按键" : "等待松开语音键")
+                Toggle(usesSiri ? "已确认 Siri 正确回应" : "已在目标应用中确认语音输入正常", isOn: $setup.transcriptConfirmed)
                     .toggleStyle(.checkbox).disabled(!setup.voiceTestSucceeded)
             }
-            SettingsPanel("如果没有出现文字", symbol: "questionmark.circle") {
-                if model.useRemoteMicrophone {
+            SettingsPanel(usesSiri ? "如果 Siri 没有回应" : "如果没有出现文字", symbol: "questionmark.circle") {
+                if usesSiri {
+                    Text("检查 Mac 上的 Siri 是否已开启，系统声音输入是否为「\(receiverName)」。")
+                } else if model.useRemoteMicrophone {
                     Text("返回上一步核对快捷键。也可以发送测试音，在目标语音应用中观察麦克风输入电平。")
                         .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     Button("发送 1 秒测试音") { model.playTestTone() }
@@ -430,7 +448,7 @@ struct SetupView: View {
         if !readiness.audio { return "请检查麦克风组件和接收设备；如有错误，可刷新设备或重新安装组件。" }
         if setup.step == .voice { return nil }
         if !readiness.outputHealthy { return "音频输出失败，请检查接收设备后发送测试音重试。" }
-        return "请完成一次语音试用，并确认目标应用已正确收到文字。"
+        return usesSiri ? "请按住 Siri 键完成试用并确认回应。" : "请完成一次语音试用，并确认目标应用已正确收到文字。"
     }
 
     private func status(_ title: String, ready: Bool, pending: String = "待完成") -> some View {

@@ -27,6 +27,7 @@ enum SettingsKeys {
     static let selectedRemoteProfileID = "RcHarness.selectedRemoteProfileID"
 
     enum Stored {
+        static func siriAudio(_ profileID: String) -> String { "siriAudio." + profileID }
         static let setupProgress = "setupProgress"
         static let configurationSnapshot = "configurationSnapshot"
         static let macroPresetsVersion = "macroPresetsVersion"

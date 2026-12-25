@@ -210,10 +210,21 @@ final class PhraseAssignmentTests: XCTestCase {
         var popover: NSPopover?
     }
 
+    // SwiftUI can reset animates before dismissal. Disable it at the start
+    // of each transition, while still waiting for AppKit to finish it.
+    private func disableAnimation(on name: Notification.Name, for picker: NSPopover? = nil) -> XCTestExpectation {
+        expectation(forNotification: name, object: picker) { notification in
+            guard let popover = notification.object as? NSPopover else { return false }
+            MainActor.assumeIsolated { popover.animates = false }
+            return true
+        }
+    }
+
     /// Queue turns do not imply completed SwiftUI/AppKit presentation updates.
     /// Observe the actual lifecycle and retain exactly the picker that opened.
     private func openPopover(_ input: ControllerInput, in host: NSView) async throws -> ShownPopover {
         let presented = PopoverPresentation()
+        let opening = disableAnimation(on: NSPopover.willShowNotification)
         let shown = expectation(forNotification: NSPopover.didShowNotification, object: nil) { notification in
             guard let popover = notification.object as? NSPopover else { return false }
             MainActor.assumeIsolated {
@@ -222,7 +233,7 @@ final class PhraseAssignmentTests: XCTestCase {
             return true
         }
         let anchor = try clickPad(input, in: host)
-        await fulfillment(of: [shown], timeout: 2)
+        await fulfillment(of: [opening, shown], timeout: 2)
         await flushUI()
         let popover = try XCTUnwrap(presented.popover, "Clicking \(input.label) must present the phrase selection popover")
         let popup = try XCTUnwrap(popover.contentViewController?.view.window)
@@ -231,15 +242,13 @@ final class PhraseAssignmentTests: XCTestCase {
     }
 
     private func selectOption(at point: NSPoint, in shown: ShownPopover) async throws {
-        // Closing animations can delay the native window state on virtual displays.
-        shown.popover.animates = false
-        let closed = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            MainActor.assumeIsolated { !shown.popover.isShown && !shown.window.isVisible }
-        }, object: nil)
-        closed.expectationDescription = "The picker and its window must close after clicking an option at \(point)"
+        let closing = disableAnimation(on: NSPopover.willCloseNotification, for: shown.popover)
+        let closed = expectation(forNotification: NSPopover.didCloseNotification, object: shown.popover)
         try click(point, in: XCTUnwrap(shown.window.contentView), window: shown.window)
-        await fulfillment(of: [closed], timeout: 5)
+        await fulfillment(of: [closing, closed], timeout: 5)
         await flushUI()
+        XCTAssertFalse(shown.popover.isShown, "The picker must close after clicking an option at \(point)")
+        XCTAssertFalse(shown.window.isVisible, "The picker window must close with the popover")
     }
 
     /// SwiftUI distributes the panel's spacers differently across window sizes

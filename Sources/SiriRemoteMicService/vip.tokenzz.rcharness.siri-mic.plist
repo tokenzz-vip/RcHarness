@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>Label</key><string>vip.tokenzz.rcharness.siri-mic</string>
+    <key>BundleProgram</key><string>Contents/MacOS/SiriRemoteMicService</string>
+    <key>AssociatedBundleIdentifiers</key><array><string>vip.tokenzz.rcharness</string></array>
+    <key>KeepAlive</key>
+    <dict><key>PathState</key><dict>
+        <key>/private/var/db/vip.tokenzz.rcharness.siri-mic.restore.plist</key><true/>
+    </dict></dict>
+    <key>MachServices</key>
+    <dict><key>vip.tokenzz.rcharness.siri-mic</key><true/></dict>
+</dict>
+</plist>

@@ -78,6 +78,24 @@ final class ActionNoticeTests: XCTestCase {
         }
     }
 
+    func testSiriRemoteSamplesResolveOnlyTheVoiceConnectionFailure() throws {
+        try withModel { model, _ in
+            model.selectRemoteProfile(RemoteProfiles.siriRemote3.id)
+            model.setVoice(status: "已授权", ready: true, battery: nil)
+            let output = model.postNotice("接收设备不可用", level: .error, source: .audioOutput)
+            let voice = model.postNotice("未收到遥控器音频", level: .error, source: .voiceConnection)
+            model.observeSiriRemoteSamples(0)
+            XCTAssertEqual(model.actionNotices.map(\.id), [voice, output])
+            model.observeSiriRemoteSamples(160)
+            XCTAssertEqual(model.actionNotices.map(\.id), [output])
+
+            model.selectRemoteProfile(RemoteProfiles.xiaomiRC003.id)
+            let other = model.postNotice("连接失败", level: .error, source: .voiceConnection)
+            model.observeSiriRemoteSamples(160)
+            XCTAssertEqual(model.actionNotices.map(\.id), [other, output])
+        }
+    }
+
     func testAudioFailureKeepsRepairEntryUntilStreamingActuallyRecovers() throws {
         try withModel { model, clock in
             model.audioOutputState = .failed("无法启动所选接收设备，请刷新设备或重新安装麦克风组件。")

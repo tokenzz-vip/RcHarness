@@ -2,6 +2,27 @@ import XCTest
 @testable import RcHarness
 
 final class MicrophoneUpdateTests: XCTestCase {
+    @MainActor
+    func testLaunchSynchronizesOnlyAnInstalledOutdatedComponentForEveryProfile() throws {
+        let suite = "RcHarness.MicrophoneUpdateTests." + UUID().uuidString
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        model.useRemoteMicrophone = false
+        model.microphoneInstalled = false // The installed plug-in may not be loaded yet.
+        for profile in RemoteProfiles.all {
+            model.selectRemoteProfile(profile.id)
+            model.microphoneComponentPresent = true
+            model.microphoneUpdateAvailable = true
+            XCTAssertTrue(model.shouldSynchronizeMicrophoneOnLaunch, profile.id)
+            model.microphoneComponentPresent = false
+            XCTAssertFalse(model.shouldSynchronizeMicrophoneOnLaunch, profile.id)
+            model.microphoneComponentPresent = true
+            model.microphoneUpdateAvailable = false
+            XCTAssertFalse(model.shouldSynchronizeMicrophoneOnLaunch, profile.id)
+        }
+    }
+
     func testOnlyInstalledOlderOrUnreadableDriversNeedUpdating() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

@@ -1,16 +1,55 @@
 import SwiftUI
 
+private extension SiriTapRegion {
+    var location: String {
+        switch self {
+        case .left: "外圈左侧"
+        case .right: "外圈右侧"
+        case .up: "外圈上方"
+        case .down: "外圈下方"
+        case .center: "中央圆盘"
+        case .global: "触控面任意位置"
+        }
+    }
+}
+
 @MainActor
 struct MouseModePanel: View {
     @ObservedObject var model: RemoteDashboardModel
 
+    private enum ClickChoice: Hashable {
+        case button(ControllerInput?)
+        case tap(SiriTapRegion)
+    }
+
+    private var instructions: String {
+        guard model.remoteProfile.adapter == .siriRemote else {
+            return "按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。"
+        }
+        let settings = model.mouseSettings
+        if let left = settings.leftTap, let right = settings.rightTap {
+            if left == .global {
+                return "滑动可移动指针。轻触\(right.location)可右击，轻触其他位置可左击。"
+            }
+            let rightLocation = right == .global ? "其他位置" : right.location
+            return "滑动可移动指针。轻触\(left.location)可左击，轻触\(rightLocation)可右击。"
+        }
+        if let region = settings.leftTap ?? settings.rightTap {
+            let click = settings.leftTap != nil ? "左击" : "右击"
+            let confirm = settings.pointerAction(for: .buttonA, mapping: model.effectiveMapping)
+            let hint = confirm == nil ? "按下确认键仍执行原有映射。" : ""
+            return "滑动可移动指针。轻触\(region.location)可\(click)，无需按下。\(hint)"
+        }
+        return "滑动或按住方向键移动指针。鼠标左右键都可选轻触或实体键。按住实体左键并滑动可拖动。"
+    }
+
     var body: some View {
         SettingsPanel("鼠标模式设置", symbol: "computermouse") {
             HStack(spacing: SettingsStyle.Spacing.groups) {
-                clickPicker("鼠标左键", selection: \.leftClick, other: \.rightClick)
-                clickPicker("鼠标右键", selection: \.rightClick, other: \.leftClick)
+                clickPicker(.left)
+                clickPicker(.right)
             }
-            Text("按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。")
+            Text(instructions)
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
@@ -42,22 +81,43 @@ struct MouseModePanel: View {
         .font(SettingsStyle.Typography.body)
     }
 
-    private func clickPicker(_ title: String, selection: WritableKeyPath<RemoteMouseSettings, ControllerInput?>,
-                             other: KeyPath<RemoteMouseSettings, ControllerInput?>) -> some View {
-        HStack(spacing: SettingsStyle.Spacing.controls) {
+    private func clickPicker(_ side: RemoteMouseSettings.Side) -> some View {
+        let title = side == .left ? "鼠标左键" : "鼠标右键"
+        let button: WritableKeyPath<RemoteMouseSettings, ControllerInput?> = side == .left ? \.leftClick : \.rightClick
+        let tap: WritableKeyPath<RemoteMouseSettings, SiriTapRegion?> = side == .left ? \.leftTap : \.rightTap
+        let choices = model.mouseSettings.clickChoices(for: side, profile: model.remoteProfile, globals: model.globalButtons)
+        return HStack(spacing: SettingsStyle.Spacing.controls) {
             Text(title)
-            Picker(title, selection: Binding(
-                get: { model.mouseSettings[keyPath: selection] },
-                set: { input in
+            Picker(title, selection: Binding<ClickChoice>(
+                get: {
+                    if let region = model.mouseSettings[keyPath: tap] { return .tap(region) }
+                    return .button(model.mouseSettings[keyPath: button])
+                },
+                set: { choice in
                     var settings = model.mouseSettings
-                    settings[keyPath: selection] = input
+                    // Recheck the current bindings in case the menu was already open.
+                    let available = settings.clickChoices(for: side, profile: model.remoteProfile, globals: model.globalButtons)
+                    switch choice {
+                    case .tap(let region):
+                        guard available.taps.contains(region) else { return }
+                        settings[keyPath: tap] = region
+                    case .button(let input):
+                        if let input, !available.buttons.contains(input) { return }
+                        settings[keyPath: button] = input
+                    }
                     model.setMouseSettings(settings)
                 }
             )) {
-                Text("未设置").tag(nil as ControllerInput?)
-                ForEach(RemoteMouseSettings.buttonChoices(for: model.remoteProfile, globals: model.globalButtons)
-                    .filter { $0 != model.mouseSettings[keyPath: other] }, id: \.self) { input in
-                    Text(model.remoteProfile.label(for: input)).tag(Optional(input))
+                Text("未设置").tag(ClickChoice.button(nil))
+                if !choices.taps.isEmpty {
+                    Divider()
+                    ForEach(choices.taps, id: \.self) { region in
+                        Text(region.label).tag(ClickChoice.tap(region))
+                    }
+                    Divider()
+                }
+                ForEach(choices.buttons, id: \.self) { input in
+                    Text(model.remoteProfile.label(for: input)).tag(ClickChoice.button(input))
                 }
             }
             .labelsHidden()

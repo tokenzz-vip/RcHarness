@@ -296,15 +296,15 @@ final class MacrosEditorInteractionTests: XCTestCase {
         await fixture.settle()
         XCTAssertEqual(fixture.steps.count, 51)
         // The footer is eager, but SwiftUI can realize the last row in a later layout pass.
-        let lastStepVisible = XCTNSPredicateExpectation(predicate: NSPredicate { _, _ in
-            MainActor.assumeIsolated {
-                guard let editor = try? fixture.editor, editor.contentView.bounds.height < originalViewportHeight,
-                      let controls = try? fixture.visibleActionControls else { return false }
-                return controls.contains { $0.accessibilityValue() as? String == RemoteAction.enter.label }
+        let deadline = ContinuousClock.now + .seconds(2)
+        while try fixture.editor.contentView.bounds.height >= originalViewportHeight ||
+            !fixture.visibleActionControls.contains(where: { $0.accessibilityValue() as? String == RemoteAction.enter.label }) {
+            guard ContinuousClock.now < deadline else {
+                XCTFail("The newly added Enter step must be visible in the resized editor")
+                return
             }
-        }, object: nil)
-        lastStepVisible.expectationDescription = "The newly added Enter step is visible in the resized editor"
-        await fulfillment(of: [lastStepVisible], timeout: 2)
+            await fixture.settle()
+        }
         try fixture.assertLastStepVisible()
         try fixture.snapshot("added-step-after-resize")
         NotificationCenter.default.post(name: NSScrollView.willStartLiveScrollNotification,

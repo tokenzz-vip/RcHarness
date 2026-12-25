@@ -38,6 +38,52 @@ final class RemoteSelectionTests: XCTestCase {
         XCTAssertEqual(model.batteryLevel, 0)
     }
 
+    func testSiriBatteryFollowsTheConnectedRemoteAcrossMicrophoneChanges() {
+        let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+
+        for remote in [RemoteProfiles.siriRemote2, RemoteProfiles.siriRemote3, RemoteProfiles.siriRemote4] {
+            model.selectRemoteProfile(remote.id)
+            model.setConnected(true)
+            XCTAssertNil(model.batteryLevel, remote.id)
+            model.setSiriBatteryLevel(0.72)
+            for status in [SiriMicrophoneStatus.checking, .liveReady, .disabled] {
+                model.setSiriMicrophoneStatus(status)
+                XCTAssertEqual(model.batteryLevel, 0.72, remote.id)
+            }
+        }
+
+        model.setConnected(false)
+        model.setConnected(true)
+        XCTAssertNil(model.batteryLevel)
+        model.setConnected(false)
+        model.setSiriBatteryLevel(1)
+        model.setConnected(true)
+        XCTAssertNil(model.batteryLevel)
+        model.setSiriBatteryLevel(0)
+        XCTAssertEqual(model.batteryLevel, 0)
+        model.setSiriBatteryLevel(nil)
+        XCTAssertNil(model.batteryLevel)
+    }
+
+    func testSiriBatteryCallbacksCannotChangeOtherRemotesBLEReadings() {
+        let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        for remote in [RemoteProfiles.xiaomiRC001, RemoteProfiles.xiaomiRC003, RemoteProfiles.googleG9N9N] {
+            model.selectRemoteProfile(remote.id)
+            model.setConnected(true)
+            model.setVoice(status: "已连接", ready: true, battery: 0.85)
+            model.setSiriBatteryLevel(0.2)
+            XCTAssertEqual(model.batteryLevel, 0.85, remote.id)
+            model.setSiriBatteryLevel(nil)
+            XCTAssertEqual(model.batteryLevel, 0.85, remote.id)
+        }
+    }
+
     func testSelectionClearsConnectionStatePersistsAndScopesKeyProfiles() {
         let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
         let defaults = UserDefaults(suiteName: suite)!

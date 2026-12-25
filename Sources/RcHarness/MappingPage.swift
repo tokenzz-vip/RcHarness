@@ -241,7 +241,9 @@ struct MappingCanvas: View {
         let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider
         return Group {
             if input == .options {
-                summaryCard(input, title: model.mappingTitle(model.effectiveMapping[.options]),
+                let title = model.mappingTitle(model.effectiveMapping[.options])
+                summaryCard(input, title: model.remoteProfile.adapter == .siriRemote
+                            ? (model.voiceTarget == .siri ? "唤起 Siri" : "语音输入 · " + title) : title,
                             badge: "全局", height: height)
             } else if readOnly, model.mouseModeEnabled, !model.isGlobalInput(input),
                       let pointerAction = model.mouseSettings.pointerAction(for: input, mapping: model.effectiveMapping) {
@@ -626,7 +628,21 @@ struct MappingEditorSheet: View {
     @ViewBuilder
     private var editorContent: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-                    if draft.input == .options {
+                    if draft.input == .options, model.remoteProfile.adapter == .siriRemote {
+                        SiriKeyTargetPicker(target: $draft.voiceTarget)
+                        if draft.voiceTarget == .siri {
+                            Text(VoiceSetupGuidance.siriHold)
+                                .fixedSize(horizontal: false, vertical: true)
+                            Text("在「连接与语音」启用遥控器麦克风，再把系统声音输入设为同一接收设备。收到音频后会唤起 Mac 上的 Siri。")
+                                .foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text("请在输入法或听写工具中设置相同的“按住说话”快捷键。")
+                                .foregroundStyle(.secondary)
+                            voiceModeCard(.hold, title: "长按模式", detail: VoiceSetupGuidance.siriHold, shortcut: $draft.voiceHoldShortcut)
+                            voiceModeCard(.tap, title: "点按模式", detail: "Siri Remote 系列仅支持长按模式。", shortcut: $draft.voiceTapShortcut)
+                        }
+                    } else if draft.input == .options {
                         Text("两种模式分别绑定快捷键，请与语音工具的设置保持一致。")
                             .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                         if model.remoteProfile.supportsBLEVoice {
@@ -640,10 +656,6 @@ struct MappingEditorSheet: View {
                                     .fixedSize(horizontal: false, vertical: true)
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                        } else {
-                            Text(VoiceSetupGuidance.siriRemote)
-                                .font(.caption).foregroundStyle(.secondary)
-                                .fixedSize(horizontal: false, vertical: true)
                         }
                         voiceModeCard(.hold, title: "长按模式", detail: model.useRemoteMicrophone ? "按住说话，松手结束。尾音排空后释放快捷键。" : "按住说话，松手结束。", shortcut: $draft.voiceHoldShortcut)
                         voiceModeCard(.tap, title: "点按模式", detail: "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", shortcut: $draft.voiceTapShortcut)
@@ -680,6 +692,8 @@ struct MappingEditorSheet: View {
     }
 
     private var editorHeight: CGFloat {
+        if draft.input == .options, draft.voiceTarget == .siri { return 300 }
+        if draft.input == .options, model.remoteProfile.adapter == .siriRemote { return 480 }
         if draft.input == .options { return 560 }
         return editedMapping.wrappedValue.action == .macro ? 460 : 420
     }
@@ -698,9 +712,11 @@ struct MappingEditorSheet: View {
                 if unavailable { Text("此遥控器不可用").font(.caption).foregroundStyle(.secondary) }
             }
             Text(detail).font(.caption).foregroundStyle(.secondary)
-            VoiceShortcutPicker(mode: mode, shortcut: shortcut)
-            Text(mode == .hold ? "选择一个按键。" : "选择一个按键，或两个不同按键的组合。")
-                .font(.caption).foregroundStyle(.secondary)
+            if !unavailable || model.remoteProfile.adapter != .siriRemote {
+                VoiceShortcutPicker(mode: mode, shortcut: shortcut)
+                Text(mode == .hold ? "选择一个按键。" : "选择一个按键，或两个不同按键的组合。")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
         }
         .padding(10)
         .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))

@@ -109,6 +109,16 @@ final class AudioDeviceCatalog: @unchecked Sendable {
             mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
     }
 
+    static func defaultInputUID() -> String? {
+        var property = AudioObjectPropertyAddress(mSelector: kAudioHardwarePropertyDefaultInputDevice,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var id = AudioDeviceID(kAudioObjectUnknown)
+        var size = UInt32(MemoryLayout.size(ofValue: id))
+        guard AudioObjectGetPropertyData(AudioObjectID(kAudioObjectSystemObject), &property,
+                                         0, nil, &size, &id) == noErr else { return nil }
+        return string(id, selector: kAudioDevicePropertyDeviceUID)
+    }
+
     private static func enumerate() -> [Device] {
         var address = devicesAddress
         var size: UInt32 = 0

@@ -23,14 +23,14 @@ enum RemoteProfileMenuContent {
         let font = NSFont.menuFont(ofSize: 0)
         let connectedColor = SettingsStyle.successColor(increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         let titleWidth = model.availableRemoteProfiles.map {
-            ($0.selectionName as NSString).size(withAttributes: [.font: font]).width
+            ($0.shortName as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
         let paragraph = NSMutableParagraphStyle()
         paragraph.tabStops = [NSTextTab(textAlignment: .right, location: ceil(titleWidth) + 26)]
         for profile in model.availableRemoteProfiles {
             let connected = model.isRemoteConnected(profile)
-            let item = NSMenuItem(title: profile.selectionName, action: action, keyEquivalent: "")
-            let title = NSMutableAttributedString(string: profile.selectionName + "\t●",
+            let item = NSMenuItem(title: profile.shortName, action: action, keyEquivalent: "")
+            let title = NSMutableAttributedString(string: profile.shortName + "\t●",
                                                  attributes: [.font: font, .paragraphStyle: paragraph])
             title.addAttributes([.foregroundColor: connected ? connectedColor : NSColor.systemGray,
                                  .font: NSFont.systemFont(ofSize: 9), .baselineOffset: 1],
@@ -41,7 +41,7 @@ enum RemoteProfileMenuContent {
             item.target = target
             item.representedObject = profile.id
             item.toolTip = connected ? "已连接" : "未连接"
-            item.setAccessibilityLabel(profile.selectionName + "，" + (connected ? "已连接" : "未连接"))
+            item.setAccessibilityLabel(profile.shortName + "，" + (connected ? "已连接" : "未连接"))
             menu.addItem(item)
         }
         if model.availableRemoteProfiles.count == 1 {

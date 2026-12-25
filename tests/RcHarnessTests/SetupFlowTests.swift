@@ -193,6 +193,21 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertFalse(model.setup.voiceTestSucceeded)
     }
 
+    func testDashboardIsIndependentOfHostPermissionsAndDevicesBeforeMonitoringStarts() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        XCTAssertFalse(model.inputGranted)
+        XCTAssertFalse(model.accessibilityGranted)
+        XCTAssertFalse(model.microphoneGranted)
+        XCTAssertFalse(model.bluetoothGranted)
+        XCTAssertFalse(model.loginEnabled)
+        XCTAssertTrue(model.outputDevices.isEmpty)
+
+        let receiver = RemoteAudioDevice(id: "fixture", name: "Test receiver")
+        model.outputDevices = [receiver]
+        NotificationCenter.default.post(name: .rcHarnessAudioDevicesChanged, object: nil)
+        XCTAssertEqual(model.outputDevices, [receiver])
+    }
+
     func testReadinessValidatesSelectedReceiverAndDriverUpdates() {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         model.bluetoothGranted = true

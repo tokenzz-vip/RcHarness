@@ -46,7 +46,7 @@ struct FeedbackSheet: View {
          "输入监控：\(model.inputGranted ? "已授权" : "未授权")",
          "蓝牙：\(model.bluetoothGranted ? "已授权" : "未授权")",
          "麦克风：\(model.microphoneGranted ? "已授权" : "未授权")",
-         model.remoteProfile.supportsBLEVoice ? "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")" : "语音输入由听写工具收音",
+         model.remoteProfile.supportsBLEVoice ? "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")" : "Siri 键：\(model.voiceTarget.title)，遥控器麦克风：\(model.voiceReady ? "已授权" : "未启用")",
          "虚拟麦克风：\(model.microphoneInstalled ? "已安装" : "未安装")"].joined(separator: "\n")
     }
 
@@ -122,7 +122,7 @@ struct FeedbackSheet: View {
             HStack {
                 if isSubmitting {
                     ProgressView().controlSize(.small)
-                    Text("正在提交…").foregroundStyle(.secondary)
+                    Text("正在提交").foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("取消") { dismiss() }.keyboardShortcut(.cancelAction).disabled(isSubmitting)

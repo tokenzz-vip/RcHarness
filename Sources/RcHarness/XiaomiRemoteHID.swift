@@ -62,7 +62,7 @@ enum RemoteHIDUsages {
 }
 
 final class XiaomiRemoteHIDParser {
-    private let profile: RemoteProfile
+    fileprivate let profile: RemoteProfile
     var voiceTapAvailable = false
     var voiceMode: VoiceTriggerMode = .hold
     private let bindings: [UInt64: ControllerInput]
@@ -118,8 +118,11 @@ final class XiaomiRemoteHIDParser {
 struct RemoteInputState<Source: Hashable> {
     private var inputs: [Source: Set<ControllerInput>] = [:]
 
-    mutating func update(_ event: XiaomiRemoteParsedEvent, source: Source) -> XiaomiRemoteParsedEvent? {
+    mutating func update(_ event: XiaomiRemoteParsedEvent, source: Source,
+                         exclusive: Bool = false) -> XiaomiRemoteParsedEvent? {
         let wasPressed = inputs.values.contains { $0.contains(event.input) }
+        // A second remote must not extend a microphone press past its owner's release.
+        if exclusive && wasPressed && event.isPressed { return nil }
         if event.isPressed { inputs[source, default: []].insert(event.input) }
         else { inputs[source]?.remove(event.input) }
         let isPressed = inputs.values.contains { $0.contains(event.input) }
@@ -135,6 +138,33 @@ struct RemoteInputState<Source: Hashable> {
     mutating func reset() { inputs.removeAll() }
 }
 
+/// The discovery manager sees every remote. Only the selected Siri Remote's
+/// consumer button interface can be opened exclusively.
+enum SiriButtonAccess {
+    case exclusive, shared
+
+    var options: IOOptionBits {
+        self == .exclusive ? IOOptionBits(kIOHIDOptionsTypeSeizeDevice) : 0
+    }
+
+    @MainActor
+    static func open(profile: RemoteProfile, mapping: Bool, property: (String) -> Int?,
+                     attempt: (IOOptionBits) -> IOReturn) -> Self? {
+        guard profile.adapter == .siriRemote,
+              let buttons = profile.hidMatching.first as? [String: Int],
+              buttons.allSatisfy({ property($0.key) == $0.value }) else { return nil }
+        if mapping, attempt(Self.exclusive.options) == kIOReturnSuccess { return .exclusive }
+        return attempt(Self.shared.options) == kIOReturnSuccess ? .shared : nil
+    }
+
+    // The fallback guard works by model. If any matching interface could
+    // not be opened, leave shared devices native and keep exclusive owners.
+    static func sharedToRelease<ID: Hashable>(opened: [ID: Self], matchingCount: Int) -> [ID] {
+        guard opened.count != matchingCount else { return [] }
+        return opened.compactMap { $0.value == .shared ? $0.key : nil }
+    }
+}
+
 @MainActor
 final class XiaomiRemoteHIDManager {
     // AppKit tracks a mouse press in a nested run loop. Keep receiving
@@ -147,6 +177,11 @@ final class XiaomiRemoteHIDManager {
     private(set) var isConnected = false
     private(set) var connectedProfileIDs: Set<String> = []
     private var connectedDevices: Set<ObjectIdentifier> = []
+    private var managesSiriButtons: Bool { profiles.count == 1 && profiles[0].adapter == .siriRemote }
+    private var siriButtons: [ObjectIdentifier: (device: IOHIDDevice, access: SiriButtonAccess)] = [:]
+    let siriBattery = SiriRemoteBattery()
+    private var touchInputs: [ObjectIdentifier: SiriRemoteTouch] = [:]
+    private var activeTouch: ObjectIdentifier?
     private var inputState = RemoteInputState<ObjectIdentifier>()
     private var modelNumber: String?
     private let volumeGuard: any RemoteVolumeGuarding
@@ -176,14 +211,34 @@ final class XiaomiRemoteHIDManager {
     }
 
     func setOperationMode(_ mode: ControllerOperationMode) {
+        let reopen = mode != operationMode && managesSiriButtons && manager != nil
         operationMode = mode
-        volumeGuard.update(mapping: mode == .mapping)
+        guard reopen else { updateProtection(); return }
+        // Release a shared fallback even if reopening discovery fails.
+        if mode == .native { volumeGuard.update(.native) }
+        rescan()
+    }
+
+    private func updateProtection() {
+        guard operationMode == .mapping else { volumeGuard.update(.native); return }
+        // Before discovery there is nothing to remap. One shared interface
+        // requires the existing verified mapping fallback for this model.
+        let exclusive = managesSiriButtons && !siriButtons.values.contains { $0.access == .shared }
+        volumeGuard.update(exclusive ? .exclusiveSiri : .mapping)
     }
 
     var onConnectionChange: ((Bool) -> Void)?
     var onProfileConnectionsChange: ((Set<String>) -> Void)?
-    var onButtonInput: ((ControllerInput, Bool) -> Void)?
+    var onButtonInput: ((ControllerInput, Bool, SiriRemoteSource?) -> Void)?
     var onButtonCancelled: ((ControllerInput) -> Void)?
+    var onTouch: SiriRemoteTouch.Receive? {
+        didSet {
+            stopTouchInputs()
+            guard onTouch != nil, let manager,
+                  let devices = IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice> else { return }
+            for device in devices { startTouchInput(device) }
+        }
+    }
     var onSuppressionFailure: ((String) -> Void)? {
         didSet { volumeGuard.onFailure = onSuppressionFailure }
     }
@@ -196,7 +251,8 @@ final class XiaomiRemoteHIDManager {
 
     func start() {
         guard manager == nil else { return }
-        let manager = IOHIDManagerCreate(kCFAllocatorDefault, IOOptionBits(kIOHIDOptionsTypeNone))
+        let options = managesSiriButtons ? IOHIDManagerOptions.independentDevices.rawValue : 0
+        let manager = IOHIDManagerCreate(kCFAllocatorDefault, options)
         // Observe every supported model for menu presence. Only the selected
         // profiles may own input; the guard also protects inactive voice keys.
         let observedProfiles = presenceProfiles
@@ -218,8 +274,7 @@ final class XiaomiRemoteHIDManager {
             Self.inputRunLoopMode.rawValue
         )
 
-        // Monitor this keyboard/consumer device using Input Monitoring consent.
-        // Seizing it can fail with kIOReturnNotPrivileged even after consent.
+        // Never seize the discovery manager. It includes unselected devices.
         let result = IOHIDManagerOpen(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         guard result == kIOReturnSuccess else {
             IOHIDManagerUnscheduleFromRunLoop(
@@ -233,7 +288,6 @@ final class XiaomiRemoteHIDManager {
         }
 
         self.manager = manager
-        volumeGuard.update(mapping: operationMode == .mapping)
         // IOHIDManager may not replay a matching callback for devices that were
         // already connected before the manager was opened. Register those
         // devices explicitly so launch order does not affect detection.
@@ -252,10 +306,11 @@ final class XiaomiRemoteHIDManager {
     func rescan() {
         closeManager()
         start()
-        if operationMode == .native { volumeGuard.update(mapping: false) }
     }
 
     private func closeManager() {
+        siriBattery.update(buttons: [])
+        stopTouchInputs()
         guard let manager else { return }
         IOHIDManagerRegisterDeviceMatchingCallback(manager, nil, nil)
         IOHIDManagerRegisterDeviceRemovalCallback(manager, nil, nil)
@@ -266,6 +321,7 @@ final class XiaomiRemoteHIDManager {
             CFRunLoopGetMain(),
             Self.inputRunLoopMode.rawValue
         )
+        for id in Array(siriButtons.keys) { closeSiriButtons(id) }
         IOHIDManagerClose(manager, IOOptionBits(kIOHIDOptionsTypeNone))
         self.manager = nil
         updateConnectedProfiles([])
@@ -282,9 +338,10 @@ final class XiaomiRemoteHIDManager {
         refreshDevices()
     }
 
-    private func refreshDevices() {
+    private func refreshDevices(excluding removed: IOHIDDevice? = nil) {
         guard let manager else { return }
-        let devices = (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? []
+        let devices = RemoteHIDPresence.currentDevices(
+            in: (IOHIDManagerCopyDevices(manager) as? Set<IOHIDDevice>) ?? [], excluding: removed)
         let snapshot = devices.map { device in
             RemoteHIDPresence.Device(
                 vendorID: (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue,
@@ -298,7 +355,23 @@ final class XiaomiRemoteHIDManager {
         updateConnectedProfiles(RemoteHIDPresence.connectedProfiles(devices: snapshot, profiles: presenceProfiles,
                                                                    confirmedModelNumber: modelNumber))
         for device in devices { updateDevice(device, candidates: devices) }
-        volumeGuard.update(mapping: operationMode == .mapping)
+        if managesSiriButtons, operationMode == .mapping, siriButtons.values.contains(where: { $0.access == .shared }) {
+            let count = snapshot.filter { $0.vendorID == profiles[0].vendorID && $0.productID == profiles[0].productID }.count
+            let release = SiriButtonAccess.sharedToRelease(opened: siriButtons.mapValues(\.access), matchingCount: count)
+            for id in release {
+                if let device = siriButtons[id]?.device { removeDevice(device) }
+            }
+            if !release.isEmpty {
+                onSuppressionFailure?("部分同代遥控器无法打开，共享按键已恢复原生模式。请重新连接。")
+            }
+        }
+        // Adding or removing another remote of the same generation does not
+        // change isConnected, but it does change which battery we can show.
+        siriBattery.update(buttons: devices.compactMap { device in
+            guard parsers[ObjectIdentifier(device)]?.profile.adapter == .siriRemote else { return nil }
+            return SiriRemoteSource(device: device)
+        })
+        updateProtection()
     }
 
     private var presenceProfiles: [RemoteProfile] {
@@ -333,12 +406,26 @@ final class XiaomiRemoteHIDManager {
             removeDevice(device)
             return
         }
-        guard connectedDevices.insert(id).inserted else { return }
+        guard !connectedDevices.contains(id) else { return }
+        if managesSiriButtons {
+            guard let access = SiriButtonAccess.open(profile: profile, mapping: operationMode == .mapping,
+                property: { (IOHIDDeviceGetProperty(device, $0 as CFString) as? NSNumber)?.intValue },
+                attempt: { IOHIDDeviceOpen(device, $0) }) else {
+                Log.hid.error("Siri Remote button interface unavailable")
+                return
+            }
+            siriButtons[id] = (device, access)
+            IOHIDDeviceRegisterInputValueCallback(device, xiaomiRemoteInputValueChanged,
+                                                   Unmanaged.passUnretained(self).toOpaque())
+            IOHIDDeviceScheduleWithRunLoop(device, CFRunLoopGetMain(), Self.inputRunLoopMode.rawValue)
+            Log.hid.notice("Siri Remote buttons exclusive=\(access == .exclusive, privacy: .public)")
+        }
+        connectedDevices.insert(id)
         parsers[id] = XiaomiRemoteHIDParser(profile: profile)
         parsers[id]?.voiceMode = voiceMode
         parsers[id]?.voiceTapAvailable = voiceTapAvailable
+        startTouchInput(device)
         Log.hid.info("Remote HID accepted model=\(deviceModel ?? "BLE confirmed", privacy: .public) profile=\(profile.id, privacy: .public)")
-        volumeGuard.update(mapping: operationMode == .mapping)
         // The guard keeps retrying until the corresponding event service is ready.
         if !isConnected {
             isConnected = true
@@ -349,22 +436,59 @@ final class XiaomiRemoteHIDManager {
 
     fileprivate func deviceRemoved(_ device: IOHIDDevice) {
         removeDevice(device)
-        refreshDevices()
+        refreshDevices(excluding: device)
+    }
+
+    private func closeSiriButtons(_ id: ObjectIdentifier) {
+        guard let opened = siriButtons.removeValue(forKey: id) else { return }
+        IOHIDDeviceRegisterInputValueCallback(opened.device, nil, nil)
+        IOHIDDeviceUnscheduleFromRunLoop(opened.device, CFRunLoopGetMain(), Self.inputRunLoopMode.rawValue)
+        IOHIDDeviceClose(opened.device, opened.access.options)
+    }
+
+    private func startTouchInput(_ device: IOHIDDevice) {
+        let id = ObjectIdentifier(device)
+        guard onTouch != nil, let profile = parsers[id]?.profile, profile.adapter == .siriRemote,
+              let source = SiriRemoteSource(device: device) else { return }
+        let touch = SiriRemoteTouch()
+        touchInputs[id] = touch
+        touch.start(profile: profile, source: source) { [weak self] frame in
+            guard let self else { return }
+            if case .contact = frame {
+                if let active = self.activeTouch, active != id { self.onTouch?(.cancelled) }
+                self.activeTouch = id
+            }
+            // Keep ownership through lift so removal can cancel a pending click.
+            guard self.activeTouch == id else { return }
+            self.onTouch?(frame)
+        }
+    }
+
+    private func stopTouchInputs() {
+        touchInputs.values.forEach { $0.stop() }
+        touchInputs.removeAll()
+        activeTouch = nil
+    }
+
+    private func stopTouchInput(_ id: ObjectIdentifier) {
+        touchInputs.removeValue(forKey: id)?.stop()
+        if activeTouch == id {
+            activeTouch = nil
+            onTouch?(.cancelled)
+        }
     }
 
     private func removeDevice(_ device: IOHIDDevice) {
         let id = ObjectIdentifier(device)
+        closeSiriButtons(id)
+        stopTouchInput(id)
         _ = parsers.removeValue(forKey: id)?.reset()
         connectedDevices.remove(id)
         for input in inputState.remove(id) {
             onButtonCancelled?(input)
-            onButtonInput?(input, false)
+            onButtonInput?(input, false, nil)
         }
         if connectedDevices.isEmpty && isConnected {
-            // Keep native keys consumed while mapping mode is active. A
-            // disconnected or mismatched shared Xiaomi HID device can still
-            // emit the system voice shortcut before BLE identity settles.
-            volumeGuard.update(mapping: operationMode == .mapping)
             isConnected = false
             Log.hid.info("Remote disconnected")
             onConnectionChange?(false)
@@ -378,7 +502,8 @@ final class XiaomiRemoteHIDManager {
         let intVal = IOHIDValueGetIntegerValue(value)
 
         let device = IOHIDElementGetDevice(element)
-        guard let parser = parsers[ObjectIdentifier(device)] else { return }
+        let id = ObjectIdentifier(device)
+        guard let parser = parsers[id] else { return }
         let events = parser.parse(usagePage: usagePage, usage: usage, value: intVal)
         // Keyboard array payloads and rollover elements duplicate the individual
         // key values. Keep diagnostics focused on actual button usages.
@@ -387,9 +512,15 @@ final class XiaomiRemoteHIDManager {
             let mappedInputs = events.map { "\($0.input.rawValue):\($0.isPressed ? "down" : "up")" }.joined(separator: ",")
             Log.hid.notice("\(usageDescription, privacy: .public) value=\(intVal) mapped=\(mappedInputs, privacy: .public)")
         }
+        if events.contains(where: \.isPressed), touchInputs[id]?.needsReconnect == true {
+            stopTouchInput(id)
+            startTouchInput(device)
+        }
         for event in events {
-            if let edge = inputState.update(event, source: ObjectIdentifier(device)) {
-                onButtonInput?(edge.input, edge.isPressed)
+            let siriKey = event.input == .options && parser.profile.adapter == .siriRemote
+            if let edge = inputState.update(event, source: id, exclusive: siriKey) {
+                let source = siriKey && edge.isPressed ? SiriRemoteSource(device: device) : nil
+                onButtonInput?(edge.input, edge.isPressed, source)
             }
         }
     }

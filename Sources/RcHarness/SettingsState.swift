@@ -72,6 +72,12 @@ enum VoiceTriggerMode: String, Codable, CaseIterable {
     case hold, tap
 }
 
+enum VoiceKeyTarget: String, Codable {
+    case siri, dictation
+
+    var title: String { self == .siri ? "唤起 Siri" : "语音输入" }
+}
+
 /// One ordinary global-button binding. `input == nil` is used by additional
 /// rows that have been added but not assigned yet.
 struct GlobalButtonEntry: Codable, Equatable, Identifiable {
@@ -111,6 +117,7 @@ struct GlobalButtonSettings: Codable, Equatable {
     static let requiredButtonCount = 3
 
     var buttons: [GlobalButtonEntry]
+    var voiceTarget: VoiceKeyTarget = .dictation
     var voice = ButtonMapping(action: .fn)
     var voiceFnTap = false
     var voiceTapShortcut: RecordedShortcut? = .voiceTapDefault
@@ -150,11 +157,13 @@ struct GlobalButtonSettings: Codable, Equatable {
          double: ButtonMapping = ButtonMapping(action: .disabled),
          long: ButtonMapping = ButtonMapping(action: .switchToNativeMode),
          additionalButtons: [GlobalButtonEntry] = [],
+         voiceTarget: VoiceKeyTarget = .dictation,
          voice: ButtonMapping = ButtonMapping(action: .fn),
          voiceFnTap: Bool = false,
          voiceTapShortcut: RecordedShortcut? = .voiceTapDefault,
          voiceMode: VoiceTriggerMode? = .hold) {
         buttons = [GlobalButtonEntry(input: input, single: single, double: double, long: long)] + additionalButtons
+        self.voiceTarget = voiceTarget
         self.voice = voice
         self.voiceFnTap = voiceFnTap
         self.voiceTapShortcut = voiceTapShortcut
@@ -179,7 +188,7 @@ struct GlobalButtonSettings: Codable, Equatable {
     }
 
     private enum CodingKeys: String, CodingKey {
-        case buttons, input, single, double, long, voice, voiceFnTap, voiceTapShortcut, voiceMode
+        case buttons, input, single, double, long, voiceTarget, voice, voiceFnTap, voiceTapShortcut, voiceMode
     }
 
     init(from decoder: Decoder) throws {
@@ -197,6 +206,8 @@ struct GlobalButtonSettings: Codable, Equatable {
                     ?? ButtonMapping(action: .switchToNativeMode)
             )]
         }
+        // Before the target was selectable, every saved side key triggered dictation.
+        voiceTarget = try values.decodeIfPresent(VoiceKeyTarget.self, forKey: .voiceTarget) ?? .dictation
         voice = try values.decodeIfPresent(ButtonMapping.self, forKey: .voice) ?? ButtonMapping(action: .fn)
         voiceFnTap = try values.decodeIfPresent(Bool.self, forKey: .voiceFnTap) ?? false
         voiceTapShortcut = try values.decodeIfPresent(RecordedShortcut.self, forKey: .voiceTapShortcut) ?? .voiceTapDefault
@@ -212,6 +223,7 @@ struct GlobalButtonSettings: Codable, Equatable {
         try values.encode(single, forKey: .single)
         try values.encode(double, forKey: .double)
         try values.encode(long, forKey: .long)
+        try values.encode(voiceTarget, forKey: .voiceTarget)
         try values.encode(voice, forKey: .voice)
         try values.encode(voiceFnTap, forKey: .voiceFnTap)
         try values.encodeIfPresent(voiceTapShortcut, forKey: .voiceTapShortcut)
@@ -237,7 +249,7 @@ struct GlobalButtonSettings: Codable, Equatable {
                 GlobalButtonEntry(input: .playPause, single: ButtonMapping(action: .playPause),
                                   double: ButtonMapping(action: .switchApplications),
                                   long: ButtonMapping(action: .showAllWindows))
-            ])
+            ], voiceTarget: .siri)
         }
         let tapShortcut = profile.adapter == .chromecast
             ? VoiceShortcutChoice.pairs.first { $0.keys == [.function, .leftCommand] }!.shortcut
@@ -255,7 +267,8 @@ struct GlobalButtonSettings: Codable, Equatable {
     func normalized(for profile: RemoteProfile = RemoteProfiles.xiaomiRC003,
                     voiceTapAvailable: Bool? = nil) -> Self {
         var result = self
-        let voiceTapAvailable = voiceTapAvailable ?? profile.supportsVoiceTap
+        if profile.adapter != .siriRemote { result.voiceTarget = .dictation }
+        let voiceTapAvailable = profile.adapter != .siriRemote && (voiceTapAvailable ?? profile.supportsVoiceTap)
         if result.buttons.isEmpty {
             result.buttons = [GlobalButtonEntry(input: .power,
                                                 single: ButtonMapping(action: .openHarnessSwitcher),
@@ -316,9 +329,13 @@ struct GlobalButtonSettings: Codable, Equatable {
             result[input, .long] = button.long
         }
         for trigger in ButtonTrigger.allCases { result[.options, trigger] = ButtonMapping(action: .disabled) }
-        result[.options] = settings.voiceMode == .tap
-            ? ButtonMapping(action: .recordedShortcut, shortcut: settings.voiceTapShortcut)
-            : settings.voice
+        if settings.voiceTarget == .siri {
+            result[.options] = .siriLauncher
+        } else if settings.voiceMode == .tap {
+            result[.options] = ButtonMapping(action: .recordedShortcut, shortcut: settings.voiceTapShortcut)
+        } else {
+            result[.options] = settings.voice
+        }
         return result
     }
 }
@@ -381,6 +398,16 @@ struct RemoteKeyConfiguration: Codable, Equatable {
     var selectedHarnessID: String?
     var mouseSettings: RemoteMouseSettings? = nil
     var defaultProfileID: UUID? = nil
+
+    static func normalized(_ configurations: [String: Self]) -> [String: Self] {
+        var result = configurations.mapValues { $0.normalized() }
+        // Older backups can also contain tap mode on an inactive Siri Remote.
+        for profile in RemoteProfiles.all where profile.adapter == .siriRemote {
+            guard let buttons = result[profile.id]?.globalButtons else { continue }
+            result[profile.id]?.globalButtons = buttons.normalized(for: profile)
+        }
+        return result
+    }
 
     func normalized() -> Self {
         var result = self

@@ -17,18 +17,14 @@ struct ConnectionPage: View {
                 ScrollView {
                     VStack(spacing: SettingsStyle.Spacing.groups) {
                         connectionInfoPanel
-                        if model.remoteProfile.supportsBLEVoice {
-                            audioPanel.id(Section.audio)
-                            microphonePanel
-                        } else {
-                            SettingsPanel("Siri 键与听写", symbol: "mic") {
-                                Text(VoiceSetupGuidance.siriRemote)
-                                Text("在「按键映射」中选择 Siri 键，可设置长按或点按快捷键。长按电源键可能让 Mac 进入睡眠，默认使用长按 TV 键停止映射。")
-                                    .foregroundStyle(SettingsStyle.secondaryText)
+                        VStack(spacing: SettingsStyle.Spacing.groups) {
+                            if model.remoteProfile.adapter == .siriRemote {
+                                siriKeyPanel
                             }
-                            .font(SettingsStyle.Typography.body)
-                            .id(Section.audio)
+                            audioPanel
                         }
+                        .id(Section.audio)
+                        microphonePanel
                         GlobalButtonsPanel(model: model).id(Section.globalButtons)
                         MouseModePanel(model: model)
                     }
@@ -49,6 +45,32 @@ struct ConnectionPage: View {
         }
     }
 
+    private var siriKeyPanel: some View {
+        SettingsPanel {
+            HStack(spacing: SettingsStyle.Spacing.inline) {
+                Label("Siri 键", systemImage: "mic")
+                    .font(SettingsStyle.Typography.panelTitle)
+                    .labelStyle(ConnectionPanelLabelStyle())
+                    .accessibilityAddTraits(.isHeader)
+                SettingsStatus(title: model.voiceTarget.title)
+                if model.voiceTarget == .dictation {
+                    Text(model.voiceHoldShortcut.label)
+                        .font(SettingsStyle.Typography.caption)
+                        .foregroundStyle(SettingsStyle.secondaryText)
+                        .lineLimit(1)
+                        .help(model.voiceHoldShortcut.label)
+                }
+                Spacer(minLength: SettingsStyle.Spacing.inline)
+                Button("按键设置") { model.openButtonEditor(.options) }
+                    .controlSize(.small)
+                    .fixedSize()
+                    .help("更改 Siri 键用途和听写快捷键")
+                    .accessibilityIdentifier("siri-key-settings")
+            }
+            SiriMicrophoneControls(model: model)
+        }
+    }
+
     private var remotePanel: some View {
         SettingsPanel {
             VStack(spacing: SettingsStyle.Spacing.groups) {
@@ -59,11 +81,6 @@ struct ConnectionPage: View {
                     Text(model.remoteProfile.modelCaption)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
-                    if model.remoteProfile.validation != .voiceVerified {
-                        Text(model.remoteProfile.validation.rawValue)
-                            .font(SettingsStyle.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
                 }
                 LiveRemoteArtwork(live: model.live, profile: model.remoteProfile)
                     .frame(height: 400)
@@ -140,7 +157,12 @@ struct ConnectionPage: View {
                     )
                     .help(model.voiceStatus)
                 } else {
-                    ConnectionInfoItem(title: "语音输入", value: "由听写工具收音", color: .secondary)
+                    let status = model.pausedSiriProfile == nil ? model.siriMicrophoneStatus : .liveReady
+                    let showStatus = model.isConnected || status == .liveReady
+                    ConnectionInfoItem(title: "遥控器麦克风",
+                                       value: showStatus ? status.title : "等待连接",
+                                       color: siriMicrophoneColor(status))
+                        .help(status == .liveReady ? model.siriLiveHint : (model.isConnected ? status.detail : "请先连接遥控器"))
                 }
                 VStack(alignment: .leading, spacing: 4) {
                     Text("电量").font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
@@ -149,8 +171,19 @@ struct ConnectionPage: View {
                         .font(SettingsStyle.Typography.body.weight(.medium))
                         .foregroundStyle(.secondary)
                 }
-                .frame(width: 62, alignment: .leading)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 62, alignment: .leading)
             }
+        }
+    }
+
+    private func siriMicrophoneColor(_ status: SiriMicrophoneStatus) -> Color {
+        guard model.isConnected else { return .secondary }
+        switch status {
+        case .liveReady: return model.pausedSiriProfile == nil && model.siriCaptureRequirement == nil ? successColor : .secondary
+        case .authorizationFailed, .audioFailed: return SettingsStyle.errorColor
+        case .checking, .waitingForAdmin, .waitingForService: return SettingsStyle.warningColor
+        case .disabled, .cancelled, .needsConfirmation: return .secondary
         }
     }
 
@@ -182,7 +215,7 @@ struct ConnectionPage: View {
     }
 
     private var microphoneStatusTitle: String {
-        if model.microphoneOperationInProgress { return "正在处理…" }
+        if model.microphoneOperationInProgress { return "正在处理" }
         if model.microphoneUpdateAvailable { return "需要更新" }
         return model.microphoneInstalled ? "已安装" : "未安装"
     }
@@ -197,12 +230,17 @@ struct ConnectionPage: View {
             Text("遥控器麦克风 → 接收设备 → 目标语音应用")
                 .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
             Picker("接收设备", selection: $model.outputUID) {
-                if !model.outputDevices.contains(where: { $0.id == model.outputUID }) {
+                if !model.selectedOutputAvailable {
                     Text("所选设备不可用").tag(model.outputUID)
                 }
                 ForEach(model.outputDevices) { device in Text(device.name).tag(device.id) }
             }.font(SettingsStyle.Typography.body)
-            Text(VoiceSetupGuidance.selectReceiver)
+            if model.voiceTarget == .siri {
+                Button("打开系统声音输入设置") {
+                    openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input")
+                }.controlSize(.small)
+            }
+            Text(model.voiceTarget == .siri ? "请在 Mac 上开启 Siri，并将系统声音输入设为上方接收设备。" : VoiceSetupGuidance.selectReceiver)
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
@@ -221,7 +259,7 @@ struct ConnectionPage: View {
             HStack {
                 Button("刷新音频设备") { model.refreshDevices(forceReload: true) }
                 Button("发送 1 秒测试音") { model.playTestTone() }
-                    .disabled(model.audioBusy || !model.outputDevices.contains(where: { $0.id == model.outputUID }))
+                    .disabled(model.audioBusy || !model.selectedOutputAvailable)
                 Spacer(minLength: 8)
                 SettingsStatus(title: model.audioOutputDescription, color: audioStatusColor)
                     .accessibilityLabel("音频状态：" + model.audioOutputDescription)
@@ -238,7 +276,7 @@ struct ConnectionPage: View {
         case .streaming: successColor
         case .preparing, .draining: SettingsStyle.warningColor
         case .failed: SettingsStyle.errorColor
-        case .idle: .secondary
+        case .idle: model.selectedOutputAvailable ? successColor : .secondary
         }
     }
 }

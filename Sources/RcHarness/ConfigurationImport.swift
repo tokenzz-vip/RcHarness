@@ -65,7 +65,7 @@ struct PreparedConfiguration {
             macro.tagIDs.formIntersection(tagIDs)
             return macro
         }
-        var configurations = (original.remoteKeyConfigurations ?? [:]).mapValues { $0.normalized() }
+        var configurations = RemoteKeyConfiguration.normalized(original.remoteKeyConfigurations ?? [:])
         isLegacy = configurations.isEmpty
         let current = configurations[remoteProfile.id]
         var harnesses = original.harnesses ?? HarnessConfiguration.defaults

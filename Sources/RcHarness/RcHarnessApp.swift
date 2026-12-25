@@ -14,15 +14,38 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         input == .options && voiceMode == .tap && !applicationSwitcherPresented
     }
 
+    static func releaseSiriKey(applicationSwitcher: ApplicationSwitcherController,
+                               phrasePicker: PhrasePickerModel, harnessSwitcher: HarnessSwitcherModel,
+                               stopRecording: () -> Void) {
+        stopRecording()
+        // Each panel saw the down edge even while hidden. A stale hold would
+        // make the next panel consume the first Siri press after dismissal.
+        applicationSwitcher.handle(.options, pressed: false)
+        phrasePicker.handle(.options, pressed: false)
+        harnessSwitcher.handle(.options, pressed: false)
+    }
+
     private var hid = XiaomiRemoteHIDManager()
     private var settingsDefaults: UserDefaults = .standard
+    private let siriVoice = SiriRemoteVoiceController(transport: SiriSessionClient())
+    private var sleeping = false
+    private var sessionInactive = false
+    private var siriSuspended: Bool { sleeping || sessionInactive }
+    private var siriVoiceNoticeID: UUID?
     private lazy var voice = XiaomiRemoteVoice(defaults: settingsDefaults)
     private lazy var microphone = RemoteMicrophoneOutput(outputUID: { [weak self] in
         self?.dashboardModel?.outputUID ?? RemoteMicrophoneOutput.deviceUID
     })
-    private let sender = SystemEventSender()
+    private lazy var sender = SystemEventSender(openApplication: { [weak self] url in
+        if !NSWorkspace.shared.open(url), url.path == ButtonMapping.siriLauncher.applicationPath {
+            self?.dashboardModel.postNotice("无法打开 Siri，请检查 Mac 上的 Siri 设置。", level: .error)
+        }
+    })
     private lazy var remoteMouse = RemoteMouseController(sender: sender, speed: { [weak self] in
         self?.dashboardModel.mouseSettings.speed ?? RemoteMouseSettings().speed
+    }, tapAction: { [weak self] region in
+        guard let model = self?.dashboardModel, model.mouseModeEnabled, model.pressedInputs.isEmpty else { return nil }
+        return model.mouseSettings.tapAction(for: region)
     })
     private let harnessComposerFocus = HarnessComposerFocus()
     private var harnessFocusRequest = UUID()
@@ -48,9 +71,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     private var macroWork: [DispatchWorkItem] = []
     private lazy var voiceSession = RemoteVoiceSessionController(output: microphone,
         shouldRouteRemoteAudio: { [weak self] in self?.dashboardModel?.useRemoteMicrophone == true }) { [weak self] mapping, pressed in
-            if let shortcut = mapping.shortcutForVoice {
-                self?.sender.sendShortcut(shortcut, pressed: pressed)
-            }
+            self?.sender.sendVoiceTrigger(mapping, pressed: pressed)
         }
     private var mode: ControllerOperationMode = .mapping
     private var inputPermissionsWereReady = false
@@ -62,6 +83,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let controller = DashboardWindowController(model: dashboardModel)
         controller.onWindowClose = { [weak self] in
             // Closing the window leaves RcHarness running from the menu bar.
+            self?.dashboardModel.siriService.cancelInstallation()
             self?.setDockVisibility(false)
         }
         return controller
@@ -86,6 +108,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         // The legacy per-device mapping only seeds the default profile on first launch.
         let initialMapping = RemoteMapping.legacy(profileID: RemoteProfiles.xiaomiRC003.id, defaults: settingsDefaults) ?? .defaults
         dashboardModel = RemoteDashboardModel(mapping: initialMapping, defaults: settingsDefaults)
+        dashboardModel.startMonitoringSystemState()
+        if renderDefaultsSuite != nil, dashboardModel.remoteProfile.adapter == .siriRemote,
+           CommandLine.arguments.contains("--siri-dictation") {
+            dashboardModel.voiceTarget = .dictation
+        }
         microphone.setEnabled(dashboardModel.useRemoteMicrophone)
         NSApp.appearance = dashboardModel.themeMode.appearance
         dashboardModel.onThemeModeChange = { NSApp.appearance = $0.appearance }
@@ -100,6 +127,23 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         mapping = dashboardModel.effectiveMapping
         dashboardModel.onRemoteProfileChange = { [weak self] profile in
             self?.switchRemote(to: profile)
+        }
+        siriVoice.onAttaching = { [weak self] in self?.dashboardModel.setSiriAttaching($0) }
+        dashboardModel.siriService.onCheckSession = { [weak self] in
+            guard let self else { return }
+            self.siriVoice.restoreLive(for: self.dashboardModel.remoteProfile) { [weak self] in
+                self?.resumePausedSiriIfNeeded()
+            }
+        }
+        siriVoice.onPausedProfileChange = { [weak self] profile in
+            guard let self else { return }
+            self.dashboardModel.pausedSiriProfile = profile
+            if profile == nil, !self.siriVoice.enabled {
+                self.dashboardModel.siriService.waitForLiveRestore()
+            }
+        }
+        dashboardModel.onEndPausedSiriLive = { [weak self] in
+            self?.siriVoice.endPausedLive()
         }
         // Voice sessions and gestures capture their mapping at press time and
         // release exactly what they pressed. Profile switches (including the
@@ -123,13 +167,24 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel.onSetMouseMode = { [weak self] in self?.setMouseMode($0) }
         dashboardModel.onAudioChange = { [weak self] in
             self?.heldVoiceInput = nil
-            self?.voiceSession.cancel()
+            self?.cancelVoiceSession()
             self?.voice.cancelActiveStream()
+        }
+        dashboardModel.onSiriLiveEnable = { [weak self] in
+            guard let self, !self.siriSuspended, let model = self.dashboardModel, model.canEnableSiriLive else { return }
+            self.siriVoice.enableLive(for: model.remoteProfile)
+        }
+        dashboardModel.onSiriVoicePermissionLoss = { [weak self] in self?.cancelSiriCapture() }
+        dashboardModel.onSiriMicrophoneDisable = { [weak self] in
+            guard let self, self.siriVoice.authorizing || self.siriVoice.enabled else { return }
+            self.dashboardModel.siriService.reset()
+            self.siriVoice.disable(status: self.siriVoice.authorizing ? .cancelled : .disabled)
+            self.dashboardModel.siriService.waitForLiveRestore()
         }
         dashboardModel.onVoiceTriggerChange = { [weak self] in
             self?.heldVoiceInput = nil
             self?.microphone.setEnabled(self?.dashboardModel?.useRemoteMicrophone == true)
-            self?.voiceSession.cancel()
+            self?.cancelVoiceSession()
             self?.voice.cancelActiveStream()
             if let self {
                 self.voice.setVoiceMode(self.dashboardModel.voiceMode, allowTap: self.dashboardModel.voiceTapAvailable)
@@ -142,9 +197,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         voice.gainDB = Float(dashboardModel.gain)
         microphone.onStateChange = { [weak self] state in
             self?.dashboardModel?.audioOutputState = state
+            if state == .idle { self?.resumePausedSiriIfNeeded() }
             if case .failed = state {
                 self?.heldVoiceInput = nil
-                self?.voiceSession.cancel()
+                self?.cancelVoiceSession()
                 self?.voice.cancelActiveStream()
             }
         }
@@ -161,6 +217,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         dashboardModel.setup.onRoutingChange = { [weak self] in
             guard let self else { return }
+            self.dashboardModel.siriService.cancelInstallation()
             self.applicationSwitcher.reset()
             self.harnessSwitcher.model.reset(reason: "setup-navigation")
             self.phrasePicker.model.reset()
@@ -169,13 +226,14 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self.cancelMacros()
             self.heldVoiceInput = nil
             self.voiceStopInputs.removeAll()
-            self.voiceSession.cancel()
+            self.cancelVoiceSession()
             self.voice.cancelActiveStream()
             self.dashboardModel.stopTestTone()
             if self.dashboardModel.setup.isPresented {
                 self.setMouseMode(false)
                 self.setOperationMode(.mapping)
             }
+            self.resumePausedSiriIfNeeded()
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(showExistingWindow(_:)), name: .rcHarnessShowDashboard, object: String(getuid())
@@ -187,6 +245,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         workspaceNotifications.addObserver(self, selector: #selector(suspendVoice), name: NSWorkspace.willSleepNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(resumeVoice), name: NSWorkspace.didWakeNotification, object: nil)
+        workspaceNotifications.addObserver(self, selector: #selector(suspendSiri), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        workspaceNotifications.addObserver(self, selector: #selector(resumeSiri), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(foregroundApplicationChanged(_:)),
                                            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if dashboardModel.openAtLaunch || dashboardModel.setup.isPresented {
@@ -202,18 +262,21 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.showWindow()
             }
         }
+        if SiriServiceRegistration.state == .enabled {
+            dashboardModel.siriService.onCheckSession?()
+        }
         hid.start()
         voice.start()
         AudioDiagnostics.log("[RcHarness] voice permissions input=\(CGPreflightListenEventAccess()) accessibility=\(AXIsProcessTrusted())")
         inputPermissionsWereReady = dashboardModel.inputGranted && dashboardModel.accessibilityGranted
         if !dashboardModel.inputGranted || !dashboardModel.accessibilityGranted {
             dashboardModel.showVoicePermissionNotice()
-        } else if dashboardModel.remoteProfile.supportsBLEVoice && dashboardModel.microphoneUpdateAvailable {
+        } else if dashboardModel.shouldSynchronizeMicrophoneOnLaunch {
             dashboardModel.postNotice(RemoteMicrophoneInstallation.updateNotice, level: .warning,
                                       recoveryAction: .connection, source: .microphoneUpdate)
         }
         updateStatusItem()
-        if dashboardModel.remoteProfile.supportsBLEVoice && dashboardModel.microphoneComponentPresent && dashboardModel.microphoneUpdateAvailable {
+        if dashboardModel.shouldSynchronizeMicrophoneOnLaunch {
             DispatchQueue.main.async { [weak self] in self?.installMicrophone(synchronizing: true) }
         }
     }
@@ -226,6 +289,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let revision = remoteSelectionRevision
         hid.onConnectionChange = nil
         hid.onProfileConnectionsChange = nil
+        hid.siriBattery.onChange = nil
         dashboardModel.setConnectedRemoteProfiles([])
         hid.onButtonInput = nil
         hid.onButtonCancelled = nil
@@ -242,6 +306,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         cancelMacros()
         heldVoiceInput = nil
         voiceStopInputs.removeAll()
+        clearSiriVoiceNotice()
+        siriVoice.leaveProfile()
         hid.stop()
         voice.stop()
         voiceSession.cancel { [weak self] in
@@ -273,6 +339,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             showWindow()
         }
         model.refreshPermissions()
+        hid.siriBattery.refresh()
         let ready = model.inputGranted && model.accessibilityGranted
         if !inputPermissionsWereReady, ready {
             hid.rescan()
@@ -280,14 +347,23 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             AudioDiagnostics.log("[RcHarness] voice permissions restored; HID restarted")
         }
         inputPermissionsWereReady = ready
+        if !siriSuspended, model.remoteProfile.adapter == .siriRemote {
+            model.continueSiriInstallation()
+        }
+        resumePausedSiriIfNeeded()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if renderDefaultsSuite != nil { return .terminateNow }
+        sessionInactive = true
+        if dashboardModel.remoteProfile.adapter == .siriRemote {
+            dashboardModel.siriService.cancel()
+        }
         remoteMouse.reset()
         applicationSwitcher.reset()
         hid.stop()
         voice.stop()
+        siriVoice.detachForTermination()
         voiceSession.cancel {
             DispatchQueue.main.async { sender.reply(toApplicationShouldTerminate: true) }
         }
@@ -306,7 +382,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel?.stopTestTone()
         dashboardModel?.setStreaming(false)
         heldVoiceInput = nil
-        voiceSession.cancel()
+        cancelVoiceSession()
         hid.stop()
         voice.stop()
         microphone.stop()
@@ -323,7 +399,59 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel?.matchApplication(app?.bundleURL?.path, bundleIdentifier: app?.bundleIdentifier)
     }
 
+    private func resumePausedSiriIfNeeded() {
+        guard renderDefaultsSuite == nil, !siriSuspended, mode == .mapping,
+              siriVoice.pausedProfile != nil, let model = dashboardModel,
+              model.remoteProfile.adapter == .siriRemote, model.isConnected else { return }
+        model.refreshVoicePermissions()
+        model.resumePausedSiriMicrophone(using: siriVoice)
+    }
+
+    /// Losing the current input cancels a pending request or press. An
+    /// established diagnostic session remains available for the next press.
+    private func cancelSiriCapture() {
+        guard dashboardModel?.remoteProfile.adapter == .siriRemote else { return }
+        dashboardModel.siriService.cancel()
+        siriVoice.cancel()
+        discardSiriOutput()
+    }
+
+    private func discardSiriOutput() {
+        Self.discardSiriOutput(for: dashboardModel.remoteProfile, session: voiceSession) {
+            dashboardModel.setStreaming(false)
+            guard heldVoiceInput == .options else { return }
+            Self.releaseSiriKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
+                                harnessSwitcher: harnessSwitcher.model) {
+                heldVoiceInput = nil
+                dashboardModel.setInput(.options, pressed: false)
+            }
+        }
+    }
+
+    /// A cancelled press leaves earlier speech intact. Losing the session
+    /// also discards released presses still waiting for their turn to play.
+    static func discardSiriOutput(for profile: RemoteProfile, session: RemoteVoiceSessionController,
+                                  resetInput: () -> Void) {
+        // A paused Siri lease can end while a different remote owns the output.
+        guard profile.adapter == .siriRemote else { return }
+        resetInput()
+        if !session.isIdle { session.cancel() }
+    }
+
+    @objc private func suspendSiri() {
+        sessionInactive = true
+        cancelSiriCapture()
+    }
+
+    @objc private func resumeSiri() {
+        sessionInactive = false
+        resumePausedSiriIfNeeded()
+    }
+
     @objc private func suspendVoice() {
+        sleeping = true
+        cancelSiriCapture()
+        hid.onTouch = nil
         remoteMouse.reset()
         applicationSwitcher.reset()
         harnessSwitcher.model.reset(reason: "sleep")
@@ -333,7 +461,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         gestures.cancel()
         cancelMacros()
         heldVoiceInput = nil
-        voiceSession.cancel()
+        cancelVoiceSession()
         dashboardModel?.stopTestTone()
         voice.stop()
         microphone.stop()
@@ -342,9 +470,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     @objc private func resumeVoice() {
         heldVoiceInput = nil
-        voiceSession.cancel()
+        cancelVoiceSession()
         voice.start()
         hid.rescan()
+        configureTouch()
+        sleeping = false
+        resumePausedSiriIfNeeded()
         AudioDiagnostics.log("[RcHarness] Xiaomi voice reconnecting after wake")
     }
 
@@ -397,14 +528,95 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             statusMenu.addItem(item)
         }
         statusMenu.addItem(.separator())
+        let stopDiagnostics = NSMenuItem(title: "结束实时诊断", action: #selector(stopLiveDiagnostics), keyEquivalent: "")
+        stopDiagnostics.target = self
+        stopDiagnostics.tag = 103
+        stopDiagnostics.isHidden = true
+        statusMenu.addItem(stopDiagnostics)
         let quitItem = NSMenuItem(title: "退出 RcHarness", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         statusMenu.addItem(quitItem)
     }
 
+    private func cancelVoiceSession() {
+        siriVoice.cancel()
+        voiceSession.cancel()
+        dashboardModel?.setStreaming(false)
+    }
+
+    private func clearSiriVoiceNotice() {
+        if let id = siriVoiceNoticeID {
+            dashboardModel.dismissNotice(id)
+            siriVoiceNoticeID = nil
+        }
+    }
+
+    private func showSiriMicrophoneIssue(_ message: String, retryPress: Bool = false) {
+        guard dashboardModel.remoteProfile.adapter == .siriRemote else {
+            // Ending a retained Siri session must still report a failed stop
+            // without offering to change the active remote's settings.
+            dashboardModel.postNotice("Siri Remote · " + message, level: .warning)
+            return
+        }
+        clearSiriVoiceNotice()
+        let action: ActionNotice.RecoveryAction = dashboardModel.voiceReady ? .connection : .siriMicrophone
+        siriVoiceNoticeID = dashboardModel.postNotice(
+            message, level: dashboardModel.siriMicrophoneAuthorizing || retryPress ? .information : .error,
+            recoveryAction: retryPress ? nil : action, source: .voiceConnection)
+    }
+
     private func configureInput() {
+        configureTouch()
+        siriVoice.onStatus = { [weak self] status in
+            guard let self else { return }
+            AudioDiagnostics.log("[RcHarness] Siri Remote microphone status=\(status.title)")
+            if !status.authorizing, status != .liveReady { self.discardSiriOutput() }
+            self.clearSiriVoiceNotice()
+            self.dashboardModel.setSiriMicrophoneStatus(status)
+        }
+        siriVoice.onFailure = { [weak self] message in
+            guard let self else { return }
+            self.showSiriMicrophoneIssue(message, retryPress: self.dashboardModel.siriMicrophoneStatus == .liveReady)
+        }
+        siriVoice.onStream = { [weak self] event in
+            guard let self, let model = self.dashboardModel else { return }
+            model.setup.observeVoice(event)
+            switch event {
+            case .started:
+                guard self.heldVoiceInput == .options, self.mode == .mapping,
+                      model.remoteProfile.adapter == .siriRemote else {
+                    self.siriVoice.cancel()
+                    return
+                }
+                self.clearSiriVoiceNotice()
+                model.setStreaming(true)
+                let accepted = self.voiceSession.beginSiriStream(mapping: self.mapping[.options]) { [weak self] in
+                    self?.siriVoice.cancel()
+                    self?.dashboardModel.postNotice("上一段语音仍在输出，本次录音已取消。请稍后重试。", level: .warning)
+                }
+                if !accepted {
+                    self.siriVoice.cancel()
+                    model.postNotice("语音会话忙，请稍后重试。", level: .warning)
+                }
+            case .ended:
+                self.voiceSession.release()
+                model.setStreaming(false)
+                self.voiceSession.handle(.ended)
+            case .cancelled:
+                model.setStreaming(false)
+                self.voiceSession.cancelSiriStream()
+            }
+        }
+        siriVoice.onSamples = { [weak self] samples in
+            self?.dashboardModel.observeSiriRemoteSamples(samples.count)
+            self?.voiceSession.append(samples)
+        }
+
         hid.onProfileConnectionsChange = { [weak self] ids in
             self?.dashboardModel?.setConnectedRemoteProfiles(ids)
+        }
+        hid.siriBattery.onChange = { [weak self] level in
+            self?.dashboardModel?.setSiriBatteryLevel(level)
         }
         hid.onSuppressionFailure = { [weak self] message in
             self?.dashboardModel?.postNotice(message, level: .error)
@@ -413,6 +625,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             guard let self else { return }
             self.dashboardModel?.setConnected(connected)
             if !connected {
+                self.cancelSiriCapture()
                 self.remoteMouse.reset()
                 self.applicationSwitcher.reset()
                 self.harnessSwitcher.model.reset(reason: "remote-disconnected")
@@ -421,13 +634,18 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.cancelMacros()
                 self.heldVoiceInput = nil
                 self.voiceStopInputs.removeAll()
-                self.voiceSession.cancel()
+                self.cancelVoiceSession()
                 self.voice.cancelActiveStream()
                 self.microphone.stop()
+            } else {
+                self.resumePausedSiriIfNeeded()
             }
             self.updateStatusItem()
         }
-        hid.onButtonInput = { [weak self] input, pressed in
+        hid.onButtonInput = { [weak self] input, pressed, source in
+            // A physical clickpad press also produces a touch, even when the
+            // button is routed to a normal mapping, a global action or a menu.
+            if pressed { self?.remoteMouse.cancelTap() }
             if self?.dashboardModel?.remoteProfile.supportsBLEVoice == true, Self.shouldRouteTapThroughRemoteVoice(
                 input: input,
                 voiceMode: self?.voice.voiceMode ?? .hold,
@@ -437,7 +655,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 return
             }
             self?.dashboardModel?.setInput(input, pressed: pressed)
-            self?.handle(input: input, pressed: pressed)
+            self?.handle(input: input, pressed: pressed, source: source)
         }
         hid.onButtonCancelled = { [weak self] input in
             guard let self else { return }
@@ -447,7 +665,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self.phrasePicker.model.cancel(input)
             if self.heldVoiceInput == input {
                 self.heldVoiceInput = nil
-                self.voiceSession.cancel()
+                self.cancelVoiceSession()
                 self.voice.cancelActiveStream()
             }
         }
@@ -497,7 +715,14 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
     }
 
-    private func handle(input: ControllerInput, pressed: Bool) {
+    private func handle(input: ControllerInput, pressed: Bool, source: SiriRemoteSource? = nil) {
+        // Release the physical key before a modal router can consume its up.
+        if !pressed, input == .options, heldVoiceInput == input, dashboardModel.remoteProfile.adapter == .siriRemote {
+            heldVoiceInput = nil
+            Self.releaseSiriKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
+                                harnessSwitcher: harnessSwitcher.model, stopRecording: siriVoice.release)
+            return
+        }
         if dashboardModel.setup.consumes(input, pressed: pressed) { return }
         let mouseReleased = !pressed && remoteMouse.release(input)
         if applicationSwitcher.handle(input, pressed: pressed) {
@@ -549,23 +774,50 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         guard !dashboardModel.microphoneOperationInProgress else { return }
         guard !voice.identityRejected else {
             heldVoiceInput = nil
-            voiceSession.cancel()
+            cancelVoiceSession()
             voice.cancelActiveStream()
             dashboardModel.postNotice(voice.status, level: .error, recoveryAction: .connection, source: .voiceConnection)
             return
         }
-        AudioDiagnostics.log("[RcHarness] voice button down=\(pressed) action=\(mapping[.options].action.rawValue) tap=\(dashboardModel.voiceFnTap) accessibility=\(AXIsProcessTrusted())")
+        let tap = dashboardModel.voiceMode == .tap
+        AudioDiagnostics.log("[RcHarness] voice button down=\(pressed) action=\(mapping[.options].action.rawValue) tap=\(tap) accessibility=\(AXIsProcessTrusted())")
         if pressed {
-            guard CGPreflightListenEventAccess(), AXIsProcessTrusted() else {
-                heldVoiceInput = nil
-                voiceSession.cancel()
-                voice.cancelActiveStream()
+            dashboardModel.refreshVoicePermissions()
+            guard dashboardModel.inputGranted, dashboardModel.accessibilityGranted else {
+                if dashboardModel.remoteProfile.adapter != .siriRemote {
+                    heldVoiceInput = nil
+                    cancelVoiceSession()
+                    voice.cancelActiveStream()
+                }
                 dashboardModel.showVoicePermissionNotice()
                 return
+            }
+            if dashboardModel.remoteProfile.adapter == .siriRemote {
+                guard !siriSuspended else { return }
+                guard dashboardModel.microphoneGranted else {
+                    dashboardModel.postNotice("请在「设置 → 权限」中允许麦克风访问。", level: .warning,
+                                              recoveryAction: .permissions, source: .voicePermissions)
+                    return
+                }
             }
             guard heldVoiceInput == nil else { return }
             heldVoiceInput = input
             dashboardModel.stopTestTone()
+            if dashboardModel.remoteProfile.adapter == .siriRemote {
+                guard !voiceSession.isQueueFull else {
+                    dashboardModel.postNotice("语音队列已满，本次未录音。请稍后重试。", level: .warning)
+                    return
+                }
+                // Capture conditions may have changed since the connection event.
+                resumePausedSiriIfNeeded()
+                if let message = dashboardModel.siriMicrophoneIssue(defaultInputUID: AudioDeviceCatalog.defaultInputUID()) {
+                    showSiriMicrophoneIssue(message)
+                    return
+                }
+                siriVoice.press(profile: dashboardModel.remoteProfile, source: source,
+                                gainDB: Float(dashboardModel.gain))
+                return
+            }
             voice.prepareForPress(requestMicrophone: false)
             voiceSession.press(mapping: mapping[.options], fnTap: false, toggle: dashboardModel.voiceMode == .tap,
                                endToggleWithStream: dashboardModel.voiceMode == .tap)
@@ -591,7 +843,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             gestures.cancel()
             cancelMacros()
             heldVoiceInput = nil
-            voiceSession.cancel()
+            cancelVoiceSession()
             voice.cancelActiveStream()
             applicationSwitcher.present(input: input)
         } else if button.action == .openPhrases {
@@ -605,7 +857,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 gestures.cancel()
                 cancelMacros()
                 heldVoiceInput = nil
-                voiceSession.cancel()
+                cancelVoiceSession()
                 voice.cancelActiveStream()
                 phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments,
                                   colorMode: dashboardModel.colorMode)
@@ -622,7 +874,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 gestures.cancel()
                 cancelMacros()
                 heldVoiceInput = nil
-                voiceSession.cancel()
+                cancelVoiceSession()
                 voice.cancelActiveStream()
             }
         } else if let target = button.action.harnessFocusTarget {
@@ -748,9 +1000,22 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         remoteMouse.reset()
         gestures.cancel()
         dashboardModel.mouseModeEnabled = enabled
+        configureTouch()
         statusMenu.item(withTag: 102)?.state = enabled ? .on : .off
         statusItem.button?.image = enabled ? mouseModeStatusIcon : regularStatusIcon
         updateStatusItem()
+    }
+
+    private func configureTouch() {
+        guard dashboardModel.mouseModeEnabled, dashboardModel.remoteProfile.adapter == .siriRemote else {
+            hid.onTouch = nil
+            return
+        }
+        hid.onTouch = { [weak self] frame in
+            guard let self, !self.applicationSwitcher.isPresented, !self.harnessSwitcher.model.isPresented,
+                  !self.phrasePicker.model.isPresented else { return }
+            self.remoteMouse.handleTouch(frame)
+        }
     }
 
     private func setOperationMode(_ newMode: ControllerOperationMode) {
@@ -766,13 +1031,18 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         cancelMacros()
         heldVoiceInput = nil
         voiceStopInputs.removeAll()
-        voiceSession.cancel()
+        cancelVoiceSession()
         mode = newMode
         gestures.setOperationMode(mode)
         voice.enabled = mode == .mapping
         hid.setOperationMode(mode)
         dashboardModel?.operationMode = mode
-        if mode == .native { microphone.stop() }
+        if mode == .native {
+            cancelSiriCapture()
+            microphone.stop()
+        } else {
+            resumePausedSiriIfNeeded()
+        }
         if let item = statusMenu.item(withTag: 100) {
             item.title = mode == .mapping ? "模式：映射" : "模式：原生"
         }
@@ -793,12 +1063,15 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel.microphoneOperationInProgress = true
         // Release the device before replacement and the coreaudiod restart.
         heldVoiceInput = nil
-        voiceSession.cancel()
+        cancelVoiceSession()
         voice.cancelActiveStream()
         dashboardModel.stopTestTone()
         microphone.stop()
         Task { @MainActor in
-            defer { dashboardModel.microphoneOperationInProgress = false }
+            defer {
+                dashboardModel.microphoneOperationInProgress = false
+                resumePausedSiriIfNeeded()
+            }
             do {
                 try await RemoteMicrophoneInstallation.install()
                 dashboardModel.refreshDevices()
@@ -834,7 +1107,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel.microphoneOperationInProgress = true
         // Release the HAL device before coreaudiod unloads it.
         heldVoiceInput = nil
-        voiceSession.cancel()
+        cancelVoiceSession()
         voice.cancelActiveStream()
         dashboardModel.stopTestTone()
         microphone.stop()
@@ -864,6 +1137,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         NSWorkspace.shared.open(url)
     }
 
+    @objc private func stopLiveDiagnostics() {
+        if siriVoice.pausedProfile != nil { siriVoice.endPausedLive() }
+        else if siriVoice.enabled { dashboardModel.onSiriMicrophoneDisable?() }
+    }
+
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func showExistingWindow(_ notification: Notification) { showWindow() }
@@ -878,6 +1156,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         harnessSwitcher.model.dismiss(reason: "dashboard-opened")
         phrasePicker.model.dismiss()
         if NSApp.currentEvent?.type == .rightMouseUp {
+            statusMenu.item(withTag: 103)?.isHidden = !siriVoice.enabled && siriVoice.pausedProfile == nil
             statusItem.menu = statusMenu
             statusItem.button?.performClick(nil)
             statusItem.menu = nil
@@ -904,6 +1183,28 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let directory = URL(fileURLWithPath: CommandLine.arguments[flag + 1], isDirectory: true)
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         dashboardModel.themeMode = CommandLine.arguments.contains("--dark") ? .dark : .light
+        if dashboardModel.remoteProfile.adapter == .siriRemote, CommandLine.arguments.contains("--siri-registered") {
+            let conflict = CommandLine.arguments.contains("--siri-conflict")
+            dashboardModel.siriService = SiriServiceRegistration(readState: { .enabled }, inspect: {
+                conflict ? .offeringClear(.init(.both)) : nil
+            }, recoveryPending: { false })
+            dashboardModel.refreshVoicePermissions(input: true, accessibility: true, microphone: true)
+            dashboardModel.setConnected(!CommandLine.arguments.contains("--disconnected"))
+        } else if CommandLine.arguments.contains("--siri-live") {
+            dashboardModel.refreshVoicePermissions(input: true, accessibility: true, microphone: true)
+            if CommandLine.arguments.contains("--siri-paused"),
+               let other = dashboardModel.availableRemoteProfiles.first(where: {
+                   $0.adapter == .siriRemote && $0.id != dashboardModel.remoteProfile.id
+               }) {
+                dashboardModel.setConnected(false)
+                dashboardModel.setConnectedRemoteProfiles([other.id])
+                dashboardModel.pausedSiriProfile = other
+            } else if dashboardModel.remoteProfile.adapter == .siriRemote {
+                dashboardModel.setConnected(!CommandLine.arguments.contains("--disconnected"))
+                dashboardModel.setSiriMicrophoneStatus(.liveReady)
+            }
+        }
+        if CommandLine.arguments.contains("--dictation") { dashboardModel.voiceTarget = .dictation }
         if let index = CommandLine.arguments.firstIndex(of: "--color-mode"),
            CommandLine.arguments.indices.contains(index + 1) {
             dashboardModel.colorMode = AppColorMode.resolve(CommandLine.arguments[index + 1])
@@ -1214,6 +1515,28 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                         }
                     }
                 }
+                if index < pages.count, pages[index] == .connection, CommandLine.arguments.contains("--mouse-mode") {
+                    // The mouse panel is below the fold on the connection page.
+                    if CommandLine.arguments.contains("--tap-to-click") {
+                        var settings = dashboardModel.mouseSettings
+                        settings.leftTap = .global
+                        settings.rightTap = .center
+                        dashboardModel.setMouseSettings(settings)
+                    }
+                    let panel = previewHost(rootView: MouseModePanel(model: dashboardModel)
+                        .padding(SettingsStyle.pagePadding)
+                        .frame(width: (windowController.window?.contentView?.bounds.width ?? 1120)
+                            - SettingsStyle.sidebarWidth - 1 - 224 - SettingsStyle.Spacing.groups)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .background(SettingsStyle.pageBackground))
+                    panel.frame.size = panel.fittingSize
+                    panel.layoutSubtreeIfNeeded()
+                    if let bitmap = panel.bitmapImageRepForCachingDisplay(in: panel.bounds) {
+                        panel.cacheDisplay(in: panel.bounds, to: bitmap)
+                        try? bitmap.representation(using: .png, properties: [:])?.write(
+                            to: directory.appendingPathComponent("mouse-mode-panel.png"))
+                    }
+                }
                 if index < pages.count, pages[index] == .about {
                     // The general preferences sit below the window's initial scroll position.
                     // Export the complete page as well so every preference can be inspected.
@@ -1259,9 +1582,14 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         preview.accessibilityGranted = true
         preview.microphoneGranted = true
         preview.isConnected = true
-        preview.voiceReady = true
-        preview.voiceStatus = "语音服务已连接"
+        if preview.remoteProfile.adapter == .siriRemote {
+            preview.setSiriMicrophoneStatus(.liveReady)
+        } else {
+            preview.voiceReady = true
+            preview.voiceStatus = "语音服务已连接"
+        }
         preview.microphoneInstalled = true
+        preview.microphoneComponentPresent = true
         preview.microphoneUpdateAvailable = false
         preview.outputUID = RemoteMicrophoneOutput.deviceUID
         preview.outputDevices = [RemoteAudioDevice(id: preview.outputUID, name: RemoteMicrophoneOutput.deviceName)]

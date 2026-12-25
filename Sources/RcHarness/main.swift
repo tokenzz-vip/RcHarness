@@ -1,6 +1,13 @@
 import AppKit
 import Darwin
 
+// The user-session owner has no windows, input hooks or application lock.
+// It starts only for explicit activation, never on a normal application launch.
+if CommandLine.arguments.dropFirst().elementsEqual(["--siri-live-session"]) {
+    MainActor.assumeIsolated { SiriSessionHost.run() }
+    exit(EXIT_FAILURE)
+}
+
 // The guard only manages HID mappings and stdin. Run it before creating
 // NSApplication so it never registers as a second Dock application.
 if CommandLine.arguments.contains("--restore-shortcut-keys") {

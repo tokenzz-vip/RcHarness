@@ -33,12 +33,13 @@ struct ActionNotice: Identifiable, Equatable {
     }
 
     enum RecoveryAction: Equatable {
-        case permissions, connection, configuration, macros, loginItems
+        case permissions, connection, siriMicrophone, configuration, macros, loginItems
 
         var title: String {
             switch self {
             case .permissions: "打开设置 → 权限"
             case .connection: "检查接收设备与麦克风组件"
+            case .siriMicrophone: "查看 Siri Remote 麦克风授权"
             case .configuration: "打开配置导入与导出"
             case .macros: "检查组合动作"
             case .loginItems: "打开系统登录项设置"

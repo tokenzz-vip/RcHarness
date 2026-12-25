@@ -14,7 +14,11 @@ final class RemoteDashboardModel: ObservableObject {
     let updates: AppUpdateModel
     let setup: SetupFlow
     @Published var page: SettingsPage = .mapping {
-        didSet { if page != oldValue { flushPendingWrites() } }
+        didSet {
+            guard page != oldValue else { return }
+            if oldValue == .connection { siriService.cancelInstallation() }
+            flushPendingWrites()
+        }
     }
     @Published private(set) var permissionsNavigationRequest: UUID?
     @Published private(set) var noticeNavigationRequest: ActionNotice.NavigationRequest?
@@ -26,6 +30,15 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var mouseModeEnabled = false
     @Published private(set) var mouseSettings = RemoteMouseSettings()
     @Published var voiceStatus = "遥控器麦克风未连接"
+    @Published private(set) var siriMicrophoneStatus = SiriMicrophoneStatus.disabled
+    @Published var pausedSiriProfile: RemoteProfile?
+    private var siriAudio: SiriAudioSettings
+    private var applyingAudioSettings = false
+    var canRestoreSiriAudio: Bool {
+        remoteProfile.adapter == .siriRemote && siriAudio.backup != nil && siriAudio.backup != siriAudio.current
+    }
+    lazy var siriService = SiriServiceRegistration()
+    var siriMicrophoneAuthorizing: Bool { siriMicrophoneStatus.authorizing }
     @Published var voiceReady = false {
         didSet { if oldValue && !voiceReady { setup.resetVoiceTest() } }
     }
@@ -46,10 +59,14 @@ final class RemoteDashboardModel: ObservableObject {
     // BLE may report the battery before HID connects or while HID is reconnecting.
     @Published private var reportedBatteryLevel: Float?
     var batteryLevel: Float? { isConnected ? reportedBatteryLevel : nil }
-    @Published var microphoneInstalled = RemoteMicrophoneOutput.installed
+    @Published var microphoneInstalled = false
     /// The HAL plug-in exists on disk (it may not be loaded until coreaudiod restarts).
-    @Published var microphoneComponentPresent = RemoteMicrophoneInstallation.isInstalledOnDisk
-    @Published var microphoneUpdateAvailable = RemoteMicrophoneInstallation.updateRequired
+    @Published var microphoneComponentPresent = false
+    @Published var microphoneUpdateAvailable = false
+    // The installed HAL plug-in is shared by all remote profiles.
+    var shouldSynchronizeMicrophoneOnLaunch: Bool {
+        microphoneComponentPresent && microphoneUpdateAvailable
+    }
     @Published var microphoneOperationInProgress = false
     @Published private(set) var globalButtons: GlobalButtonSettings {
         didSet {
@@ -134,7 +151,13 @@ final class RemoteDashboardModel: ObservableObject {
         didSet {
             if outputUID != oldValue { setup.resetVoiceTest() }
             stopTestTone()
-            defaults.set(outputUID, forKey: SettingsKeys.outputUID)
+            guard !applyingAudioSettings else { return }
+            if remoteProfile.adapter == .siriRemote {
+                siriAudio.current.outputUID = outputUID
+                siriAudio.persist(for: remoteProfile, defaults: defaults)
+            } else {
+                defaults.set(outputUID, forKey: SettingsKeys.outputUID)
+            }
             onAudioChange?()
         }
     }
@@ -148,7 +171,13 @@ final class RemoteDashboardModel: ObservableObject {
                 gain = normalized
                 return
             }
-            defaults.set(gain, forKey: SettingsKeys.gain)
+            guard !applyingAudioSettings else { return }
+            if remoteProfile.adapter == .siriRemote {
+                siriAudio.current.gain = gain
+                siriAudio.persist(for: remoteProfile, defaults: defaults)
+            } else {
+                defaults.set(gain, forKey: SettingsKeys.gain)
+            }
             onGainChange?(gain)
         }
     }
@@ -156,7 +185,7 @@ final class RemoteDashboardModel: ObservableObject {
     /// Disabling it leaves microphone capture to the target tool.
     @Published private var prefersRemoteMicrophone: Bool
     var useRemoteMicrophone: Bool {
-        get { remoteProfile.supportsBLEVoice && prefersRemoteMicrophone }
+        get { remoteProfile.adapter == .siriRemote || (remoteProfile.supportsBLEVoice && prefersRemoteMicrophone) }
         set {
             guard remoteProfile.supportsBLEVoice, newValue != prefersRemoteMicrophone else { return }
             prefersRemoteMicrophone = newValue
@@ -168,6 +197,14 @@ final class RemoteDashboardModel: ObservableObject {
         }
     }
     var voiceTapAvailable: Bool { remoteProfile.supportsVoiceTap || !useRemoteMicrophone }
+    var voiceTarget: VoiceKeyTarget {
+        get { globalButtons.voiceTarget }
+        set {
+            var settings = globalButtons
+            settings.voiceTarget = newValue
+            setGlobalButtons(settings)
+        }
+    }
     var voiceFnTap: Bool {
         get { remoteProfile.supportsVoiceTap && globalButtons.voiceFnTap }
         set {
@@ -211,17 +248,17 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var colorMode: AppColorMode {
         didSet { defaults.set(colorMode.rawValue, forKey: SettingsKeys.colorMode) }
     }
-    @Published private(set) var loginEnabled = SMAppService.mainApp.status == .enabled
-    @Published var inputGranted = CGPreflightListenEventAccess() {
+    @Published private(set) var loginEnabled = false
+    @Published var inputGranted = false {
         didSet { if !inputGranted { setup.resetVoiceTest() } }
     }
-    @Published var accessibilityGranted = AXIsProcessTrusted() {
+    @Published var accessibilityGranted = false {
         didSet { if !accessibilityGranted { setup.resetVoiceTest() } }
     }
-    @Published var microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized {
+    @Published var microphoneGranted = false {
         didSet { if !microphoneGranted { setup.resetVoiceTest() } }
     }
-    @Published var bluetoothGranted = CBManager.authorization == .allowedAlways {
+    @Published var bluetoothGranted = false {
         didSet { if !bluetoothGranted { setup.resetVoiceTest() } }
     }
 
@@ -250,6 +287,10 @@ final class RemoteDashboardModel: ObservableObject {
     var onSetMouseMode: ((Bool) -> Void)?
     var onAudioChange: (() -> Void)?
     var onGainChange: ((Double) -> Void)?
+    var onSiriMicrophoneDisable: (() -> Void)?
+    var onSiriLiveEnable: (() -> Void)?
+    var onSiriVoicePermissionLoss: (() -> Void)?
+    var onEndPausedSiriLive: (() -> Void)?
     var onVoiceTriggerChange: (() -> Void)?
     var onRemoteProfileChange: ((RemoteProfile) -> Void)?
     var onThemeModeChange: ((AppThemeMode) -> Void)?
@@ -283,10 +324,11 @@ final class RemoteDashboardModel: ObservableObject {
         usageStore = UsageStore(defaults: defaults)
         harnesses = reader.load([HarnessConfiguration].self, SettingsKeys.Stored.harnesses) ?? HarnessConfiguration.defaults
         selectedHarnessID = defaults.string(forKey: SettingsKeys.selectedHarnessID)
-        let savedGain = defaults.double(forKey: SettingsKeys.gain)
-        gain = savedGain.isFinite ? min(24, max(0, savedGain)) : 0
+        let audio = SiriAudioSettings.load(for: remoteProfile, defaults: defaults)
+        siriAudio = audio
+        gain = audio.current.gain
         prefersRemoteMicrophone = defaults.object(forKey: SettingsKeys.useRemoteMicrophone) as? Bool ?? true
-        outputUID = defaults.string(forKey: SettingsKeys.outputUID) ?? RemoteMicrophoneOutput.deviceUID
+        outputUID = audio.current.outputUID
         showDockIcon = defaults.object(forKey: SettingsKeys.showDockIcon) as? Bool ?? true
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
         openAtLaunch = defaults.object(forKey: SettingsKeys.openAtLaunch) as? Bool ?? true
@@ -294,6 +336,7 @@ final class RemoteDashboardModel: ObservableObject {
         colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
+        if remoteProfile.adapter == .siriRemote { voiceStatus = "遥控器麦克风未启用" }
         defaults.set(prefersRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
         let hasSavedConfiguration = reader.contains(SettingsKeys.Stored.harnesses)
@@ -308,8 +351,8 @@ final class RemoteDashboardModel: ObservableObject {
                 ?? defaults.integer(forKey: SettingsKeys.macroPresetsVersion)
             initializeDefaultMacros(version: version)
             initializeDefaultPhrases()
-            remoteKeyConfigurations = reader.load([String: RemoteKeyConfiguration].self,
-                                                  SettingsKeys.Stored.remoteKeyConfigurations)?.mapValues { $0.normalized() } ?? [:]
+            let saved = reader.load([String: RemoteKeyConfiguration].self, SettingsKeys.Stored.remoteKeyConfigurations)
+            remoteKeyConfigurations = RemoteKeyConfiguration.normalized(saved ?? [:])
             let remoteConfiguration = remoteKeyConfigurations[remoteProfile.id]
             if remoteConfiguration != nil || !remoteKeyConfigurations.isEmpty {
                 restoreRemoteKeyConfiguration(remoteConfiguration)
@@ -331,7 +374,13 @@ final class RemoteDashboardModel: ObservableObject {
             settingsWrites.save(macros, SettingsKeys.Stored.macros)
         }
         configurationRecoveryDate = SettingsStorage.configurationRecovery(defaults: defaults)?.date
-        refreshDevices()
+    }
+
+    /// Only the live dashboard reads host permissions and tracks CoreAudio changes.
+    /// Previews and isolated settings models supply their own state.
+    func startMonitoringSystemState() {
+        guard deviceObserver == nil else { return }
+        refreshPermissions()
         deviceObserver = NotificationCenter.default.addObserver(
             forName: .rcHarnessAudioDevicesChanged, object: nil, queue: .main
         ) { [weak self] _ in MainActor.assumeIsolated { self?.refreshDevices() } }
@@ -351,6 +400,10 @@ final class RemoteDashboardModel: ObservableObject {
     func setConnected(_ connected: Bool) {
         isConnected = connected
         if !connected {
+            if remoteProfile.adapter == .siriRemote {
+                siriService.cancelInstallation()
+                reportedBatteryLevel = nil
+            }
             live.pressedInputs.removeAll()
             setStreaming(false)
         }
@@ -368,17 +421,27 @@ final class RemoteDashboardModel: ObservableObject {
     func selectRemoteProfile(_ id: String) {
         guard let profile = availableRemoteProfiles.first(where: { $0.id == id }),
               profile.id != remoteProfile.id else { return }
+        let switchingAudio = remoteProfile.adapter == .siriRemote || profile.adapter == .siriRemote
+        if remoteProfile.adapter == .siriRemote {
+            siriService.reset()
+            if siriAudio.active { finishSiriAudio(restore: siriMicrophoneAuthorizing) }
+        }
         setup.resetEvidence()
         cancelConfigurationImport()
         stopTestTone()
         editorVisible = false
         setConnected(false)
-        setVoice(status: "遥控器麦克风未连接", ready: false, battery: nil)
+        siriMicrophoneStatus = .disabled
+        setVoice(status: profile.adapter == .siriRemote ? "遥控器麦克风未启用" : "遥控器麦克风未连接", ready: false, battery: nil)
         voiceDiagnostics = ""
         settingsWrites.batch {
             persistRemoteKeyConfiguration()
             isRestoringRemoteConfiguration = true
             remoteProfile = profile
+            if switchingAudio {
+                siriAudio = SiriAudioSettings.load(for: profile, defaults: defaults)
+                applySiriAudio()
+            }
             setup.usesRemoteMicrophone = useRemoteMicrophone
             restoreRemoteKeyConfiguration(remoteKeyConfigurations[profile.id])
             normalizeProfiles(migrateLegacy: false, defaultMapping: .defaults(for: profile, macros: macros))
@@ -405,11 +468,75 @@ final class RemoteDashboardModel: ObservableObject {
             live.pressedInputs.remove(input)
         }
     }
+    private func applySiriAudio() {
+        applyingAudioSettings = true
+        defer { applyingAudioSettings = false }
+        if outputUID != siriAudio.current.outputUID { outputUID = siriAudio.current.outputUID }
+        if gain != siriAudio.current.gain { gain = siriAudio.current.gain }
+    }
+
+    private func finishSiriAudio(restore: Bool) {
+        if restore {
+            siriAudio.restore()
+            applySiriAudio()
+        } else {
+            siriAudio.commit()
+        }
+        siriAudio.persist(for: remoteProfile, defaults: defaults)
+    }
+
+    func restoreSiriAudio() {
+        guard canRestoreSiriAudio, !siriMicrophoneAuthorizing, !voiceReady, !siriService.clearing else { return }
+        objectWillChange.send()
+        finishSiriAudio(restore: true)
+    }
+
+    func removeSiriService() {
+        guard remoteProfile.adapter == .siriRemote else { return }
+        siriService.cancel()
+        if siriMicrophoneAuthorizing || voiceReady { onSiriMicrophoneDisable?() }
+        guard !siriMicrophoneAuthorizing, !voiceReady else { return }
+        siriService.changeRegistration(for: remoteProfile, install: false)
+    }
+
+    func setSiriMicrophoneStatus(_ status: SiriMicrophoneStatus) {
+        guard remoteProfile.adapter == .siriRemote else { return }
+        switch status {
+        case .checking, .liveReady:
+            siriAudio.begin()
+            siriAudio.persist(for: remoteProfile, defaults: defaults)
+        case .disabled:
+            if siriAudio.active { finishSiriAudio(restore: siriMicrophoneAuthorizing) }
+        case .needsConfirmation, .authorizationFailed, .audioFailed, .cancelled:
+            if siriMicrophoneAuthorizing || siriMicrophoneStatus == .liveReady {
+                siriService.waitForLiveRestore(ifPending: true)
+            }
+            if siriAudio.active { finishSiriAudio(restore: true) }
+        default: break
+        }
+        siriMicrophoneStatus = status
+        setVoiceStatus(status.detail, ready: status == .liveReady)
+    }
+
+    func setSiriBatteryLevel(_ level: Float?) {
+        guard remoteProfile.adapter == .siriRemote, isConnected, reportedBatteryLevel != level else { return }
+        reportedBatteryLevel = level
+    }
+
     func setVoice(status: String, ready: Bool, battery: Float?) {
+        setVoiceStatus(status, ready: ready)
+        if reportedBatteryLevel != battery { reportedBatteryLevel = battery }
+    }
+
+    private func setVoiceStatus(_ status: String, ready: Bool) {
         if voiceStatus != status { voiceStatus = status }
         if voiceReady != ready { voiceReady = ready }
         if ready { resolveNotices(from: .voiceConnection) }
-        if reportedBatteryLevel != battery { reportedBatteryLevel = battery }
+    }
+    func observeSiriRemoteSamples(_ count: Int) {
+        guard remoteProfile.adapter == .siriRemote, count > 0 else { return }
+        resolveNotices(from: .voiceConnection)
+        setup.observeSamples(count)
     }
     func setStreaming(_ active: Bool) {
         if active, !isStreaming { voiceStartedAt = monotonicTime() }
@@ -423,13 +550,16 @@ final class RemoteDashboardModel: ObservableObject {
         if isStreaming || microphoneOperationInProgress { return true }
         return audioOutputState == .preparing || audioOutputState == .streaming || audioOutputState == .draining
     }
+    var selectedOutputAvailable: Bool {
+        outputDevices.contains { $0.id == outputUID }
+    }
     var audioOutputDescription: String {
         switch audioOutputState {
         case .preparing: "正在准备音频设备"
         case .streaming: "正在传输语音"
         case .draining: "正在输出尾音"
         case .failed: "输出失败"
-        case .idle: outputDevices.contains(where: { $0.id == outputUID }) ? "设备可用" : "等待音频设备"
+        case .idle: selectedOutputAvailable ? "设备可用" : "等待音频设备"
         }
     }
     var effectiveMapping: RemoteMapping { globalButtons.applying(to: mapping, profile: remoteProfile, voiceTapAvailable: voiceTapAvailable) }
@@ -540,6 +670,7 @@ final class RemoteDashboardModel: ObservableObject {
         settingsWrites.batch {
             if draft.input == .options {
                 var settings = globalButtons
+                if draft.voiceTarget != draft.originalVoiceTarget { settings.voiceTarget = draft.voiceTarget }
                 if draft.voiceMode != draft.originalVoiceMode { settings.voiceMode = draft.voiceMode }
                 if draft.voiceHoldShortcut != draft.originalVoiceHoldShortcut {
                     settings.voice = ButtonMapping(action: .recordedShortcut, shortcut: draft.voiceHoldShortcut)
@@ -1111,9 +1242,9 @@ final class RemoteDashboardModel: ObservableObject {
     func performNoticeRecovery(_ action: ActionNotice.RecoveryAction) {
         switch action {
         case .permissions: openPermissions()
-        case .connection:
+        case .connection, .siriMicrophone:
             page = .connection
-            noticeNavigationRequest = ActionNotice.NavigationRequest(action: action)
+            noticeNavigationRequest = ActionNotice.NavigationRequest(action: .connection)
         case .configuration:
             page = .about
             noticeNavigationRequest = ActionNotice.NavigationRequest(action: action)
@@ -1129,7 +1260,7 @@ final class RemoteDashboardModel: ObservableObject {
 
     func installMicrophone() { onInstallMicrophone?() }
     func uninstallMicrophone() { onUninstallMicrophone?() }
-    func rescan() { postNotice("正在重新连接遥控器…", level: .information); onRescan?() }
+    func rescan() { postNotice("正在重新连接遥控器", level: .information); onRescan?() }
     func toggleMode() { onToggleMode?() }
     func refreshDevices(forceReload: Bool = false) {
         let devices = (forceReload ? AudioDeviceCatalog.shared.reload() : AudioDeviceCatalog.shared.devices())
@@ -1142,10 +1273,20 @@ final class RemoteDashboardModel: ObservableObject {
         microphoneUpdateAvailable = RemoteMicrophoneInstallation.updateRequired
         if !microphoneUpdateAvailable { resolveNotices(from: .microphoneUpdate) }
     }
+    func refreshVoicePermissions(input: Bool = CGPreflightListenEventAccess(),
+                                 accessibility: Bool = AXIsProcessTrusted(),
+                                 microphone: Bool = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized) {
+        let wasReady = inputGranted && accessibilityGranted && microphoneGranted
+        if inputGranted != input { inputGranted = input }
+        if accessibilityGranted != accessibility { accessibilityGranted = accessibility }
+        if microphoneGranted != microphone { microphoneGranted = microphone }
+        if remoteProfile.adapter == .siriRemote, wasReady, !input || !accessibility || !microphone {
+            onSiriVoicePermissionLoss?()
+        }
+    }
+
     func refreshPermissions() {
-        inputGranted = CGPreflightListenEventAccess()
-        accessibilityGranted = AXIsProcessTrusted()
-        microphoneGranted = AVCaptureDevice.authorizationStatus(for: .audio) == .authorized
+        refreshVoicePermissions()
         bluetoothGranted = CBManager.authorization == .allowedAlways
         loginEnabled = SMAppService.mainApp.status == .enabled
         if inputGranted && accessibilityGranted { resolveNotices(from: .voicePermissions) }
@@ -1220,7 +1361,22 @@ final class RemoteDashboardModel: ObservableObject {
         postNotice("诊断信息已复制", level: .success)
     }
     var diagnosticsText: String {
-        "RcHarness \(AppInfo.version) (\(AppInfo.build))\nRemoteModel=\(remoteProfile.model)\nValidation=\(remoteProfile.validation.rawValue)\nBluetooth=\(bluetoothGranted)\nInputMonitoring=\(inputGranted)\nAccessibility=\(accessibilityGranted)\nMicrophone=\(microphoneGranted)\nRemoteConnected=\(isConnected)\nVoiceReady=\(voiceReady)\nUseRemoteMicrophone=\(useRemoteMicrophone)\nOutputUID=\(outputUID)\nAudioOutput=\(audioOutputState)\nMicrophoneComponent=\(microphoneInstalled)\(microphoneUpdateAvailable ? " (update available)" : "")\n\(voiceDiagnostics)"
+        [
+            "RcHarness \(AppInfo.version) (\(AppInfo.build))",
+            "RemoteModel=\(remoteProfile.model)",
+            remoteProfile.validation.map { "Validation=\($0.rawValue)" },
+            "Bluetooth=\(bluetoothGranted)",
+            "InputMonitoring=\(inputGranted)",
+            "Accessibility=\(accessibilityGranted)",
+            "Microphone=\(microphoneGranted)",
+            "RemoteConnected=\(isConnected)",
+            "VoiceReady=\(voiceReady)",
+            "UseRemoteMicrophone=\(useRemoteMicrophone)",
+            "OutputUID=\(outputUID)",
+            "AudioOutput=\(audioOutputState)",
+            "MicrophoneComponent=\(microphoneInstalled)\(microphoneUpdateAvailable ? " (update available)" : "")",
+            voiceDiagnostics
+        ].compactMap { $0 }.joined(separator: "\n")
     }
     func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
 }

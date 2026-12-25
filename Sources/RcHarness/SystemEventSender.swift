@@ -91,6 +91,14 @@ final class SystemEventSender {
         self.desktopController = desktopController
     }
 
+    func sendVoiceTrigger(_ mapping: ButtonMapping, pressed: Bool) {
+        if mapping == .siriLauncher {
+            send(mapping, pressed: pressed)
+        } else if let shortcut = mapping.shortcutForVoice {
+            sendShortcut(shortcut, pressed: pressed)
+        }
+    }
+
     func send(_ mapping: ButtonMapping, pressed: Bool) {
         switch mapping.action {
         case .enter: heldKey(VirtualKey.returnKey, flags: [], pressed: pressed)

@@ -31,6 +31,13 @@ swift build --package-path "${ROOT}" --arch "${ARCH}" -c "${CONFIGURATION}"
 BIN="$(swift build --package-path "${ROOT}" --show-bin-path --arch "${ARCH}" -c "${CONFIGURATION}")/RcHarness"
 mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/PlugIns" "${APP}/Contents/Resources"
 cp "${BIN}" "${APP}/Contents/MacOS/RcHarness"
+SERVICE_ID=vip.tokenzz.rcharness.siri-mic
+SERVICE_BIN="${APP}/Contents/MacOS/SiriRemoteMicService"
+mkdir -p "${APP}/Contents/Library/LaunchDaemons"
+cp "$(dirname "${BIN}")/SiriRemoteMicService" "${SERVICE_BIN}"
+cp "${ROOT}/Sources/SiriRemoteMicService/${SERVICE_ID}.plist" "${APP}/Contents/Library/LaunchDaemons/"
+"${ROOT}/scripts/sign_macos_code.sh" "${SERVICE_BIN}" "${SERVICE_ID}" "${SIGNING_MODE}"
+/usr/bin/codesign --verify --strict "${SERVICE_BIN}"
 cp "${ROOT}/Sources/RcHarness/Info.plist" "${APP}/Contents/Info.plist"
 # Each architecture follows its own update feed after installation.
 /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/tokenzz-vip/RcHarness/releases/latest/download/appcast-${ARCH}.xml" "${APP}/Contents/Info.plist"

@@ -9,9 +9,23 @@ enum RemoteVoiceStreamEvent { case started, ended, cancelled }
 // Launching it from Instruments can have a different recording authorization.
 if CommandLine.arguments.contains("--wait-for-profiler") { pump(10) }
 
-guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized,
-      RemoteMicrophoneOutput.installed else {
-    print("SKIP: authorized microphone and installed loopback required")
+guard AVCaptureDevice.authorizationStatus(for: .audio) == .authorized else {
+    FileHandle.standardError.write(Data("SKIP: microphone access not granted\n".utf8))
+    exit(2)
+}
+
+// The first main-thread lookup intentionally returns an empty snapshot.
+// Complete a background enumeration before evaluating the CLI prerequisite.
+let catalogReady = DispatchGroup()
+DispatchQueue.global(qos: .userInitiated).async(group: catalogReady) {
+    _ = AudioDeviceCatalog.shared.devices()
+}
+guard catalogReady.wait(timeout: .now() + 10) == .success else {
+    FileHandle.standardError.write(Data("FAIL: Core Audio device enumeration timed out\n".utf8))
+    exit(1)
+}
+guard RemoteMicrophoneOutput.installed else {
+    FileHandle.standardError.write(Data("SKIP: RcHarness loopback device unavailable\n".utf8))
     exit(2)
 }
 

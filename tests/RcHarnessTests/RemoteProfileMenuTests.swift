@@ -4,6 +4,22 @@ import XCTest
 
 @MainActor
 final class RemoteProfileMenuTests: XCTestCase {
+    func testRemovalWinsOverStaleSnapshotWithoutDroppingOtherInterfaces() {
+        let old = 1, replacement = 2, other = 3
+        let profile = RemoteProfiles.siriRemote3
+        let third = RemoteHIDPresence.Device(vendorID: profile.vendorID, productID: profile.productID, physicalID: "a")
+        let fourth = RemoteHIDPresence.Device(vendorID: RemoteProfiles.siriRemote4.vendorID,
+                                              productID: RemoteProfiles.siriRemote4.productID, physicalID: "b")
+        let snapshot: Set<Int> = [old, other]
+        let remaining = RemoteHIDPresence.currentDevices(in: snapshot, excluding: old)
+        let devices = remaining.map { $0 == other ? fourth : third }
+        XCTAssertEqual(RemoteHIDPresence.connectedProfiles(devices: devices, profiles: RemoteProfiles.all,
+                                                            confirmedModelNumber: nil), [RemoteProfiles.siriRemote4.id])
+        XCTAssertTrue(RemoteHIDPresence.currentDevices(in: [old], excluding: old).isEmpty)
+        XCTAssertEqual(RemoteHIDPresence.currentDevices(in: [old, replacement, other], excluding: old), [replacement, other])
+        XCTAssertEqual(RemoteHIDPresence.currentDevices(in: snapshot, excluding: nil), snapshot)
+    }
+
     func testPresenceDistinguishesBothXiaomiModelsAndInactiveChromecast() {
         let remote2 = RemoteProfiles.xiaomiRC001
         let pro = RemoteProfiles.xiaomiRC003
@@ -77,7 +93,8 @@ final class RemoteProfileMenuTests: XCTestCase {
             XCTAssertEqual(item.representedObject as? String, profile.id)
             XCTAssertEqual(item.toolTip, connected ? "已连接" : "未连接")
             let title = try XCTUnwrap(item.attributedTitle)
-            XCTAssertTrue(title.string.hasSuffix("\t●"))
+            XCTAssertEqual(title.string, profile.shortName + "\t●")
+            XCTAssertEqual(item.accessibilityLabel(), profile.shortName + "，" + (connected ? "已连接" : "未连接"))
             XCTAssertEqual(title.attribute(.foregroundColor, at: title.length - 1, effectiveRange: nil) as? NSColor,
                            connected ? connectedColor : .systemGray)
         }

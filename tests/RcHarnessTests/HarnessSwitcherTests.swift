@@ -5,6 +5,33 @@ import XCTest
 
 @MainActor
 final class HarnessSwitcherTests: XCTestCase {
+    func testSiriReleaseBeforeOpeningPanelsDoesNotSwallowTheNextPress() {
+        let clock = TestClock()
+        let applications = ApplicationSwitcherController(schedule: clock.schedule) { _, _ in }
+        let phrases = PhrasePickerModel(schedule: clock.schedule)
+        let harnesses = HarnessSwitcherModel(schedule: clock.schedule)
+        func pressSiri() {
+            XCTAssertFalse(applications.handle(.options, pressed: true))
+            XCTAssertFalse(phrases.handle(.options, pressed: true))
+            XCTAssertFalse(harnesses.handle(.options, pressed: true))
+        }
+
+        pressSiri()
+        var stops = 0
+        RcHarnessApp.releaseSiriKey(applicationSwitcher: applications, phrasePicker: phrases,
+                                    harnessSwitcher: harnesses) { stops += 1 }
+        XCTAssertEqual(stops, 1)
+        harnesses.handle(.power, pressed: true)
+        harnesses.handle(.power, pressed: false)
+        harnesses.present(items: items, frontmostProcessID: nil, triggerInput: .power)
+        harnesses.dismiss()
+        phrases.present(phrases: [], assignments: PhraseAssignments())
+        phrases.dismiss()
+        applications.present(input: .playPause)
+        applications.confirm()
+        pressSiri()
+    }
+
     func testControllerRepeatedlyPresentsAVisiblePanelFromTheBackground() throws {
         try checkControllerPresentation()
     }

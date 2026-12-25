@@ -62,6 +62,64 @@ final class RemoteMouseTests: XCTestCase {
         XCTAssertEqual(events.last?.1, CGPoint(x: 115, y: 95))
     }
 
+    func testTouchMovesRelativelyAtCurrentSpeedAndReanchorsAfterLiftOrReset() {
+        var events: [CGEvent] = []
+        var cursor = CGPoint(x: 400, y: 400)
+        let sender = SystemEventSender(cursorLocation: { cursor }, postEvent: { event in
+            events.append(event)
+            cursor = event.location
+        })
+        var speed = 20
+        let mouse = RemoteMouseController(sender: sender, speed: { speed })
+
+        mouse.touch(.zero)
+        mouse.touch(nil)
+        mouse.touch(CGPoint(x: 0.5, y: 0.5))
+        XCTAssertTrue(events.isEmpty)
+        mouse.touch(CGPoint(x: 0.75, y: 0.75))
+        speed = 10
+        mouse.touch(CGPoint(x: 0.5, y: 0.25))
+        mouse.reset()
+        mouse.touch(.zero)
+        mouse.touch(CGPoint(x: CGFloat.nan, y: 0))
+        mouse.touch(CGPoint(x: 1, y: 1))
+
+        XCTAssertEqual(events.map(\.type), [.mouseMoved, .mouseMoved])
+        XCTAssertEqual(events.map(\.location), [CGPoint(x: 550, y: 250), CGPoint(x: 475, y: 400)])
+    }
+
+    func testTouchRejectsClickJitterButAccumulatesSlowDragsUntilConfirmIsReleased() {
+        var events: [CGEvent] = []
+        let sender = SystemEventSender(cursorLocation: { .zero }, postEvent: { events.append($0) })
+        let mouse = RemoteMouseController(sender: sender, speed: { 25 })
+        mouse.touch(CGPoint(x: 0.5, y: 0.5))
+        XCTAssertTrue(mouse.press(.buttonA, settings: RemoteMouseSettings(), mapping: .defaults))
+        mouse.touch(CGPoint(x: 0.502, y: 0.5))
+        mouse.touch(CGPoint(x: 0.504, y: 0.5))
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown])
+        mouse.touch(CGPoint(x: 0.508, y: 0.5))
+        mouse.touch(nil)
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseDragged])
+        XCTAssertEqual(events.last?.location.x ?? 0, 6, accuracy: 0.001)
+        XCTAssertTrue(mouse.release(.buttonA))
+        XCTAssertEqual(events.map(\.type), [.leftMouseDown, .leftMouseDragged, .leftMouseUp])
+    }
+
+    func testHeldDirectionTakesPriorityOverTouchAndReleaseStartsAFreshStroke() {
+        let clock = TestClock()
+        var events: [CGPoint] = []
+        let sender = SystemEventSender(cursorLocation: { .zero }, postEvent: { events.append($0.location) })
+        let mouse = RemoteMouseController(sender: sender, speed: { 20 }, schedule: clock.schedule)
+        mouse.touch(.zero)
+        XCTAssertTrue(mouse.press(.dpadRight, settings: RemoteMouseSettings(), mapping: .defaults))
+        mouse.touch(CGPoint(x: 0.5, y: 0.5))
+        clock.advance(0.02)
+        XCTAssertTrue(mouse.release(.dpadRight))
+        mouse.touch(CGPoint(x: 0.75, y: 0.75))
+        mouse.touch(CGPoint(x: 0.75, y: 0.5))
+        XCTAssertEqual(events, [CGPoint(x: 10, y: 0), CGPoint(x: 10, y: 0), CGPoint(x: 0, y: 150)])
+    }
+
     func testChangingClickBindingsWhileHeldReleasesTheOriginalButton() {
         var events: [CGEventType] = []
         let sender = SystemEventSender(cursorLocation: { .zero }, postEvent: { events.append($0.type) })

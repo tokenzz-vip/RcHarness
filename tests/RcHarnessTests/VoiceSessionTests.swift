@@ -7,6 +7,229 @@ import XCTest
 final class VoiceSessionTests: XCTestCase {
     private let fn = ButtonMapping(action: .fn)
 
+    func testSiriRemoteOpensSiriOnceOrHoldsDictationShortcutThroughDrain() {
+        let clock = TestClock()
+        var apps: [URL] = []
+        var keys: [CGEvent] = []
+        let sender = SystemEventSender(postEvent: { keys.append($0) }, openApplication: { apps.append($0) })
+        let output = VoiceOutput()
+        let session = RemoteVoiceSessionController(output: output, schedule: clock.schedule, logger: { _ in },
+                                                   sendKey: sender.sendVoiceTrigger)
+        let profile = RemoteProfiles.siriRemote3
+        var settings = GlobalButtonSettings.defaults(for: profile)
+        settings.voiceMode = .tap
+        for target in [VoiceKeyTarget.siri, .dictation] {
+            settings.voiceTarget = target
+            let mapping = settings.applying(to: .defaults, profile: profile)[.options]
+            XCTAssertTrue(session.beginSiriStream(mapping: mapping))
+            session.append([1, 2])
+            clock.advance(0.15)
+            session.release()
+            session.handle(.ended)
+            XCTAssertEqual(keys.count, target == .siri ? 0 : 1)
+            XCTAssertFalse(session.finishToggle())
+            output.completeDrain()
+            clock.advance(0.15)
+            XCTAssertEqual(keys.count, target == .siri ? 0 : 2)
+            XCTAssertTrue(session.isIdle)
+        }
+        XCTAssertEqual(apps.map(\.path), ["/System/Applications/Siri.app"])
+        XCTAssertEqual(output.packets, [[1, 2], [1, 2]])
+    }
+
+    func testSiriRemoteCapturesDuringDrainAndHoldsNextShortcutAfterOutput() {
+        let h = VoiceHarness()
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+        h.controller.append([1])
+        h.controller.release()
+        h.controller.handle(.ended)
+        let stale = h.output.releases.first
+        let hold = ButtonMapping(action: .rightCommand)
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: hold))
+        XCTAssertFalse(h.controller.beginSiriStream(mapping: hold))
+        let speech = Array(repeating: Int16(2), count: PCMBacklog.voiceLimit)
+        h.controller.append([9])
+        h.controller.append(speech)
+        XCTAssertEqual(h.output.packets, [[1]])
+        XCTAssertEqual(h.output.begins, 1)
+        h.output.completeDrain()
+        XCTAssertEqual(h.edges, [true, false, true])
+        XCTAssertEqual(h.output.begins, 2)
+        XCTAssertEqual(h.output.packets, [[1], [9], speech])
+        h.controller.append([3])
+        h.controller.release()
+        h.controller.handle(.ended)
+        stale?()
+        XCTAssertEqual(h.edges, [true, false, true])
+        h.output.completeDrain()
+        XCTAssertEqual(h.keys.map { $0.0 }, [.fn, .fn, .rightCommand, .rightCommand])
+        XCTAssertEqual(h.edges.last, false)
+        XCTAssertEqual(h.output.packets.last, [3])
+        XCTAssertEqual(h.output.ends, 2)
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testSiriRemoteQueueBoundsAndReplaysReleasedPressesInOrder() {
+        let h = VoiceHarness()
+        for sample in [Int16(1), 2, 3] {
+            XCTAssertFalse(h.controller.isQueueFull)
+            XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+            h.controller.append([sample])
+            h.controller.release()
+            h.controller.handle(.ended)
+        }
+        XCTAssertTrue(h.controller.isQueueFull)
+        XCTAssertFalse(h.controller.beginSiriStream(mapping: fn))
+        h.controller.append([99])
+        XCTAssertEqual(h.output.packets, [[1]])
+        h.output.completeDrain()
+        XCTAssertFalse(h.controller.isQueueFull)
+        XCTAssertEqual(h.output.packets, [[1], [2]])
+        h.output.completeDrain()
+        h.output.completeDrain()
+        XCTAssertEqual(h.output.packets, [[1], [2], [3]])
+        XCTAssertEqual(h.output.begins, 3)
+        XCTAssertEqual(h.output.ends, 3)
+        XCTAssertEqual(h.edges, [true, false, true, false, true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testSiriRemoteQueueOverflowDiscardsWholeCommandAndKeepsPreviousTail() {
+        let h = VoiceHarness()
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+        h.controller.append([1])
+        h.controller.release()
+        h.controller.handle(.ended)
+        var overflows = 0
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: fn) {
+            overflows += 1
+            h.controller.cancelSiriStream()
+        })
+        h.controller.append(Array(repeating: 2, count: PCMBacklog.startupVoiceLimit))
+        XCTAssertEqual(overflows, 0)
+        h.controller.append([3])
+        h.controller.append([4])
+        XCTAssertEqual(overflows, 1)
+        XCTAssertEqual(h.edges, [true])
+        h.output.completeDrain()
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(h.output.packets, [[1]])
+        XCTAssertEqual(h.output.begins, 1)
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testSiriRemoteSwitchCancelsQueuedAudioAndFinishesOnlyTheActiveShortcut() {
+        let h = VoiceHarness()
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+        h.controller.append([1])
+        h.controller.release()
+        h.controller.handle(.ended)
+        let hold = ButtonMapping(action: .leftOption)
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: hold))
+        h.controller.append([2])
+        h.controller.cancelSiriStream()
+        var switched = false
+        h.controller.cancel { switched = true }
+        XCTAssertTrue(switched)
+        XCTAssertTrue(h.controller.isIdle)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(h.output.begins, 1)
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: hold))
+        h.controller.append([3])
+        h.controller.release()
+        h.controller.handle(.ended)
+        h.output.completeDrain()
+        XCTAssertEqual(h.output.packets, [[1], [3]])
+        XCTAssertEqual(h.edges.suffix(2), [true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testStoppingSiriDuringDrainDiscardsReleasedSpeechAndIgnoresLateCallbacks() {
+        let h = VoiceHarness()
+        for sample in [Int16(1), 2] {
+            XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+            h.controller.append([sample])
+            h.controller.release()
+            h.controller.handle(.ended)
+        }
+        let staleDrain = h.output.releases.first
+        XCTAssertNotNil(staleDrain)
+        // The third press is still held when the live session is revoked.
+        var held: ControllerInput? = .options
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: fn))
+        h.controller.append([3])
+        h.controller.cancelSiriStream()
+        XCTAssertEqual(h.edges, [true])
+        RcHarnessApp.discardSiriOutput(for: RemoteProfiles.siriRemote3, session: h.controller) { held = nil }
+        XCTAssertNil(held)
+        XCTAssertTrue(h.controller.isIdle)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(h.output.packets, [[1]])
+
+        h.controller.release()
+        h.controller.handle(.ended)
+        XCTAssertTrue(h.controller.beginSiriStream(mapping: ButtonMapping(action: .leftOption)))
+        h.controller.append([4])
+        staleDrain?()
+        XCTAssertEqual(h.edges, [true, false, true])
+        h.controller.release()
+        h.controller.handle(.ended)
+        h.output.completeDrain()
+        XCTAssertEqual(h.keys.map { $0.0 }, [.fn, .fn, .leftOption, .leftOption])
+        XCTAssertEqual(h.edges, [true, false, true, false])
+        XCTAssertEqual(h.output.packets, [[1], [4]])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testSiriInputLossClearsHoldBeforeAnyAudioArrives() {
+        let h = VoiceHarness()
+        var held: ControllerInput? = .options
+        RcHarnessApp.discardSiriOutput(for: RemoteProfiles.siriRemote3, session: h.controller) { held = nil }
+        XCTAssertNil(held)
+        XCTAssertTrue(h.keys.isEmpty)
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testPermissionRefreshCancelsSiriOncePerLossAndDoesNotAffectAnotherRemote() {
+        let suite = "RcHarness.VoiceSessionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let h = VoiceHarness()
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.siriRemote3,
+                                         noticeSchedule: h.clock.schedule, settingsSchedule: h.clock.schedule)
+        var cancellations = 0
+        model.onSiriVoicePermissionLoss = { cancellations += 1 }
+        for (input, accessibility, microphone) in [(false, true, true), (true, false, true), (true, true, false)] {
+            model.refreshVoicePermissions(input: true, accessibility: true, microphone: true)
+            let before = cancellations
+            model.refreshVoicePermissions(input: input, accessibility: accessibility, microphone: microphone)
+            model.refreshVoicePermissions(input: false, accessibility: false, microphone: false)
+            XCTAssertEqual(cancellations, before + 1)
+        }
+        model.selectRemoteProfile(RemoteProfiles.xiaomiRC001.id)
+        model.refreshVoicePermissions(input: true, accessibility: true, microphone: true)
+        model.refreshVoicePermissions(input: false, accessibility: false, microphone: false)
+        XCTAssertEqual(cancellations, 3)
+    }
+
+    func testEndingPausedSiriDoesNotInterruptAnotherRemote() {
+        let h = VoiceHarness()
+        var held: ControllerInput? = .options
+        h.controller.press(mapping: fn, fnTap: false)
+        h.controller.handle(.started)
+        h.controller.append([1])
+        RcHarnessApp.discardSiriOutput(for: RemoteProfiles.xiaomiRC001, session: h.controller) { held = nil }
+        XCTAssertEqual(held, .options)
+        h.controller.append([2])
+        h.controller.release()
+        h.controller.handle(.ended)
+        XCTAssertEqual(h.edges, [true])
+        h.output.completeDrain()
+        XCTAssertEqual(h.output.packets, [[1], [2]])
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
     func testToggleIgnoresPhysicalReleaseAndBLEStopUntilNextRemotePress() {
         let h = VoiceHarness()
         let mapping = ButtonMapping(action: .recordedShortcut, shortcut: .voiceTapDefault)

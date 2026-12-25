@@ -114,8 +114,8 @@ final class SetupFlow: ObservableObject {
 
     func goBack(to destination: SetupStep) {
         guard isPresented, destination.index < step.index else { return }
-        onRoutingChange?()
         step = destination
+        onRoutingChange?()
         resetVoiceTest()
         save()
     }
@@ -183,6 +183,23 @@ extension RemoteDashboardModel {
                 && !microphoneOperationInProgress),
             outputHealthy: !useRemoteMicrophone || !audioOutputFailed
         )
+    }
+
+    func siriMicrophoneIssue(defaultInputUID: String?) -> String? {
+        guard remoteProfile.adapter == .siriRemote else { return nil }
+        guard isConnected else { return "请先连接 Siri Remote。" }
+        if pausedSiriProfile != nil { return "实时诊断已启用，请检查遥控器连接和映射状态后重试。" }
+        guard voiceReady else {
+            return siriMicrophoneStatus == .disabled
+                ? "请在「连接与语音」的「Siri 键」下启用遥控器麦克风。"
+                : siriMicrophoneStatus.detail
+        }
+        guard microphoneGranted else { return "请在「设置 → 权限」中允许麦克风访问。" }
+        guard setupReadiness.audio else { return "请在「连接与语音」中检查虚拟麦克风和接收设备。" }
+        if voiceTarget == .siri, defaultInputUID != outputUID {
+            return "请在「系统设置 → 声音 → 输入」中选择与 RcHarness 相同的接收设备，再使用 Siri。"
+        }
+        return nil
     }
 
     private var audioOutputFailed: Bool {

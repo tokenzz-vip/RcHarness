@@ -9,11 +9,13 @@ struct MappingEditorDraft {
     let isGlobal: Bool
     let mappingName: String
     let originalMapping: RemoteMapping
+    let originalVoiceTarget: VoiceKeyTarget
     let originalVoiceMode: VoiceTriggerMode
     let originalVoiceHoldShortcut: RecordedShortcut
     let originalVoiceTapShortcut: RecordedShortcut
     var trigger: ButtonTrigger
     var mapping: RemoteMapping
+    var voiceTarget: VoiceKeyTarget
     var voiceMode: VoiceTriggerMode
     var voiceHoldShortcut: RecordedShortcut
     var voiceTapShortcut: RecordedShortcut
@@ -38,6 +40,8 @@ struct MappingEditorDraft {
         if input != .options, let id = model.macroBindingRequest {
             mapping[input, trigger] = ButtonMapping(action: .macro, referenceID: id.uuidString)
         }
+        originalVoiceTarget = model.voiceTarget
+        voiceTarget = originalVoiceTarget
         originalVoiceMode = model.voiceMode
         voiceMode = originalVoiceMode
         originalVoiceHoldShortcut = model.voiceHoldShortcut

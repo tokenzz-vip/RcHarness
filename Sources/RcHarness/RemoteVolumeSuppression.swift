@@ -44,12 +44,19 @@ enum RemoteVolumeSuppression {
     }
 }
 
+enum RemoteKeyProtection: String {
+    case native, mapping
+    // The GUI owns the Siri button interfaces. Keep the inactive Xiaomi
+    // voice-key guard running, without changing any Siri system mappings.
+    case exclusiveSiri
+}
+
 /// A separate process owns the temporary system mapping. Closing stdin (including
 /// when the GUI crashes or is killed during a rebuild) restores the saved mapping.
 @MainActor
 protocol RemoteVolumeGuarding: AnyObject {
     var onFailure: ((String) -> Void)? { get set }
-    func update(mapping: Bool)
+    func update(_ protection: RemoteKeyProtection)
     func stop()
 }
 
@@ -64,7 +71,7 @@ final class RemoteVolumeGuard: RemoteVolumeGuarding {
         self.profiles = profiles
     }
 
-    func update(mapping: Bool) {
+    func update(_ protection: RemoteKeyProtection) {
         do {
             if process?.isRunning != true {
                 try input?.close()
@@ -89,7 +96,7 @@ final class RemoteVolumeGuard: RemoteVolumeGuarding {
                 process = child
                 input = pipe.fileHandleForWriting
             }
-            try input?.write(contentsOf: Data((mapping ? "mapping\n" : "native\n").utf8))
+            try input?.write(contentsOf: Data((protection.rawValue + "\n").utf8))
         } catch {
             onFailure?("遥控器原生按键保护失败，请立即重新连接。")
             Log.suppression.error("Suppression guard failed: \(error.localizedDescription, privacy: .public)")
@@ -120,6 +127,7 @@ private struct RemoteVolumeSnapshot: Codable {
 final class RemoteVolumeGuardWorker {
     struct DeviceIdentity {
         let modelNumber: (UInt64) -> String?
+        var physicalID: (UInt64) -> String? = RemoteHIDIdentity.physicalID(registryID:)
         static let system = DeviceIdentity(modelNumber: RemoteHIDIdentity.modelNumber(registryID:))
     }
     struct RetryTiming {
@@ -133,7 +141,7 @@ final class RemoteVolumeGuardWorker {
     private let maximumRetryMilliseconds: Int32
     private let profiles: [RemoteProfile]
     private let pause: (TimeInterval) -> Void
-    private let modelNumber: (UInt64) -> String?
+    private let identity: DeviceIdentity
     private let recoverRetiredShortcuts: Bool
 
     init(
@@ -154,7 +162,7 @@ final class RemoteVolumeGuardWorker {
         self.profiles = profiles
         self.hidutil = hidutil
         self.pause = retryTiming.pause
-        self.modelNumber = identity.modelNumber
+        self.identity = identity
         self.recoverRetiredShortcuts = recoverRetiredShortcuts
     }
 
@@ -184,7 +192,7 @@ final class RemoteVolumeGuardWorker {
                 guard restoreWithRetry(&snapshots, journal: journal) else { return false }
                 // The retired recorder may only restore its journal; never acquire keys.
                 if recoverRetiredShortcuts { return true }
-                var mapping = false
+                var protection = RemoteKeyProtection.native
                 var needsRetry = false
                 var retryDelay = retryMilliseconds
                 var pendingInput = Data()
@@ -208,15 +216,15 @@ final class RemoteVolumeGuardWorker {
                         while let newline = pendingInput.firstIndex(of: 0x0A) {
                             let command = String(decoding: pendingInput[..<newline], as: UTF8.self)
                             pendingInput.removeSubrange(...newline)
-                            if command == "mapping" { mapping = true }
-                            else if command == "native" { mapping = false }
+                            if let next = RemoteKeyProtection(rawValue: command) { protection = next }
                             // A new command (e.g. after reconnecting) deserves a prompt retry.
                             retryDelay = retryMilliseconds
                         }
                     }
                     do {
-                        if mapping {
-                            needsRetry = !(try suppress(&snapshots, journal: journal))
+                        if protection != .native {
+                            let selected = protection == .exclusiveSiri ? profiles.filter { $0.adapter != .siriRemote } : profiles
+                            needsRetry = !(try suppress(&snapshots, journal: journal, selected: selected))
                             if !needsRetry { retryDelay = retryMilliseconds }
                         } else {
                             guard restoreWithRetry(&snapshots, journal: journal) else { return false }
@@ -225,7 +233,7 @@ final class RemoteVolumeGuardWorker {
                     } catch {
                         Log.suppression.error("Native key suppression failed: \(error.localizedDescription, privacy: .public)")
                         guard restoreWithRetry(&snapshots, journal: journal) else { return false }
-                        needsRetry = mapping
+                        needsRetry = protection != .native
                     }
                 }
                 return restoreWithRetry(&snapshots, journal: journal)
@@ -262,6 +270,38 @@ final class RemoteVolumeGuardWorker {
         try json(matching.mapValues { Int64(bitPattern: $0) })
     }
 
+    private func serviceQuery(_ matching: [String: UInt64], registryID: UInt64) throws -> String? {
+        if matching["LocationID"] != nil { return try Self.serviceMatchingJSON(matching) }
+
+        // AppleEmbeddedBluetoothButtons can omit LocationID. Keep only the
+        // registry reference in the journal and resolve the physical ID anew
+        // for both acquisition and recovery. hidutil cannot match registry IDs.
+        var fields = matching
+        guard fields.removeValue(forKey: "IORegistryEntryID") == registryID,
+              RemoteProfiles.all.contains(where: { profile in
+                  guard profile.adapter == .siriRemote,
+                        let buttons = profile.hidMatching.first as? [String: Int] else { return false }
+                  return fields == buttons.mapValues { UInt64($0) }
+              }),
+              let physicalID = identity.physicalID(registryID), !physicalID.isEmpty else { return nil }
+        var query: [String: Any] = fields
+        query["PhysicalDeviceUniqueID"] = physicalID
+        let json = try Self.json(query)
+        let matches = try serviceRecords(matching: json)
+        guard matches.count == 1,
+              (matches[0]["IORegistryEntryID"] as? NSNumber)?.uint64Value == registryID else { return nil }
+        return json
+    }
+
+    private func serviceRecords(matching query: String) throws -> [[String: Any]] {
+        let output = try hidutil(["list", "--ndjson", "--matching", query])
+        return try String(decoding: output, as: UTF8.self).split(separator: "\n").compactMap { line in
+            let record = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
+            guard let record, record["type"] as? String == "service" else { return nil }
+            return record
+        }
+    }
+
     private func services(profiles: [RemoteProfile]? = nil, includeNonSuppressible: Bool = false) throws -> [[String: Any]] {
         var seenRegistryIDs: Set<UInt64> = []
         var seenMatches: Set<String> = []
@@ -271,19 +311,16 @@ final class RemoteVolumeGuardWorker {
         return try matches.flatMap { match -> [[String: Any]] in
             let query = try Self.json(match)
             guard seenMatches.insert(query).inserted else { return [] }
-            let output = try hidutil(["list", "--ndjson", "--matching", query])
-            return try String(decoding: output, as: UTF8.self).split(separator: "\n").compactMap { line -> [String: Any]? in
-                let record = try JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-                guard let record, record["type"] as? String == "service" else { return nil }
+            return try serviceRecords(matching: query).filter { record in
                 // A VID/PID match can include a mouse or another composite HID
                 // service. Limit temporary key mappings to keyboard/consumer
                 // services; pointer services must keep their native input.
-                guard includeNonSuppressible || Self.isSuppressibleService(record) else { return nil }
+                guard includeNonSuppressible || Self.isSuppressibleService(record) else { return false }
                 // RC001 and RC003 share a HID match. Count each actual service
                 // once, or the uniqueness check below rejects valid devices.
                 if let id = record["IORegistryEntryID"] as? NSNumber,
-                   !seenRegistryIDs.insert(id.uint64Value).inserted { return nil }
-                return record
+                   !seenRegistryIDs.insert(id.uint64Value).inserted { return false }
+                return true
             }
         }
     }
@@ -319,16 +356,16 @@ final class RemoteVolumeGuardWorker {
         return result
     }
 
-    private func write(_ mappings: [RemoteKeyMapping], matching: [String: UInt64]) throws {
+    private func write(_ mappings: [RemoteKeyMapping], query: String) throws {
         let entries = mappings.map { ["HIDKeyboardModifierMappingSrc": $0.source, "HIDKeyboardModifierMappingDst": $0.destination] }
-        _ = try hidutil(["property", "--matching", Self.serviceMatchingJSON(matching), "--set", Self.json(["UserKeyMapping": entries])])
+        _ = try hidutil(["property", "--matching", query, "--set", Self.json(["UserKeyMapping": entries])])
     }
 
     private func save(_ snapshots: [RemoteVolumeSnapshot], journal: URL) throws {
         try JSONEncoder().encode(snapshots).write(to: journal, options: .atomic)
     }
 
-    private func suppress(_ snapshots: inout [RemoteVolumeSnapshot], journal: URL) throws -> Bool {
+    private func suppress(_ snapshots: inout [RemoteVolumeSnapshot], journal: URL, selected profiles: [RemoteProfile]) throws -> Bool {
         let protectionProfiles = profiles + RemoteProfiles.all.filter { candidate in
             candidate.adapter == .xiaomi && !profiles.contains { $0.id == candidate.id }
         }
@@ -340,7 +377,7 @@ final class RemoteVolumeGuardWorker {
                 ($0["VendorID"] as? NSNumber)?.intValue == vendor
                     && ($0["ProductID"] as? NSNumber)?.intValue == product
             }.compactMap { ($0["LocationID"] as? NSNumber)?.int32Value })
-            let deviceModel = (device["IORegistryEntryID"] as? NSNumber).flatMap { modelNumber($0.uint64Value) }
+            let deviceModel = (device["IORegistryEntryID"] as? NSNumber).flatMap { identity.modelNumber($0.uint64Value) }
             let selected = profiles.first {
                 $0.matchesHIDDevice(vendorID: vendor, productID: product, name: device["Product"] as? String,
                                     confirmedModelNumber: $0.model, deviceModelNumber: deviceModel,
@@ -379,7 +416,8 @@ final class RemoteVolumeGuardWorker {
             let device = target.device
             guard let id = device["IORegistryEntryID"] as? NSNumber,
                   let current = mappings[id.uint64Value] else { continue }
-            let keys = ["VendorID", "ProductID", "LocationID", "PrimaryUsagePage", "PrimaryUsage"]
+            let locationKey = device["LocationID"] == nil ? "IORegistryEntryID" : "LocationID"
+            let keys = ["VendorID", "ProductID", locationKey, "PrimaryUsagePage", "PrimaryUsage"]
             var matching: [String: UInt64] = [:]
             for key in keys { matching[key] = (device[key] as? NSNumber)?.uint64Value }
             // Never issue a broad/global write when device identity is incomplete
@@ -387,7 +425,8 @@ final class RemoteVolumeGuardWorker {
             guard matching.count == keys.count,
                   candidates.filter({ candidate in matching.allSatisfy { key, value in
                       (candidate[key] as? NSNumber)?.uint64Value == value
-                  }}).count == 1 else { continue }
+                  }}).count == 1,
+                  let query = try serviceQuery(matching, registryID: id.uint64Value) else { continue }
             let existing = snapshots.firstIndex { $0.registryID == id.uint64Value }
             var baseline = current
             if let existing {
@@ -409,7 +448,7 @@ final class RemoteVolumeGuardWorker {
             }
             try save(snapshots, journal: journal)
             let suppressed = RemoteVolumeSuppression.suppress(baseline, sources: target.sources)
-            try write(suppressed, matching: matching)
+            try write(suppressed, query: query)
             guard Set(try mappingsByService()[id.uint64Value] ?? []) == Set(suppressed) else {
                 throw NSError(domain: "RemoteVolumeHID.suppressionNotApplied", code: 1)
             }
@@ -448,7 +487,10 @@ final class RemoteVolumeGuardWorker {
                     }
                     let restored = RemoteVolumeSuppression.restore(mappings, original: snapshot.original,
                         sources: snapshot.sources ?? RemoteVolumeSuppression.sources)
-                    try write(restored, matching: snapshot.matching)
+                    guard let query = try serviceQuery(snapshot.matching, registryID: snapshot.registryID) else {
+                        throw NSError(domain: "RemoteVolumeHID.unresolvedService", code: 1)
+                    }
+                    try write(restored, query: query)
                     guard let verified = try mappingsByService()[snapshot.registryID], Set(verified) == Set(restored) else {
                         throw NSError(domain: "RemoteVolumeHID.restoreNotApplied", code: 1)
                     }

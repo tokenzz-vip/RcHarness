@@ -2,6 +2,13 @@ import Foundation
 
 /// A read-only presence snapshot, independent of which remote owns input.
 enum RemoteHIDPresence {
+    // IOHIDManagerCopyDevices can still contain the departing interface
+    // during its removal callback. Keep replacements and other remotes.
+    static func currentDevices<ID: Hashable>(in snapshot: Set<ID>, excluding removed: ID?) -> Set<ID> {
+        guard let removed else { return snapshot }
+        return snapshot.subtracting([removed])
+    }
+
     struct Device {
         var vendorID: Int?
         var productID: Int?

@@ -1,4 +1,5 @@
 .idea/
+.openidea/
 .build/
 .swiftpm/
 .agents/

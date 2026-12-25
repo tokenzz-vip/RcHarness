@@ -45,6 +45,7 @@ final class RemoteVoiceSessionController {
         var cancelled = false
         var closed = false
         var pcm = PCMBacklog()
+        var onWaitingOverflow: (() -> Void)?
         var droppedSamples = 0
         var tasks: [DispatchWorkItem] = []
         init(id: Int) { self.id = id }
@@ -59,12 +60,14 @@ final class RemoteVoiceSessionController {
     private var nextID = 0
     // One active session and up to two waiting presses; rapid presses cannot
     // retain unlimited audio or overwrite a key which still needs releasing.
+    private static let maximumSessions = 3
     private var sessions: [Session] = []
     private var idleCompletions: [() -> Void] = []
     private var physicalSession: Session?
     private var bluetoothSession: Session?
     private var current: Session? { sessions.first }
     var isIdle: Bool { sessions.isEmpty }
+    var isQueueFull: Bool { sessions.count >= Self.maximumSessions }
 
     init(output: RemoteVoiceAudioOutput, schedule: @escaping Scheduler = mainQueue,
          logger: @escaping (String) -> Void = AudioDiagnostics.log,
@@ -80,14 +83,43 @@ final class RemoteVoiceSessionController {
     func press(mapping: ButtonMapping, fnTap: Bool, toggle: Bool = false, endToggleWithStream: Bool = false) {
         if let physicalSession, physicalSession.physicalDown, !physicalSession.closed { return }
         guard let session = sessions.first(where: { $0.mapping == nil && !$0.closed }) ?? makeSession() else { return }
-        session.mapping = mapping
         session.toggle = toggle
         session.endToggleWithStream = endToggleWithStream
-        session.tap = toggle || (fnTap && mapping.action == .fn)
+        bindPress(session, mapping: mapping, tap: toggle || (fnTap && mapping.action == .fn))
+    }
+
+    /// Siri Remote starts only after audio is verified. Bind the key and the
+    /// stream together, even when an older session still owns the output.
+    func beginSiriStream(mapping: ButtonMapping,
+                         onWaitingOverflow: @escaping () -> Void = {}) -> Bool {
+        guard physicalSession == nil, bluetoothSession == nil, idleCompletions.isEmpty,
+              let session = makeSession() else { return false }
+        session.streamStarted = true
+        session.onWaitingOverflow = onWaitingOverflow
+        bluetoothSession = session
+        bindPress(session, mapping: mapping, tap: false)
+        return true
+    }
+
+    /// A failed capture must not interrupt another press's last samples.
+    /// Mode changes and shutdown also call cancel() to discard the full queue.
+    func cancelSiriStream() {
+        guard let session = bluetoothSession else { return }
+        if current === session {
+            cancel()
+        } else {
+            bluetoothSession = nil
+            complete(session)
+        }
+    }
+
+    private func bindPress(_ session: Session, mapping: ButtonMapping, tap: Bool) {
+        session.mapping = mapping
+        session.tap = tap
         session.physicalDown = true
         physicalSession = session
         log(session, "press action=\(mapping.action.rawValue) tap=\(session.tap)")
-        activateIfPossible()
+        if current === session { activateIfPossible() }
     }
 
     func release() {
@@ -158,7 +190,16 @@ final class RemoteVoiceSessionController {
 
     func append(_ samples: [Int16]) {
         guard let session = bluetoothSession, !session.closed, !session.cancelled, !samples.isEmpty else { return }
-        session.droppedSamples += session.pcm.append(samples, limit: PCMBacklog.voiceLimit)
+        // Never trigger Siri with only the tail of a queued command.
+        let waiting = current !== session && session.onWaitingOverflow != nil
+        let limit = waiting ? PCMBacklog.startupVoiceLimit : PCMBacklog.voiceLimit
+        if waiting, samples.count > limit - session.pcm.count {
+            log(session, "queued_audio_overflow")
+            cancelSiriStream()
+            session.onWaitingOverflow?()
+            return
+        }
+        session.droppedSamples += session.pcm.append(samples, limit: limit)
         pump(session)
     }
 
@@ -183,7 +224,7 @@ final class RemoteVoiceSessionController {
     }
 
     private func makeSession() -> Session? {
-        guard sessions.count < 3 else {
+        guard !isQueueFull else {
             logger("[RcHarness] voice trigger backlog full; press discarded")
             return nil
         }
@@ -274,6 +315,7 @@ final class RemoteVoiceSessionController {
 
     private func complete(_ session: Session) {
         guard !session.closed else { return }
+        let wasCurrent = current === session
         session.closed = true
         session.tasks.forEach { $0.cancel() }
         session.tasks.removeAll()
@@ -281,7 +323,7 @@ final class RemoteVoiceSessionController {
         log(session, "closed dropped_samples=\(session.droppedSamples)")
         sessions.removeAll { $0 === session }
         if physicalSession === session { physicalSession = nil }
-        activateIfPossible()
+        if wasCurrent { activateIfPossible() }
         notifyIdle()
     }
 

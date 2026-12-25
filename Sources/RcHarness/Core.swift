@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import SiriRemoteSupport
 
 enum RemoteAdapter: Equatable {
     case xiaomi, chromecast, siriRemote
@@ -9,7 +10,6 @@ enum RemoteAdapter: Equatable {
 
 enum RemoteValidation: String {
     case voiceVerified = "语音已实测"
-    case awaitingHardware = "待真机验收"
 }
 
 enum SiriRemoteGeneration: Int {
@@ -37,7 +37,7 @@ struct RemoteProfile: Identifiable, Equatable {
     let vendorID: Int?
     let productID: Int?
     /// BLE Device Information model numbers accepted for the voice service.
-    /// Empty when the remote has no BLE microphone.
+    /// Empty when the remote does not use ATVV.
     let voiceModelNumbers: Set<String>
     /// Whether this adapter permits voice sessions that outlive the key release.
     let supportsVoiceTap: Bool
@@ -52,19 +52,33 @@ struct RemoteProfile: Identifiable, Equatable {
     var hidProductNames: [String] = []
     /// Physical appearance is independent of the shared HID/voice adapter.
     var artwork: RemoteArtwork = .xiaomi2Pro
-    var validation: RemoteValidation = .awaitingHardware
+    var validation: RemoteValidation?
     /// PnP vendor namespaces observed for this model's exact VID/PID.
     var voicePnPVendorIDSources: Set<UInt8> = [2]
     /// Physical buttons held together to enter Bluetooth pairing mode.
     var pairingButtons: [ControllerInput] = []
     var pairingHint: String = ""
 
-    var selectionName: String {
-        validation == .voiceVerified ? shortName : shortName + "（" + validation.rawValue + "）"
-    }
     var modelCaption: String {
         guard case .siriRemote(let generation) = artwork else { return model }
         return "\(model) · \(generation.chargingPort)"
+    }
+
+    var siriManagementMatching: [String: Int]? {
+        guard adapter == .siriRemote, vendorID == SiriRemoteProfile.vendorID, let productID else { return nil }
+        return SiriRemoteProfile(rawValue: productID)?.managementMatching
+    }
+
+    var siriAudioMatching: [String: Int]? {
+        guard adapter == .siriRemote, let vendorID, let productID else { return nil }
+        return ["VendorID": vendorID, "ProductID": productID,
+                "PrimaryUsagePage": 0x0C, "PrimaryUsage": 0x04]
+    }
+
+    var siriTouchMatching: [String: Int]? {
+        guard adapter == .siriRemote, let vendorID, let productID else { return nil }
+        return ["VendorID": vendorID, "ProductID": productID,
+                "PrimaryUsagePage": 0x0D, "PrimaryUsage": 0x01]
     }
 
     var hidMatching: [[String: Any]] {
@@ -207,9 +221,9 @@ enum RemoteProfiles {
 
     // AppleEmbeddedBluetoothButtons uses the Bluetooth SIG vendor ID.
     // The advertised product name can be the individual remote's serial.
-    static let siriRemote2 = siriRemote(generation: .second, model: "A2540", productID: 0x0314)
-    static let siriRemote3 = siriRemote(generation: .third, model: "A2854", productID: 0x0315)
-    static let siriRemote4 = siriRemote(generation: .fourth, model: "A3592", productID: 0x0316)
+    static let siriRemote2 = siriRemote(generation: .second, model: "A2540", productID: SiriRemoteProfile.second.rawValue)
+    static let siriRemote3 = siriRemote(generation: .third, model: "A2854", productID: SiriRemoteProfile.third.rawValue)
+    static let siriRemote4 = siriRemote(generation: .fourth, model: "A3592", productID: SiriRemoteProfile.fourth.rawValue)
 
     private static func siriRemote(generation: SiriRemoteGeneration, model: String, productID: Int) -> RemoteProfile {
         let number = generation.rawValue
@@ -217,8 +231,8 @@ enum RemoteProfiles {
             id: "apple-siri-remote-\(number)",
             displayName: "Apple Siri Remote \(number) (\(model))",
             shortName: "Siri Remote 第 \(number) 代", model: model, keyProfilePrefix: "SR\(number)-",
-            vendorID: 0x004C, productID: productID,
-            voiceModelNumbers: [], supportsVoiceTap: true,
+            vendorID: SiriRemoteProfile.vendorID, productID: productID,
+            voiceModelNumbers: [], supportsVoiceTap: false,
             bluetoothNames: [], bluetoothNameFragments: [],
             inputs: [.power, .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .buttonA,
                      .buttonB, .home, .options, .playPause, .rightShoulder, .mute, .leftShoulder],
@@ -410,6 +424,8 @@ struct ButtonMapping: Codable, Equatable {
     var shortcut: RecordedShortcut?
     var applicationPath: String?
     var referenceID: String?
+
+    static let siriLauncher = ButtonMapping(action: .openApplication, applicationPath: "/System/Applications/Siri.app")
 
     /// Legacy modifier actions remain readable while new voice bindings store
     /// a recorded shortcut directly.

@@ -7,7 +7,7 @@ private final class RecordingRemoteVolumeGuard: RemoteVolumeGuarding {
     var mappingUpdates: [Bool] = []
     var stopped = false
 
-    func update(mapping: Bool) { mappingUpdates.append(mapping) }
+    func update(_ protection: RemoteKeyProtection) { mappingUpdates.append(protection == .mapping) }
     func stop() { stopped = true }
 }
 
