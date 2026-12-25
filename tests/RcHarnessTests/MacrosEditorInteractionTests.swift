@@ -414,10 +414,11 @@ final class MacrosEditorInteractionTests: XCTestCase {
 
         func scrollToEnd() async throws {
             let scroll = try editor
-            // Lazy content refines its estimated height as the last rows are realized.
-            for _ in 0..<3 {
+            // Realize the last rows before jumping to the estimated end of a mixed-height stack.
+            for pages in [2, 1, 1] {
                 let document = try XCTUnwrap(scroll.documentView)
-                scroll.contentView.scroll(to: NSPoint(x: 0, y: max(0, document.bounds.maxY - scroll.contentView.bounds.height)))
+                let y = max(0, document.bounds.maxY - CGFloat(pages) * scroll.contentView.bounds.height)
+                scroll.contentView.scroll(to: NSPoint(x: 0, y: y))
                 scroll.reflectScrolledClipView(scroll.contentView)
                 await settle()
             }
