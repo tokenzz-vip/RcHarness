@@ -101,8 +101,9 @@ final class RemoteTests: XCTestCase {
     func testRemovingADeviceReleasesAnyHeldKeyboardOrConsumerInput() {
         for profile in RemoteProfiles.all {
             let parser = XiaomiRemoteHIDParser(profile: profile)
-            let page: UInt32 = profile.adapter == .xiaomi ? 0x07 : 0x0C
-            let usage: UInt32 = profile.adapter == .xiaomi ? 0x28 : 0x41
+            let keyboardOK = profile.adapter == .xiaomi || profile.adapter == .g10sProBT
+            let page: UInt32 = keyboardOK ? 0x07 : 0x0C
+            let usage: UInt32 = keyboardOK ? 0x28 : 0x41
             _ = parser.parse(usagePage: page, usage: usage, value: 1)
             XCTAssertEqual(parser.reset(), [.init(input: .buttonA, isPressed: false)], profile.id)
             XCTAssertTrue(parser.reset().isEmpty)

@@ -7,6 +7,7 @@ final class NativeKeyRecoveryTests: XCTestCase {
         var mappings: [Int: [RemoteKeyMapping]] = [:]
         var failures: Set<Int> = []
         var ignoreWrites = false
+        var duplicateLocation = false
         var writes: [Int] = []
         var pauses: [TimeInterval] = []
 
@@ -16,7 +17,7 @@ final class NativeKeyRecoveryTests: XCTestCase {
                 let profile = RemoteProfiles.xiaomiRC003
                 return try mappings.keys.sorted().reduce(into: Data()) { data, id in
                     let service: [String: Any] = ["type": "service", "IORegistryEntryID": id,
-                        "VendorID": profile.vendorID!, "ProductID": profile.productID!, "LocationID": id,
+                        "VendorID": profile.vendorID!, "ProductID": profile.productID!, "LocationID": duplicateLocation ? 1 : id,
                         "PrimaryUsagePage": 1, "PrimaryUsage": 6]
                     data.append(try JSONSerialization.data(withJSONObject: service))
                     data.append(0x0A)
@@ -61,6 +62,23 @@ final class NativeKeyRecoveryTests: XCTestCase {
                 profiles: [RemoteProfiles.xiaomiRC003], retryTiming: .init(pause: { self.pauses.append($0) }),
                 hidutil: execute).run()
         }
+    }
+
+    func testNewServiceSharingLocationBlocksRestorationUntilQueryIsUniqueAgain() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hid = HID()
+        try hid.writeJournal(to: directory, ids: [1])
+        hid.mappings[2] = []
+        hid.duplicateLocation = true
+        XCTAssertFalse(try hid.run(at: directory))
+        XCTAssertTrue(hid.writes.isEmpty)
+        hid.duplicateLocation = false
+        XCTAssertTrue(try hid.run(at: directory))
+        XCTAssertEqual(hid.writes, [1])
+        XCTAssertEqual(hid.mappings[1], hid.original)
+        XCTAssertEqual(hid.mappings[2], [])
     }
 
     func testPartialRestorationCommitsSuccessfulServicesAndRetainsOnlyFailures() throws {

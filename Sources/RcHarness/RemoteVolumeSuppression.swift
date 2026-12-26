@@ -16,7 +16,7 @@ enum RemoteVolumeSuppression {
     static let sources: [UInt64] = Set((RemoteHIDUsages.xiaomi + RemoteHIDUsages.google).map(\.source)).sorted()
 
     static func sources(for profile: RemoteProfile) -> [UInt64] {
-        guard profile.adapter == .siriRemote else { return sources }
+        if profile.adapter == .xiaomi || profile.adapter == .chromecast { return sources }
         return RemoteHIDUsages.bindings(for: profile).map(\.source).sorted()
     }
 
@@ -128,6 +128,8 @@ final class RemoteVolumeGuardWorker {
     struct DeviceIdentity {
         let modelNumber: (UInt64) -> String?
         var physicalID: (UInt64) -> String? = RemoteHIDIdentity.physicalID(registryID:)
+        var productName: (UInt64) -> String? = RemoteHIDIdentity.productName(registryID:)
+        var transport: (UInt64) -> String? = RemoteHIDIdentity.transport(registryID:)
         static let system = DeviceIdentity(modelNumber: RemoteHIDIdentity.modelNumber(registryID:))
     }
     struct RetryTiming {
@@ -270,8 +272,18 @@ final class RemoteVolumeGuardWorker {
         try json(matching.mapValues { Int64(bitPattern: $0) })
     }
 
-    private func serviceQuery(_ matching: [String: UInt64], registryID: UInt64) throws -> String? {
-        if matching["LocationID"] != nil { return try Self.serviceMatchingJSON(matching) }
+    private func serviceQuery(_ matching: [String: UInt64], registryID: UInt64,
+                              services: [[String: Any]]) throws -> String? {
+        if matching["LocationID"] != nil {
+            // Another keyboard with the same numeric identity can appear
+            // between acquisition and recovery. Neither write may be broad.
+            let matches = services.filter { service in
+                matching.allSatisfy { key, value in (service[key] as? NSNumber)?.uint64Value == value }
+            }
+            guard matches.count == 1,
+                  (matches[0]["IORegistryEntryID"] as? NSNumber)?.uint64Value == registryID else { return nil }
+            return try Self.serviceMatchingJSON(matching)
+        }
 
         // AppleEmbeddedBluetoothButtons can omit LocationID. Keep only the
         // registry reference in the journal and resolve the physical ID anew
@@ -377,9 +389,20 @@ final class RemoteVolumeGuardWorker {
                 ($0["VendorID"] as? NSNumber)?.intValue == vendor
                     && ($0["ProductID"] as? NSNumber)?.intValue == product
             }.compactMap { ($0["LocationID"] as? NSNumber)?.int32Value })
-            let deviceModel = (device["IORegistryEntryID"] as? NSNumber).flatMap { identity.modelNumber($0.uint64Value) }
+            let registryID = (device["IORegistryEntryID"] as? NSNumber)?.uint64Value
+            let deviceModel = registryID.flatMap(identity.modelNumber)
+            var name = device["Product"] as? String
+            var transport = device["Transport"] as? String
+            // Resolve missing properties only from the service's own provider,
+            // never from a sibling with the same IDs.
+            if profiles.contains(where: {
+                $0.requiresBluetoothProductName && $0.vendorID == vendor && $0.productID == product
+            }) {
+                name = name ?? registryID.flatMap(identity.productName)
+                transport = transport ?? registryID.flatMap(identity.transport)
+            }
             let selected = profiles.first {
-                $0.matchesHIDDevice(vendorID: vendor, productID: product, name: device["Product"] as? String,
+                $0.matchesHIDDevice(vendorID: vendor, productID: product, name: name, transport: transport,
                                     confirmedModelNumber: $0.model, deviceModelNumber: deviceModel,
                                     isOnlyCandidate: physicalCandidates.count == 1)
             }
@@ -388,7 +411,7 @@ final class RemoteVolumeGuardWorker {
             // suppress shared voice usages, even while model lookup is pending.
             // It never enables this device's application mappings or BLE audio.
             let voiceSources = Set(protectionProfiles.filter {
-                $0.matchesHID(vendorID: vendor, productID: product, name: device["Product"] as? String,
+                $0.matchesHID(vendorID: vendor, productID: product, name: name, transport: transport,
                               modelNumber: $0.model)
             }.flatMap { RemoteVolumeSuppression.inactiveVoiceSources(for: $0) }).sorted()
             return voiceSources.isEmpty ? nil : (device, voiceSources)
@@ -423,10 +446,7 @@ final class RemoteVolumeGuardWorker {
             // Never issue a broad/global write when device identity is incomplete
             // or cannot distinguish multiple services.
             guard matching.count == keys.count,
-                  candidates.filter({ candidate in matching.allSatisfy { key, value in
-                      (candidate[key] as? NSNumber)?.uint64Value == value
-                  }}).count == 1,
-                  let query = try serviceQuery(matching, registryID: id.uint64Value) else { continue }
+                  let query = try serviceQuery(matching, registryID: id.uint64Value, services: candidates) else { continue }
             let existing = snapshots.firstIndex { $0.registryID == id.uint64Value }
             var baseline = current
             if let existing {
@@ -487,7 +507,7 @@ final class RemoteVolumeGuardWorker {
                     }
                     let restored = RemoteVolumeSuppression.restore(mappings, original: snapshot.original,
                         sources: snapshot.sources ?? RemoteVolumeSuppression.sources)
-                    guard let query = try serviceQuery(snapshot.matching, registryID: snapshot.registryID) else {
+                    guard let query = try serviceQuery(snapshot.matching, registryID: snapshot.registryID, services: connected) else {
                         throw NSError(domain: "RemoteVolumeHID.unresolvedService", code: 1)
                     }
                     try write(restored, query: query)

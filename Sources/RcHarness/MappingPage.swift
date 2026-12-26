@@ -6,6 +6,21 @@ enum ActionFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
+private extension RemoteProfile {
+    // Firmware reports two distinct usages for short and long presses on Back.
+    func mappingLabel(for input: ControllerInput) -> String {
+        adapter == .g10sProBT && input == .home ? input.label : label(for: input)
+    }
+
+    func triggerTitle(_ trigger: ButtonTrigger, for input: ControllerInput) -> String {
+        if adapter == .g10sProBT {
+            if input == .buttonB { return "短按返回" }
+            if input == .home { return "长按返回" }
+        }
+        return trigger.title
+    }
+}
+
 struct MappingLayout {
     static let directionInputs: [ControllerInput] = [.dpadUp, .dpadDown, .dpadLeft, .dpadRight]
     static let directionCardHeight: CGFloat = 72
@@ -14,7 +29,7 @@ struct MappingLayout {
     let profile: RemoteProfile
     static let maximumWidth: CGFloat = 1120
 
-    // Chromecast has six cards in its longer column.
+    // Chromecast and G10S PRO BT have at most six cards per column.
     private static let maximumRows: CGFloat = 6
     private static let maximumCardHeight: CGFloat = 68
     private static let widestArtworkAspectRatio = RemoteProfiles.all
@@ -22,6 +37,7 @@ struct MappingLayout {
     private static let artworkLabelSpace: CGFloat = 24
 
     var leftInputs: [ControllerInput] {
+        if profile.adapter == .g10sProBT { return [.power, .playPause, .home, .pageUp, .pageDown, .delete] }
         if profile.adapter == .siriRemote { return [.buttonA, .buttonB, .playPause, .mute] }
         if profile.adapter == .chromecast {
             return [.buttonA, .buttonB, .home, .youtube, .power]
@@ -29,6 +45,7 @@ struct MappingLayout {
         return [.power, .buttonB, .home, .menu]
     }
     var rightInputs: [ControllerInput] {
+        if profile.adapter == .g10sProBT { return [.buttonA, .buttonB, .menu, .rightShoulder, .leftShoulder, .mute] }
         if profile.adapter == .siriRemote { return [.power, .options, .home, .rightShoulder, .leftShoulder] }
         if profile.adapter == .chromecast {
             return [.rightShoulder, .leftShoulder, .options, .mute, .netflix, .inputSource]
@@ -306,7 +323,7 @@ struct MappingCanvas: View {
     private func mappingButton(_ input: ControllerInput, height: CGFloat) -> some View {
         VStack(alignment: .leading, spacing: 3) {
             HStack(spacing: 6) {
-                Label(model.remoteProfile.label(for: input), systemImage: input.symbol)
+                Label(model.remoteProfile.mappingLabel(for: input), systemImage: input.symbol)
                     .fontWeight(.semibold)
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
@@ -314,7 +331,7 @@ struct MappingCanvas: View {
                 LivePressIndicator(live: live, input: input)
             }
             .font(SettingsStyle.Typography.caption)
-            let triggers = input.supportedTriggers
+            let triggers = model.remoteProfile.supportedTriggers(for: input)
             HStack(spacing: 0) {
                 ForEach(triggers) { trigger in
                     triggerCell(input, trigger: trigger, height: height)
@@ -338,16 +355,16 @@ struct MappingCanvas: View {
     private func triggerCell(_ input: ControllerInput, trigger: ButtonTrigger, height: CGFloat) -> some View {
         let mapping = model.effectiveMapping[input, trigger]
         let focus = TriggerFocus(input: input, trigger: trigger)
+        let inputLabel = model.remoteProfile.mappingLabel(for: input)
+        let triggerTitle = model.remoteProfile.triggerTitle(trigger, for: input)
         let title = model.mappingTitle(mapping)
-        // Trigger cells have ~41 pt of vertical space at max card height (68 pt).
-        // Three lines (trigger label + action name + detail) need ~49 pt and overflow.
-        // Two-line action names also need ~50 pt and overflow in the same space.
-        // Allow both only when cards are genuinely tall enough (> 75 pt), which
-        // doesn't occur at current layout constants; detail remains accessible via tooltip.
+        // The floating overview can be narrower than the settings window.
+        // Its taller direction cards can fit two lines of compact action text.
+        let overviewDirection = readOnly && MappingLayout.directionInputs.contains(input)
         let allowsExtraLine = height >= 76
         let detail = allowsExtraLine ? cardDetail(mapping.action) : nil
         let label = VStack(alignment: .leading, spacing: 2) {
-            Text(trigger.title)
+            Text(triggerTitle)
                 .foregroundStyle(SettingsStyle.secondaryText)
                 .lineLimit(1)
             if mapping.action == .disabled {
@@ -357,9 +374,10 @@ struct MappingCanvas: View {
                     .accessibilityHidden(true)
             } else {
                 Text(cardTitle(mapping))
+                    .font(overviewDirection ? SettingsStyle.Typography.small : SettingsStyle.Typography.caption)
                     .fontWeight(.semibold)
                     .foregroundStyle(.primary)
-                    .lineLimit(allowsExtraLine && detail == nil ? 2 : 1)
+                    .lineLimit(overviewDirection || (allowsExtraLine && detail == nil) ? 2 : 1)
                     .truncationMode(.middle)
                     .minimumScaleFactor(0.92)
                     .fixedSize(horizontal: false, vertical: true)
@@ -386,8 +404,8 @@ struct MappingCanvas: View {
                     .focusEffectDisabled()
             }
         }
-        .help("\(model.remoteProfile.label(for: input)) · \(trigger.title)：\(title)")
-        .accessibilityLabel("\(model.remoteProfile.label(for: input))\(trigger.title)")
+        .help("\(inputLabel) · \(triggerTitle)：\(title)")
+        .accessibilityLabel("\(inputLabel) · \(triggerTitle)")
         .accessibilityValue(title)
     }
 
@@ -576,7 +594,9 @@ struct MappingEditorSheet: View {
                     .frame(width: 44, height: 44)
                     .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 VStack(alignment: .leading, spacing: 5) {
-                    Text("\(model.remoteProfile.label(for: draft.input)) · \(draft.input == .options ? "语音模式" : draft.trigger.title)")
+                    let triggerTitle = draft.input == .options ? "语音模式"
+                        : model.remoteProfile.triggerTitle(draft.trigger, for: draft.input)
+                    Text("\(model.remoteProfile.mappingLabel(for: draft.input)) · \(triggerTitle)")
                         .font(SettingsStyle.Typography.dialogTitle)
                     Text(draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和应用生效" :
                          draft.isGlobal ? "全局按键 · 对当前遥控器的所有方案和应用生效" : "按键方案：\(draft.mappingName)")
@@ -667,10 +687,11 @@ struct MappingEditorSheet: View {
                                 .font(.caption).foregroundStyle(.secondary)
                         }
                     } else {
-                        if draft.input.supportedTriggers.count > 1 {
+                        let triggers = model.remoteProfile.supportedTriggers(for: draft.input)
+                        if triggers.count > 1 {
                             MappingEditorField("触发方式") {
                                 Picker("触发方式", selection: $draft.trigger) {
-                                    ForEach(draft.input.supportedTriggers) { trigger in Text(trigger.title).tag(trigger) }
+                                    ForEach(triggers) { trigger in Text(trigger.title).tag(trigger) }
                                 }
                                 .pickerStyle(.segmented)
                             }

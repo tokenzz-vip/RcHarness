@@ -36,6 +36,16 @@ enum RemoteHIDUsages {
         (0x77, .youtube), (0x78, .netflix)
     ])
 
+    // G10 sends keyboard, consumer and system-control reports. Its mouse
+    // buttons (including OK in air-mouse mode) stay native.
+    static let g10sProBT: [Binding] = bindings(page: 0x07, [
+        (0x52, .dpadUp), (0x51, .dpadDown), (0x50, .dpadLeft), (0x4F, .dpadRight),
+        (0x28, .buttonA), (0x65, .menu), (0x4B, .pageUp), (0x4E, .pageDown), (0x2A, .delete)
+    ]) + bindings(page: 0x0C, [
+        (0x224, .buttonB), (0x223, .home), (0xE9, .rightShoulder), (0xEA, .leftShoulder),
+        (0xCD, .playPause), (0xE2, .mute)
+    ]) + bindings(page: 0x01, [(0x81, .power)])
+
     // On macOS the clickpad's center reports Selection, the TV key reports
     // Data On Screen and the side button reports Microphone. Back is on GD.
     static let siriRemote: [Binding] = bindings(page: 0x01, [(0x86, .buttonB)])
@@ -51,6 +61,7 @@ enum RemoteHIDUsages {
         switch profile.adapter {
         case .xiaomi: candidates = xiaomi
         case .chromecast: candidates = google
+        case .g10sProBT: candidates = g10sProBT
         case .siriRemote: candidates = siriRemote
         }
         return candidates.filter { profile.inputs.contains($0.input) }
@@ -347,6 +358,7 @@ final class XiaomiRemoteHIDManager {
                 vendorID: (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue,
                 productID: (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue,
                 name: IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String,
+                transport: IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String,
                 modelNumber: RemoteHIDIdentity.modelNumber(entry: IOHIDDeviceGetService(device)),
                 physicalID: (IOHIDDeviceGetProperty(device, "PhysicalDeviceUniqueID" as CFString) as? String)
                     ?? (IOHIDDeviceGetProperty(device, kIOHIDLocationIDKey as CFString) as? NSNumber)?.stringValue
@@ -389,6 +401,7 @@ final class XiaomiRemoteHIDManager {
         let vendor = (IOHIDDeviceGetProperty(device, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue
         let product = (IOHIDDeviceGetProperty(device, kIOHIDProductIDKey as CFString) as? NSNumber)?.intValue
         let name = IOHIDDeviceGetProperty(device, kIOHIDProductKey as CFString) as? String
+        let transport = IOHIDDeviceGetProperty(device, kIOHIDTransportKey as CFString) as? String
         let deviceModel = RemoteHIDIdentity.modelNumber(entry: IOHIDDeviceGetService(device))
         let physicalCandidates = Set(candidates.filter {
             (IOHIDDeviceGetProperty($0, kIOHIDVendorIDKey as CFString) as? NSNumber)?.intValue == vendor
@@ -399,7 +412,7 @@ final class XiaomiRemoteHIDManager {
                 ?? String(describing: ObjectIdentifier($0))
         })
         guard let profile = profiles.first(where: {
-            $0.matchesHIDDevice(vendorID: vendor, productID: product, name: name,
+            $0.matchesHIDDevice(vendorID: vendor, productID: product, name: name, transport: transport,
                                 confirmedModelNumber: modelNumber, deviceModelNumber: deviceModel,
                                 isOnlyCandidate: physicalCandidates.count == 1)
         }) else {
@@ -425,7 +438,7 @@ final class XiaomiRemoteHIDManager {
         parsers[id]?.voiceMode = voiceMode
         parsers[id]?.voiceTapAvailable = voiceTapAvailable
         startTouchInput(device)
-        Log.hid.info("Remote HID accepted model=\(deviceModel ?? "BLE confirmed", privacy: .public) profile=\(profile.id, privacy: .public)")
+        Log.hid.info("Remote HID accepted model=\(deviceModel ?? profile.model, privacy: .public) profile=\(profile.id, privacy: .public)")
         // The guard keeps retrying until the corresponding event service is ready.
         if !isConnected {
             isConnected = true
@@ -493,6 +506,13 @@ final class XiaomiRemoteHIDManager {
             Log.hid.info("Remote disconnected")
             onConnectionChange?(false)
         }
+    }
+
+    fileprivate func acceptsReport(from sender: UnsafeMutableRawPointer) -> Bool {
+        // The discovery manager also observes keyboards that share the
+        // remote's VID/PID. Never include their reports in diagnostic logs.
+        let device = Unmanaged<AnyObject>.fromOpaque(sender).takeUnretainedValue()
+        return connectedDevices.contains(ObjectIdentifier(device))
     }
 
     fileprivate func handleValue(_ value: IOHIDValue) {
@@ -577,7 +597,9 @@ private func xiaomiRemoteInputReportReceived(
     report: UnsafeMutablePointer<UInt8>,
     reportLength: CFIndex
 ) {
-    guard result == kIOReturnSuccess, reportLength > 0 else { return }
+    guard result == kIOReturnSuccess, reportLength > 0, let context, let sender else { return }
+    let manager = Unmanaged<XiaomiRemoteHIDManager>.fromOpaque(context).takeUnretainedValue()
+    guard MainActor.assumeIsolated({ manager.acceptsReport(from: sender) }) else { return }
     let prefix = UnsafeBufferPointer(start: report, count: min(reportLength, 16))
         .map { String(format: "%02x", $0) }.joined(separator: " ")
     Log.hid.notice("report id=\(reportID) length=\(reportLength) prefix=\(prefix, privacy: .public)")

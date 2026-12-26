@@ -138,7 +138,7 @@ final class RemoteSelectionTests: XCTestCase {
         XCTAssertEqual(model.remoteProfile, RemoteProfiles.xiaomiRC003)
         XCTAssertEqual(model.availableRemoteProfiles, RemoteProfiles.all)
         XCTAssertEqual(model.availableRemoteProfiles.map(\.id), [
-            "xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n",
+            "xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n", "g10s-pro-bt",
             "apple-siri-remote-2", "apple-siri-remote-3", "apple-siri-remote-4"
         ])
     }

@@ -16,8 +16,9 @@ final class ShortcutOverviewController {
 
         let screen = NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) } ?? NSScreen.main
         let available = screen?.visibleFrame ?? NSRect(x: 0, y: 0, width: 1120, height: 768)
+        let sixRows = model.remoteProfile.adapter == .chromecast || model.remoteProfile.adapter == .g10sProBT
         let size = NSSize(width: min(narrow ? 760 : 1100, available.width - 32),
-                          height: min(model.remoteProfile.adapter == .chromecast ? 710 : 630, available.height - 32))
+                          height: min(sixRows ? 710 : 630, available.height - 32))
         let frame = NSRect(x: available.midX - size.width / 2, y: available.midY - size.height / 2,
                            width: size.width, height: size.height)
 

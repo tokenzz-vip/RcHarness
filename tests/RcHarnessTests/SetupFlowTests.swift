@@ -253,4 +253,53 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(model.setupReadiness.remote)
         XCTAssertTrue(model.setupReadiness.audio)
     }
+
+    func testButtonOnlySetupSkipsAudioAndRequiresFreshInputAtCompletion() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
+        let flow = model.setup
+        XCTAssertEqual(flow.steps, [.welcome, .permissions, .remote, .complete])
+        XCTAssertFalse(flow.allowsVoiceCapture)
+        flow.present()
+        flow.advance(model.setupReadiness)
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        model.inputGranted = true
+        model.accessibilityGranted = true
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .remote)
+        model.setConnected(true)
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        XCTAssertTrue(flow.consumes(.dpadUp, pressed: true))
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .complete)
+        XCTAssertEqual(flow.previousStep, .remote)
+        flow.goBack(to: .test)
+        XCTAssertEqual(flow.step, .complete)
+
+        model.setConnected(false)
+        model.setConnected(true)
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        flow.goBack(to: .remote)
+        XCTAssertTrue(flow.consumes(.buttonA, pressed: true))
+        flow.advance(model.setupReadiness)
+        flow.advance(model.setupReadiness)
+        XCTAssertFalse(flow.isPresented)
+        XCTAssertFalse(flow.allowsVoiceCapture)
+        XCTAssertTrue(SetupFlow(defaults: defaults).completed)
+    }
+
+    func testSwitchingBetweenButtonOnlyAndVoiceProfilesRestoresTheirSetupSteps() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        reach(.test, flow: model.setup)
+        model.selectRemoteProfile(RemoteProfiles.g10sProBT.id)
+        XCTAssertEqual(model.setup.step, .remote)
+        XCTAssertFalse(model.setup.steps.contains(.voice))
+        XCTAssertTrue(model.setup.testedInputs.isEmpty)
+        XCTAssertFalse(model.setup.allowsVoiceCapture)
+        model.selectRemoteProfile(RemoteProfiles.googleG9N9N.id)
+        model.useRemoteMicrophone = false
+        XCTAssertEqual(model.setup.steps, SetupStep.allCases)
+        XCTAssertTrue(model.setup.consumes(.buttonA, pressed: true))
+        model.setup.advance(ready)
+        XCTAssertEqual(model.setup.step, .audio)
+    }
 }

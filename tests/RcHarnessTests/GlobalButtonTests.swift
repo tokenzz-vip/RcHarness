@@ -311,7 +311,7 @@ final class GlobalButtonTests: XCTestCase {
             switch remote.adapter {
             case .xiaomi: .buttonY
             case .chromecast: .inputSource
-            case .siriRemote: .playPause
+            case .siriRemote, .g10sProBT: .playPause
             }
         }
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
@@ -320,10 +320,11 @@ final class GlobalButtonTests: XCTestCase {
             let third = thirdButton(remote)
             XCTAssertEqual(model.globalButtons.buttons.map(\.input), [.power, .home, third])
             XCTAssertEqual(model.effectiveMapping[.home].action, .showDesktop)
-            XCTAssertEqual(model.effectiveMapping[.home, .double].action, .escape)
-            if remote.adapter == .siriRemote {
-                XCTAssertEqual(model.effectiveMapping[.power, .long].action, .disabled)
-                XCTAssertEqual(model.effectiveMapping[.home, .long].action, .switchToNativeMode)
+            XCTAssertEqual(model.effectiveMapping[.home, .double].action, remote.adapter == .g10sProBT ? .disabled : .escape)
+            if remote.adapter == .siriRemote || remote.adapter == .g10sProBT {
+                let siri = remote.adapter == .siriRemote
+                XCTAssertEqual(model.effectiveMapping[.power, .long].action, siri ? .disabled : .switchToNativeMode)
+                XCTAssertEqual(model.effectiveMapping[.home, .long].action, siri ? .switchToNativeMode : .disabled)
                 XCTAssertEqual(model.effectiveMapping[third].action, .playPause)
                 XCTAssertEqual(model.effectiveMapping[third, .double].action, .switchApplications)
                 XCTAssertEqual(model.effectiveMapping[third, .long].action, .showAllWindows)

@@ -5,7 +5,8 @@ struct GlobalButtonsPanel: View {
 
     var body: some View {
         SettingsPanel("全局按键 · 当前遥控器", symbol: "globe") {
-            Text("仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为\(defaultButtons)。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置，语音键固定用于语音触发。")
+            let voiceHint = model.remoteProfile.supportsVoiceInput ? "语音键固定用于语音触发。" : ""
+            Text("仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为\(defaultButtons)。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置。\(voiceHint)")
                 .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
 
             VStack(spacing: 8) {
@@ -32,7 +33,7 @@ struct GlobalButtonsPanel: View {
                         }
                         .labelsHidden()
                         .frame(width: 180)
-                        .help("选择全局按键；单击、双击和长按动作在「按键」页配置")
+                        .help("选择全局按键，在「按键」页配置动作")
 
                         if index >= GlobalButtonSettings.requiredButtonCount {
                             Button(role: .destructive) {
@@ -70,6 +71,7 @@ struct GlobalButtonsPanel: View {
         case .xiaomi: "电源键、主页键、TV 键"
         case .chromecast: "电源键、主页键、输入源键"
         case .siriRemote: "电源键、TV 键、播放 / 暂停键"
+        case .g10sProBT: "电源键、\(model.remoteProfile.label(for: .home))、播放 / 暂停键"
         }
     }
 }

@@ -23,6 +23,9 @@ struct MouseModePanel: View {
     }
 
     private var instructions: String {
+        if model.remoteProfile.adapter == .g10sProBT {
+            return "按住方向键移动指针。开启遥控器自带的飞鼠时，OK 键由系统处理。关闭飞鼠后可恢复 OK 键映射。"
+        }
         guard model.remoteProfile.adapter == .siriRemote else {
             return "按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。"
         }

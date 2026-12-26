@@ -56,6 +56,7 @@ cp "${ROOT}/assets/brand/RcHarness-v2.icns" "${APP}/Contents/Resources/RcHarness
 cp "${ROOT}/assets/app/controller-dashboard-xiaomi-rc001.png" "${APP}/Contents/Resources/controller-dashboard-xiaomi-rc001.png"
 cp "${ROOT}/assets/app/controller-dashboard-xiaomi-remote.png" "${APP}/Contents/Resources/controller-dashboard-xiaomi-remote.png"
 cp "${ROOT}/assets/app/controller-dashboard-google-g9n9n.png" "${APP}/Contents/Resources/controller-dashboard-google-g9n9n.png"
+cp "${ROOT}/assets/app/controller-dashboard-g10s-pro-bt.png" "${APP}/Contents/Resources/"
 cp "${ROOT}/assets/app/controller-dashboard-siri-remote-2.png" \
    "${ROOT}/assets/app/controller-dashboard-siri-remote-3.png" \
    "${ROOT}/assets/app/controller-dashboard-siri-remote-4.png" "${APP}/Contents/Resources/"

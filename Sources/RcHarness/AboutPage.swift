@@ -98,7 +98,7 @@ struct AboutPage: View {
                         .frame(width: 240)
                 }
                 Divider()
-                SettingsPreference(symbol: "arrow.counterclockwise.circle", title: "首次使用", detail: "逐步检查权限、遥控器连接和语音输入，可随时继续未完成的设置。") {
+                SettingsPreference(symbol: "arrow.counterclockwise.circle", title: "首次使用", detail: "按所选型号逐步检查权限和遥控器功能，可随时继续未完成的设置。") {
                     Button(model.setup.completed ? "重新运行设置向导" : "继续设置向导") { model.setup.present() }
                 }
             }

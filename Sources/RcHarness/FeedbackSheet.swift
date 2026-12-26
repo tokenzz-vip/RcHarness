@@ -41,13 +41,22 @@ struct FeedbackSheet: View {
     }()
 
     private var diagnostics: String {
-        ["遥控器连接：\(model.isConnected ? "已连接" : "未连接")",
-         "辅助功能：\(model.accessibilityGranted ? "已授权" : "未授权")",
-         "输入监控：\(model.inputGranted ? "已授权" : "未授权")",
-         "蓝牙：\(model.bluetoothGranted ? "已授权" : "未授权")",
-         "麦克风：\(model.microphoneGranted ? "已授权" : "未授权")",
-         model.remoteProfile.supportsBLEVoice ? "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")" : "Siri 键：\(model.voiceTarget.title)，遥控器麦克风：\(model.voiceReady ? "已授权" : "未启用")",
-         "虚拟麦克风：\(model.microphoneInstalled ? "已安装" : "未安装")"].joined(separator: "\n")
+        var lines = [
+            "遥控器连接：\(model.isConnected ? "已连接" : "未连接")",
+            "辅助功能：\(model.accessibilityGranted ? "已授权" : "未授权")",
+            "输入监控：\(model.inputGranted ? "已授权" : "未授权")"
+        ]
+        if model.remoteProfile.supportsVoiceInput {
+            lines.append("蓝牙：\(model.bluetoothGranted ? "已授权" : "未授权")")
+            lines.append("麦克风：\(model.microphoneGranted ? "已授权" : "未授权")")
+            lines.append(model.remoteProfile.supportsBLEVoice
+                         ? "语音服务：\(model.voiceReady ? "已就绪" : "未就绪")"
+                         : "Siri 键：\(model.voiceTarget.title)，遥控器麦克风：\(model.voiceReady ? "已授权" : "未启用")")
+            lines.append("虚拟麦克风：\(model.microphoneInstalled ? "已安装" : "未安装")")
+        } else {
+            lines.append("遥控器输入：HID 按键，暂不支持语音输入")
+        }
+        return lines.joined(separator: "\n")
     }
 
     var body: some View {
@@ -93,7 +102,9 @@ struct FeedbackSheet: View {
                         .frame(height: 110)
                         .border(Color.secondary.opacity(0.25))
                         .accessibilityLabel("描述")
-                    Text("报告问题时，请尽量附上复现步骤。").foregroundStyle(.secondary)
+                    Text(model.remoteProfile.adapter == .g10sProBT
+                         ? "报告按键问题时，请说明连接方式、按下的键和飞鼠开关状态。"
+                         : "报告问题时，请尽量附上复现步骤。").foregroundStyle(.secondary)
                 }
                 Text(environmentSummary).foregroundStyle(.secondary).textSelection(.enabled)
                 Toggle("附上诊断信息", isOn: $includesDiagnostics)

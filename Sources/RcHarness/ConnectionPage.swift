@@ -17,16 +17,23 @@ struct ConnectionPage: View {
                 ScrollView {
                     VStack(spacing: SettingsStyle.Spacing.groups) {
                         connectionInfoPanel
-                        VStack(spacing: SettingsStyle.Spacing.groups) {
-                            if model.remoteProfile.adapter == .siriRemote {
-                                siriKeyPanel
+                        if model.remoteProfile.supportsVoiceInput {
+                            VStack(spacing: SettingsStyle.Spacing.groups) {
+                                if model.remoteProfile.adapter == .siriRemote {
+                                    siriKeyPanel
+                                }
+                                audioPanel
                             }
-                            audioPanel
+                            .id(Section.audio)
+                            microphonePanel
                         }
-                        .id(Section.audio)
-                        microphonePanel
                         GlobalButtonsPanel(model: model).id(Section.globalButtons)
                         MouseModePanel(model: model)
+                        // An existing driver is shared across profiles. Keep
+                        // its update and removal controls reachable.
+                        if !model.remoteProfile.supportsVoiceInput, model.microphoneComponentPresent {
+                            microphonePanel.id(Section.audio)
+                        }
                     }
                     .padding([.trailing, .vertical], SettingsStyle.pagePadding)
                 }
@@ -78,7 +85,8 @@ struct ConnectionPage: View {
                     Text(model.remoteProfile.shortName)
                         .font(.system(size: 14, weight: .semibold))
                         .multilineTextAlignment(.center)
-                    Text(model.remoteProfile.modelCaption)
+                    let profile = model.remoteProfile
+                    Text(profile.modelCaption == profile.shortName ? profile.validation?.rawValue ?? "" : profile.modelCaption)
                         .font(.system(size: 11, design: .monospaced))
                         .foregroundStyle(.secondary)
                 }
@@ -136,7 +144,7 @@ struct ConnectionPage: View {
             .controlSize(.small)
             if !model.inputGranted || !model.accessibilityGranted {
                 HStack {
-                    Text("语音按键需要输入监控和辅助功能权限。")
+                    Text("按键映射需要输入监控和辅助功能权限。")
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     Spacer(minLength: 8)
                     Button("打开设置 → 权限") { model.openPermissions() }
@@ -156,7 +164,7 @@ struct ConnectionPage: View {
                         color: model.voiceReady ? successColor : .secondary
                     )
                     .help(model.voiceStatus)
-                } else {
+                } else if model.remoteProfile.adapter == .siriRemote {
                     let status = model.pausedSiriProfile == nil ? model.siriMicrophoneStatus : .liveReady
                     let showStatus = model.isConnected || status == .liveReady
                     ConnectionInfoItem(title: "遥控器麦克风",
@@ -173,6 +181,14 @@ struct ConnectionPage: View {
                 }
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 62, alignment: .leading)
+            }
+            if !model.remoteProfile.supportsVoiceInput {
+                if !model.isConnected, !model.remoteProfile.pairingHint.isEmpty {
+                    Text(model.remoteProfile.pairingHint)
+                        .font(SettingsStyle.Typography.body).fixedSize(horizontal: false, vertical: true)
+                }
+                Text("当前型号支持按键映射，暂不支持语音输入。")
+                    .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             }
         }
     }
@@ -194,7 +210,8 @@ struct ConnectionPage: View {
                 Spacer()
                 SettingsStatus(title: microphoneStatusTitle, color: model.microphoneInstalled && !model.microphoneUpdateAvailable ? successColor : SettingsStyle.warningColor)
             }
-            Text(VoiceSetupGuidance.systemDefault)
+            Text(model.remoteProfile.supportsVoiceInput ? VoiceSetupGuidance.systemDefault
+                 : "此组件供其他支持语音输入的遥控器使用。卸载会影响这些遥控器。")
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             HStack {
                 Button(microphoneInstallTitle) { model.installMicrophone() }

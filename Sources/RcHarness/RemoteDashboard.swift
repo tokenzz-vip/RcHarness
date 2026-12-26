@@ -196,7 +196,7 @@ final class RemoteDashboardModel: ObservableObject {
             onVoiceTriggerChange?()
         }
     }
-    var voiceTapAvailable: Bool { remoteProfile.supportsVoiceTap || !useRemoteMicrophone }
+    var voiceTapAvailable: Bool { remoteProfile.supportsBLEVoice && (remoteProfile.supportsVoiceTap || !useRemoteMicrophone) }
     var voiceTarget: VoiceKeyTarget {
         get { globalButtons.voiceTarget }
         set {
@@ -336,6 +336,7 @@ final class RemoteDashboardModel: ObservableObject {
         colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.usesRemoteMicrophone = useRemoteMicrophone
+        setup.supportsVoiceInput = remoteProfile.supportsVoiceInput
         if remoteProfile.adapter == .siriRemote { voiceStatus = "遥控器麦克风未启用" }
         defaults.set(prefersRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
@@ -443,6 +444,7 @@ final class RemoteDashboardModel: ObservableObject {
                 applySiriAudio()
             }
             setup.usesRemoteMicrophone = useRemoteMicrophone
+            setup.supportsVoiceInput = profile.supportsVoiceInput
             restoreRemoteKeyConfiguration(remoteKeyConfigurations[profile.id])
             normalizeProfiles(migrateLegacy: false, defaultMapping: .defaults(for: profile, macros: macros))
             restoreKeySelection()
@@ -621,8 +623,9 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func update(_ value: ButtonMapping, for input: ControllerInput, trigger: ButtonTrigger) {
+        guard remoteProfile.supportedTriggers(for: input).contains(trigger) else { return }
         if input == .options {
-            guard trigger == .single, value.shortcutForVoice != nil else { return }
+            guard remoteProfile.supportsVoiceInput, trigger == .single, value.shortcutForVoice != nil else { return }
             if globalButtons.voice != value { setup.resetEvidence() }
             globalButtons.voice = value
         } else if let index = globalButtons.buttons.firstIndex(where: { $0.input == input }) {
@@ -652,8 +655,9 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func openButtonEditor(_ input: ControllerInput, trigger: ButtonTrigger = .single) {
+        guard remoteProfile.inputs.contains(input) else { return }
         selectedInput = input
-        selectedTrigger = trigger
+        selectedTrigger = remoteProfile.supportedTriggers(for: input).contains(trigger) ? trigger : .single
         editorVisible = true
     }
     func saveMappingEditor(_ draft: MappingEditorDraft) -> Bool {
@@ -680,7 +684,7 @@ final class RemoteDashboardModel: ObservableObject {
                 }
                 setGlobalButtons(settings)
             } else {
-                for trigger in draft.input.supportedTriggers
+                for trigger in remoteProfile.supportedTriggers(for: draft.input)
                     where draft.mapping[draft.input, trigger] != draft.originalMapping[draft.input, trigger] {
                     update(draft.mapping[draft.input, trigger], for: draft.input, trigger: trigger)
                 }

@@ -1,5 +1,9 @@
 # 遥控器图片
 
+## G10S PRO BT
+
+`controller-dashboard-g10s-pro-bt.png` 为项目自绘的 320 × 1024 透明 PNG。外形和键位参考[实拍对比](https://remote.zfdang.com/device.html)与[按键说明](https://manuals.plus/ae/1005006488809389)。主页与返回共用一个实体键，图中两个符号分别打开对应的映射。飞鼠开关和麦克风仅作位置示意。
+
 ## Apple Siri Remote 第 2、3、4 代
 
 三张透明 PNG 均为 248 × 945，仅保留正面。充电接口说明由界面以文字显示。按键中心、轮廓和连线在 `RemoteArtworkView` 中按这一尺寸校准。图片取自 [Apple 遥控器识别页](https://support.apple.com/en-us/103233)及 Apple Store，采集于 2026-12-14。

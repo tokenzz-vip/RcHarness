@@ -240,16 +240,19 @@ struct GlobalButtonSettings: Codable, Equatable {
 
     /// Seed each remote only when it has no saved global-button settings.
     static func defaults(for profile: RemoteProfile) -> Self {
-        if profile.adapter == .siriRemote {
-            // macOS can put the Mac to sleep on a held Power button.
+        if profile.adapter == .siriRemote || profile.adapter == .g10sProBT {
+            let siri = profile.adapter == .siriRemote
+            // Siri Remote reserves a held Power for macOS. On G10, Home
+            // is already the firmware's long press of the Back key.
             var tv = homeButton
-            tv.long = ButtonMapping(action: .switchToNativeMode)
-            return Self(long: ButtonMapping(action: .disabled), additionalButtons: [
+            if siri { tv.long = ButtonMapping(action: .switchToNativeMode) }
+            else { tv.double = ButtonMapping(action: .disabled) }
+            return Self(long: ButtonMapping(action: siri ? .disabled : .switchToNativeMode), additionalButtons: [
                 tv,
                 GlobalButtonEntry(input: .playPause, single: ButtonMapping(action: .playPause),
                                   double: ButtonMapping(action: .switchApplications),
                                   long: ButtonMapping(action: .showAllWindows))
-            ], voiceTarget: .siri)
+            ], voiceTarget: siri ? .siri : .dictation)
         }
         let tapShortcut = profile.adapter == .chromecast
             ? VoiceShortcutChoice.pairs.first { $0.keys == [.function, .leftCommand] }!.shortcut
@@ -268,7 +271,7 @@ struct GlobalButtonSettings: Codable, Equatable {
                     voiceTapAvailable: Bool? = nil) -> Self {
         var result = self
         if profile.adapter != .siriRemote { result.voiceTarget = .dictation }
-        let voiceTapAvailable = profile.adapter != .siriRemote && (voiceTapAvailable ?? profile.supportsVoiceTap)
+        let voiceTapAvailable = profile.supportsBLEVoice && (voiceTapAvailable ?? profile.supportsVoiceTap)
         if result.buttons.isEmpty {
             result.buttons = [GlobalButtonEntry(input: .power,
                                                 single: ButtonMapping(action: .openHarnessSwitcher),
@@ -278,7 +281,7 @@ struct GlobalButtonSettings: Codable, Equatable {
         // Upgrade the previous two-key defaults without changing either key's
         // gestures. Custom one/two-key configurations receive empty optional rows.
         let thirdInput: ControllerInput = profile.adapter == .chromecast ? .inputSource : .buttonY
-        if profile.adapter != .siriRemote, result.buttons.count == 2,
+        if (profile.adapter == .xiaomi || profile.adapter == .chromecast), result.buttons.count == 2,
            result.buttons[0].input == .power, result.buttons[1].input == thirdInput,
            !result.buttons.contains(where: { $0.input == .home }) {
             result.buttons.insert(Self.homeButton, at: 1)
@@ -328,7 +331,14 @@ struct GlobalButtonSettings: Codable, Equatable {
             result[input, .double] = button.double
             result[input, .long] = button.long
         }
+        // A global entry can move between keys. Preserve the saved gestures,
+        // but never delay a firmware-generated single press to await them.
+        for input in profile.singlePressInputs {
+            result[input, .double] = ButtonMapping(action: .disabled)
+            result[input, .long] = ButtonMapping(action: .disabled)
+        }
         for trigger in ButtonTrigger.allCases { result[.options, trigger] = ButtonMapping(action: .disabled) }
+        guard profile.supportsVoiceInput else { return result }
         if settings.voiceTarget == .siri {
             result[.options] = .siriLauncher
         } else if settings.voiceMode == .tap {

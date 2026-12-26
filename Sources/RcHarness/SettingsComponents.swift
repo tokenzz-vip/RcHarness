@@ -419,7 +419,8 @@ enum SettingsDialogs {
         let alert = NSAlert()
         alert.alertStyle = .warning
         alert.messageText = "恢复「\(model.activeMappingName)」的默认映射？"
-        alert.informativeText = "将覆盖此方案的自定义按键映射，且无法撤销。全局按键和语音快捷键保持不变。"
+        let preserved = model.remoteProfile.supportsVoiceInput ? "全局按键和语音快捷键" : "全局按键"
+        alert.informativeText = "将覆盖此方案的自定义按键映射，且无法撤销。\(preserved)保持不变。"
         if !harnesses.isEmpty {
             alert.informativeText += "\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些应用同时生效。"
         }

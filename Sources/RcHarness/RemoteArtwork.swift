@@ -2,13 +2,14 @@ import AppKit
 import SwiftUI
 
 enum RemoteArtwork: Hashable {
-    case xiaomi2, xiaomi2Pro, chromecast, siriRemote(SiriRemoteGeneration)
+    case xiaomi2, xiaomi2Pro, chromecast, g10sProBT, siriRemote(SiriRemoteGeneration)
 
     var assetName: String {
         switch self {
         case .xiaomi2: "controller-dashboard-xiaomi-rc001.png"
         case .xiaomi2Pro: "controller-dashboard-xiaomi-remote.png"
         case .chromecast: "controller-dashboard-google-g9n9n.png"
+        case .g10sProBT: "controller-dashboard-g10s-pro-bt.png"
         case .siriRemote(let generation): "controller-dashboard-siri-remote-\(generation.rawValue).png"
         }
     }
@@ -66,6 +67,19 @@ struct RemoteArtworkView: View {
     ]
 
     static func markerPositions(for artwork: RemoteArtwork) -> [ControllerInput: CGPoint] {
+        if artwork == .g10sProBT {
+            // The two legends on the shared Home/Back key open separate mappings.
+            func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 320, y: y / 1024) }
+            return [
+                .power: point(99, 90), .playPause: point(99, 151), .buttonA: point(160, 289),
+                .dpadUp: point(160, 209), .dpadDown: point(160, 369),
+                .dpadLeft: point(80, 289), .dpadRight: point(240, 289),
+                .home: point(66, 429), .buttonB: point(110, 429), .menu: point(225, 429),
+                .pageUp: point(75, 505), .pageDown: point(75, 595),
+                .rightShoulder: point(245, 505), .leftShoulder: point(245, 595),
+                .delete: point(118, 670), .mute: point(202, 670)
+            ]
+        }
         if case .siriRemote = artwork {
             // All three front views are aligned to the same 248 × 945 crop.
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 248, y: y / 945) }
@@ -105,6 +119,21 @@ struct RemoteArtworkView: View {
     }
 
     static func connectorPositions(for artwork: RemoteArtwork) -> [ControllerInput: CGPoint] {
+        if artwork == .g10sProBT {
+            var positions = markerPositions(for: artwork)
+            for input: ControllerInput in [.power, .playPause, .pageUp, .pageDown, .delete] {
+                positions[input]?.x -= 22 / 320
+            }
+            for input: ControllerInput in [.buttonA, .menu, .rightShoulder, .leftShoulder, .mute] {
+                positions[input]?.x += 22 / 320
+            }
+            // Stagger the two right-hand leaders on the same physical row.
+            positions[.buttonB]?.x += 16 / 320
+            positions[.buttonB]?.y -= 14 / 1024
+            positions[.menu]?.y += 14 / 1024
+            positions[.home]?.x -= 16 / 320
+            return positions
+        }
         if case .siriRemote = artwork {
             var positions = markerPositions(for: artwork)
             for input: ControllerInput in [.buttonA, .buttonB, .playPause, .mute] {
@@ -183,6 +212,7 @@ struct RemoteArtworkView: View {
             }
             let radii: (outer: CGFloat, inner: CGFloat)
             if case .siriRemote = artwork { radii = (108 / 248, 62 / 248) }
+            else if artwork == .g10sProBT { radii = (116 / 320, 48 / 320) }
             else { radii = (0.415, 0.225) }
             var sector = Path()
             sector.addArc(center: origin, radius: bounds.width * radii.outer,
@@ -191,6 +221,25 @@ struct RemoteArtworkView: View {
                           startAngle: .degrees(angle + 42), endAngle: .degrees(angle - 42), clockwise: true)
             sector.closeSubpath()
             return sector
+        }
+        if artwork == .g10sProBT {
+            let scale = bounds.width / 320
+            let size: CGSize
+            switch input {
+            case .buttonA:
+                let radius = 44 * scale
+                return Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
+                                              width: 2 * radius, height: 2 * radius))
+            case .home, .buttonB: size = CGSize(width: 42, height: 44)
+            case .pageUp, .pageDown, .rightShoulder, .leftShoulder: size = CGSize(width: 68, height: 72)
+            case .delete, .mute: size = CGSize(width: 68, height: 64)
+            case .menu: size = CGSize(width: 110, height: 46)
+            case .playPause: size = CGSize(width: 96, height: 42)
+            default: size = CGSize(width: 96, height: 52)
+            }
+            let rect = CGRect(x: point.x - size.width * scale / 2, y: point.y - size.height * scale / 2,
+                              width: size.width * scale, height: size.height * scale)
+            return Path(roundedRect: rect, cornerRadius: 10 * scale)
         }
         if case .siriRemote = artwork {
             let scale = bounds.width / 248
@@ -254,6 +303,7 @@ struct RemoteArtworkView: View {
         case .xiaomi2: 249.0 / 984.0
         case .xiaomi2Pro: 260.0 / 1025.0
         case .chromecast: 392.0 / 1333.0
+        case .g10sProBT: 320.0 / 1024.0
         case .siriRemote: 248.0 / 945.0
         }
     }

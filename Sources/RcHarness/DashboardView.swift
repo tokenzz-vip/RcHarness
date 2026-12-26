@@ -197,6 +197,10 @@ struct RemoteDashboardView: View {
         .background(model.colorMode.sidebarBackground.ignoresSafeArea(.container, edges: .top))
     }
 
+    private func title(for page: SettingsPage) -> String {
+        page == .connection && !model.remoteProfile.supportsVoiceInput ? "连接与按键" : page.title
+    }
+
     private func navigationButton(_ page: SettingsPage) -> some View {
         let selected = model.page == page
         return Button {
@@ -221,13 +225,13 @@ struct RemoteDashboardView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(NavigationItemStyle(selected: selected, colorMode: model.colorMode))
-        .accessibilityLabel(page.title)
+        .accessibilityLabel(title(for: page))
         .accessibilityAddTraits(selected ? .isSelected : [])
     }
 
     private var pageHeader: some View {
         HStack(alignment: .center, spacing: SettingsStyle.Spacing.groups) {
-            Text(model.page.title)
+            Text(title(for: model.page))
                 .font(SettingsStyle.Typography.pageTitle)
                 .accessibilityAddTraits(.isHeader)
                 .fixedSize()

@@ -24,9 +24,21 @@ enum RemoteHIDIdentity {
     }
 
     static func modelNumber(entry: io_registry_entry_t) -> String? {
+        inheritedString("ModelNumber", entry: entry)
+    }
+
+    static func productName(registryID: UInt64) -> String? {
+        property(registryID: registryID) { inheritedString(kIOHIDProductKey, entry: $0) }
+    }
+
+    static func transport(registryID: UInt64) -> String? {
+        property(registryID: registryID) { inheritedString(kIOHIDTransportKey, entry: $0) }
+    }
+
+    private static func inheritedString(_ key: String, entry: io_registry_entry_t) -> String? {
         guard entry != 0 else { return nil }
         return IORegistryEntrySearchCFProperty(
-            entry, kIOServicePlane, "ModelNumber" as CFString, kCFAllocatorDefault,
+            entry, kIOServicePlane, key as CFString, kCFAllocatorDefault,
             IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
         ) as? String
     }

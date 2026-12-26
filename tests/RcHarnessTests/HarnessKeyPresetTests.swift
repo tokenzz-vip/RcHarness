@@ -63,6 +63,9 @@ final class HarnessKeyPresetTests: XCTestCase {
                 if remote.adapter == .siriRemote {
                     XCTAssertEqual(model.effectiveMapping[.mute].action, .mute)
                     gestures += [(.mute, .double), (.mute, .long)]
+                } else if remote.adapter == .g10sProBT {
+                    gestures.append((menu, .single))
+                    XCTAssertEqual(model.effectiveMapping[menu, .double].action, .disabled)
                 } else {
                     gestures += [(menu, .single), (menu, .double)]
                 }
@@ -76,10 +79,11 @@ final class HarnessKeyPresetTests: XCTestCase {
                     XCTAssertTrue(macro.tagIDs.contains(id))
                 }
                 XCTAssertEqual(model.effectiveMapping[.home].action, .showDesktop)
-                XCTAssertEqual(model.effectiveMapping[.home, .double].action, .escape)
+                XCTAssertEqual(model.effectiveMapping[.home, .double].action, remote.adapter == .g10sProBT ? .disabled : .escape)
                 XCTAssertEqual(model.effectiveMapping[.buttonA].action, .enter)
                 XCTAssertEqual(model.effectiveMapping[.buttonA, .long].action, .openPhrases)
-                XCTAssertEqual(model.effectiveMapping[.buttonB, .long].action, .rapidDelete)
+                let delete: ControllerInput = remote.adapter == .g10sProBT ? .delete : .buttonB
+                XCTAssertEqual(model.effectiveMapping[delete, .long].action, .rapidDelete)
                 XCTAssertEqual(model.effectiveMapping[.rightShoulder].action, .volumeUp)
                 XCTAssertEqual(model.effectiveMapping[.leftShoulder].action, .volumeDown)
                 model.update(ButtonMapping(action: .copy), for: .dpadUp, trigger: .single)

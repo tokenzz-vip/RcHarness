@@ -76,8 +76,8 @@ struct SetupView: View {
 
     private var stepHeader: some View {
         HStack(alignment: .top, spacing: 0) {
-            ForEach(SetupStep.allCases) { step in
-                stepButton(for: step)
+            ForEach(Array(setup.steps.enumerated()), id: \.element.id) { index, step in
+                stepButton(for: step, number: index + 1)
             }
         }
         .background(alignment: .top) { stepConnections }
@@ -91,12 +91,12 @@ struct SetupView: View {
 
     // Keep these expressions separate so Xcode 16's SwiftUI type checker can
     // compile the progress header as well as newer toolchains do.
-    private func stepButton(for step: SetupStep) -> some View {
+    private func stepButton(for step: SetupStep, number: Int) -> some View {
         let current = step == setup.step
         let previous = step.index < setup.step.index
         return Button { setup.goBack(to: step) } label: {
             VStack(spacing: 10) {
-                stepIndicator(for: step, current: current, previous: previous)
+                stepIndicator(number: number, current: current, previous: previous)
                 Text(title(step))
                     .font(.system(size: 12, weight: current ? .semibold : .regular))
                     .foregroundStyle(current ? Color.primary : Color.secondary)
@@ -107,12 +107,12 @@ struct SetupView: View {
         }
         .buttonStyle(SetupStepButtonStyle())
         .disabled(step.index > setup.step.index)
-        .accessibilityLabel("第 \(step.index + 1) 步，\(title(step))")
+        .accessibilityLabel("第 \(number) 步，\(title(step))")
         .accessibilityValue(current ? "当前步骤" : previous ? "已完成，可返回" : "待完成")
         .accessibilityAddTraits(current ? .isSelected : [])
     }
 
-    private func stepIndicator(for step: SetupStep, current: Bool, previous: Bool) -> some View {
+    private func stepIndicator(number: Int, current: Bool, previous: Bool) -> some View {
         let fill = current ? model.colorMode.actionTint : previous ? model.colorMode.selectionBackground : SettingsStyle.panelBackground
         let border: Color = current ? model.colorMode.actionTint : previous ? model.colorMode.tint : .primary.opacity(0.18)
         let foreground: Color = current ? .white : previous ? .accentColor : .secondary
@@ -123,7 +123,7 @@ struct SetupView: View {
                 Image(systemName: "checkmark")
                     .font(.system(size: 12, weight: .semibold))
             } else {
-                Text("\(step.index + 1)")
+                Text("\(number)")
                     .font(.system(size: 12, weight: .semibold)).monospacedDigit()
             }
         }
@@ -134,8 +134,8 @@ struct SetupView: View {
 
     private var stepConnections: some View {
         GeometryReader { geometry in
-            let column = geometry.size.width / CGFloat(SetupStep.allCases.count)
-            ForEach(0..<(SetupStep.allCases.count - 1), id: \.self) { index in
+            let column = geometry.size.width / CGFloat(setup.steps.count)
+            ForEach(0..<(setup.steps.count - 1), id: \.self) { index in
                 stepConnection(at: index, columnWidth: column)
             }
         }
@@ -164,8 +164,8 @@ struct SetupView: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                if setup.step != .welcome {
-                    Button("上一步") { setup.goBack(to: SetupStep.allCases[setup.step.index - 1]) }
+                if let previous = setup.previousStep {
+                    Button("上一步") { setup.goBack(to: previous) }
                 }
                 // Step counter removed — the step header already shows position clearly
                 Spacer(minLength: 0)
@@ -177,7 +177,7 @@ struct SetupView: View {
                 }
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.defaultAction)
-                .disabled(!setup.canContinue(readiness) || model.audioBusy)
+                .disabled(!setup.canContinue(readiness) || (setup.supportsVoiceInput && model.audioBusy))
             }.controlSize(.large)
         }
         .padding(.horizontal, 36).padding(.vertical, 20)
@@ -185,13 +185,17 @@ struct SetupView: View {
 
     private var subtitle: String {
         switch setup.step {
-        case .welcome: "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。"
+        case .welcome: setup.supportsVoiceInput
+            ? "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。"
+            : "连接遥控器并检查按键。你可以随时暂停，之后从设置中继续。"
         case .permissions: "逐项授权后返回 RcHarness，状态会自动刷新。权限由 macOS 管理。"
-        case .remote: "选择手中的型号，在 macOS 蓝牙设置中完成配对，再按一下非语音键。"
+        case .remote: "选择手中的型号，在 macOS 蓝牙设置中完成配对，再按一下方向键。"
         case .audio: model.useRemoteMicrophone ? "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。" : "在输入法或听写工具中选择收音设备。"
         case .voice: siriRemote ? "选择 Siri 键的用途。两种用途都需要按住侧键说话。" : "让 RcHarness 发送的快捷键，与目标输入法或听写工具的语音快捷键保持一致。"
         case .test: usesSiri ? "按住 Siri 键，向遥控器说一句话，确认 Siri 能听到你。" : "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。"
-        case .complete: "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。"
+        case .complete: setup.supportsVoiceInput
+            ? "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。"
+            : "按键检查已通过。接下来可以使用默认按键，或为常用应用调整方案。"
         }
     }
 
@@ -233,15 +237,22 @@ struct SetupView: View {
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
                 Divider()
                 Label("检查系统权限与设备连接", systemImage: "lock.shield")
-                Label("选择麦克风与语音快捷键", systemImage: "mic")
+                if setup.supportsVoiceInput {
+                    Label("选择麦克风与语音快捷键", systemImage: "mic")
+                }
                 Label("实际试用，再确认完成", systemImage: "checkmark.circle")
             }
             SettingsPanel("开始前准备", symbol: "checklist") {
                 remotePicker
-                Text(model.remoteProfile.supportsBLEVoice ? "准备好支持的蓝牙遥控器和一个语音输入工具。安装或更新麦克风组件时，macOS 会请求管理员授权，并短暂重启音频服务。" : VoiceSetupGuidance.siriRemote)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(siriRemote ? "可以选择唤起 Siri 或语音输入。使用遥控器麦克风需要安装语音服务和虚拟麦克风，并启用蓝牙实时诊断。退出应用后诊断仍会保留，可在「连接与语音」中停用。" : "RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
-                    .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                if setup.supportsVoiceInput {
+                    Text(model.remoteProfile.supportsBLEVoice ? "准备好支持的蓝牙遥控器和一个语音输入工具。安装或更新麦克风组件时，macOS 会请求管理员授权，并短暂重启音频服务。" : VoiceSetupGuidance.siriRemote)
+                        .fixedSize(horizontal: false, vertical: true)
+                    Text(siriRemote ? "可以选择唤起 Siri 或语音输入。使用遥控器麦克风需要安装语音服务和虚拟麦克风，并启用蓝牙实时诊断。退出应用后诊断仍会保留，可在「连接与语音」中停用。" : "RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
+                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                } else {
+                    Text("当前型号支持按键映射，暂不支持语音输入。请准备好遥控器，按提示开启输入监控和辅助功能权限。")
+                        .fixedSize(horizontal: false, vertical: true)
+                }
             }
         }.font(.system(size: 13))
     }
@@ -291,13 +302,13 @@ struct SetupView: View {
                         status("语音连接", ready: model.voiceReady)
                         Text(model.voiceStatus).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                             .fixedSize(horizontal: false, vertical: true)
-                    } else {
+                    } else if siriRemote {
                         SiriMicrophoneControls(model: model)
                     }
                     Divider()
                     if setup.testedInputs.isEmpty {
                         Label {
-                            Text("按一下\(Text("非语音键").foregroundColor(SettingsStyle.errorColor).bold())，检查按键是否能被接收。")
+                            Text("按一下\(Text(setup.supportsVoiceInput ? "非语音键" : "方向键").foregroundColor(SettingsStyle.errorColor).bold())，检查按键是否能被接收。")
                         } icon: {
                             Image(systemName: "hand.tap")
                                 .font(.system(size: 16, weight: .medium))
@@ -308,7 +319,7 @@ struct SetupView: View {
                         Label("已收到：" + setup.testedInputs.sorted { $0.rawValue < $1.rawValue }.map(\.label).joined(separator: "、"), systemImage: "checkmark.circle.fill")
                             .foregroundStyle(successColor)
                     }
-                    Text("向导内的非语音键仅用于检测，不执行已配置的动作。")
+                    Text("此步骤中的按键仅用于检测，不执行已配置的动作。")
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 }.font(.system(size: 13))
             }
@@ -426,7 +437,11 @@ struct SetupView: View {
                 status("系统权限", ready: readiness.permissions)
                 status(model.remoteProfile.shortName, ready: readiness.remote)
                 if model.useRemoteMicrophone { status(receiverName, ready: readiness.audio) }
-                status("语音试用已确认", ready: setup.voiceTestSucceeded && setup.transcriptConfirmed)
+                if setup.supportsVoiceInput {
+                    status("语音试用已确认", ready: setup.voiceTestSucceeded && setup.transcriptConfirmed)
+                } else {
+                    status("按键检查", ready: !setup.testedInputs.isEmpty)
+                }
             }
             SettingsPanel("接下来可以做什么", symbol: "keyboard") {
                 Text("在“按键”中查看默认映射，在“\(SettingsPage.harness.title)”中为各个应用选择按键方案。长按确认键可以唤出常用语。")
@@ -445,6 +460,7 @@ struct SetupView: View {
             return model.useRemoteMicrophone ? "等待当前遥控器的按键和语音连接，可返回连接步骤重新检查。" : "等待当前遥控器的按键连接。"
         }
         if setup.step == .remote { return nil }
+        if !setup.supportsVoiceInput { return "请返回连接步骤，重新检查遥控器按键。" }
         if !readiness.audio { return "请检查麦克风组件和接收设备；如有错误，可刷新设备或重新安装组件。" }
         if setup.step == .voice { return nil }
         if !readiness.outputHealthy { return "音频输出失败，请检查接收设备后发送测试音重试。" }

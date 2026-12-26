@@ -212,51 +212,19 @@ struct ProfilesPage: View {
         .accessibilityElement(children: .contain)
     }
 
-    /// Build unified preview items: regular inputs first, then global-only entries.
-    /// Global entries that share an input with a regular key are shown inline on
-    /// that key's row (isGlobal = true), so we never duplicate the same input.
+    /// Use the runtime mapping so that a global key only shows gestures
+    /// the current remote can actually send.
     private func keyPreviewItems(profile: SavedKeyProfile) -> [KeyPreviewItem] {
-        let inputs = model.remoteProfile.inputs.filter { $0 != .options }
-        // Map input → global entry for quick lookup.
-        let globalByInput: [ControllerInput: GlobalButtonEntry] = model.globalButtons.buttons
-            .reduce(into: [:]) { dict, entry in
-                if let input = entry.input { dict[input] = entry }
-            }
-        // Regular inputs — if the same input is also a global key, mark it and
-        // use the global mapping (which is what actually fires at runtime).
-        var items = inputs.map { input -> KeyPreviewItem in
-            if let entry = globalByInput[input] {
-                let pairs: [(ButtonTrigger, ButtonMapping)] = [
-                    (.single, entry.single), (.double, entry.double), (.long, entry.long)
-                ]
-                let assigned = pairs.compactMap { trigger, mapping -> (ButtonTrigger, String)? in
-                    mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
-                }
-                return KeyPreviewItem(id: input.rawValue, label: model.remoteProfile.label(for: input),
-                                      symbol: input.symbol, isGlobal: true, assigned: assigned)
-            }
-            let assigned = ButtonTrigger.allCases.compactMap { trigger -> (ButtonTrigger, String)? in
-                let value = profile.mapping[input, trigger]
+        let remote = model.remoteProfile
+        let effective = model.globalButtons.applying(to: profile.mapping, profile: remote)
+        return remote.inputs.filter { $0 != .options }.map { input in
+            let assigned = remote.supportedTriggers(for: input).compactMap { trigger -> (ButtonTrigger, String)? in
+                let value = effective[input, trigger]
                 return value.action == .disabled ? nil : (trigger, model.mappingTitle(value))
             }
-            return KeyPreviewItem(id: input.rawValue, label: model.remoteProfile.label(for: input),
-                                  symbol: input.symbol, isGlobal: false, assigned: assigned)
+            return KeyPreviewItem(id: input.rawValue, label: remote.label(for: input), symbol: input.symbol,
+                                  isGlobal: model.isGlobalInput(input), assigned: assigned)
         }
-        // Global entries whose input is NOT in the regular list (extra global-only keys).
-        let regularInputSet = Set(inputs)
-        for entry in model.globalButtons.buttons {
-            guard let input = entry.input, !regularInputSet.contains(input) else { continue }
-            let pairs: [(ButtonTrigger, ButtonMapping)] = [
-                (.single, entry.single), (.double, entry.double), (.long, entry.long)
-            ]
-            let assigned = pairs.compactMap { trigger, mapping -> (ButtonTrigger, String)? in
-                mapping.action == .disabled ? nil : (trigger, model.mappingTitle(mapping))
-            }
-            items.append(KeyPreviewItem(id: entry.id.uuidString,
-                                        label: model.remoteProfile.label(for: input), symbol: input.symbol,
-                                        isGlobal: true, assigned: assigned))
-        }
-        return items
     }
 
     /// Read-only summary of regular and global buttons.

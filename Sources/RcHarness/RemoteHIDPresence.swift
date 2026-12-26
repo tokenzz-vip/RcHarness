@@ -13,6 +13,7 @@ enum RemoteHIDPresence {
         var vendorID: Int?
         var productID: Int?
         var name: String?
+        var transport: String?
         var modelNumber: String?
         var physicalID: String
     }
@@ -27,7 +28,8 @@ enum RemoteHIDPresence {
             let resolvedModel = model.flatMap { $0.isEmpty ? nil : $0 }
                 ?? (candidates.count == 1 ? confirmedModelNumber : nil)
             for profile in profiles where profile.matchesHID(vendorID: device.vendorID, productID: device.productID,
-                                                            name: device.name, modelNumber: resolvedModel) {
+                                                            name: device.name, transport: device.transport,
+                                                            modelNumber: resolvedModel) {
                 connected.insert(profile.id)
             }
         }

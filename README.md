@@ -75,6 +75,7 @@ RcHarness 是一款原生 macOS 菜单栏应用，通过蓝牙遥控器操作 Ch
 | 小米蓝牙遥控器 2 | RC001-MS | 长按 |
 | 小米蓝牙遥控器 2 Pro | RC003-MS | 长按 |
 | Google Chromecast 遥控器 | G9N9N | 长按或点按（默认） |
+| G10S PRO BT 飞鼠遥控器 | G10S PRO BT | 仅适配蓝牙按键，待真机验证 |
 | Apple Siri Remote 第 2 代 | A2540 | 按住侧键唤起 Siri 或语音输入，松开结束（实验性） |
 | Apple Siri Remote 第 3 代 | A2854 | 按住侧键唤起 Siri 或语音输入，松开结束（实验性） |
 | Apple Siri Remote 第 4 代 | A3592 | 按住侧键唤起 Siri 或语音输入，松开结束（实验性） |
@@ -85,6 +86,8 @@ RcHarness 是一款原生 macOS 菜单栏应用，通过蓝牙遥控器操作 Ch
 > Google 遥控器仅验证了拼多多店铺「金利达数码科技大全」销售的 G9N9N。**其他店铺、批次或同型号产品尚未验证，兼容性不作保证。**
 
 所有型号均提供实体按键映射和方向键鼠标模式。小米和 Chromecast 关闭「使用遥控器麦克风」后，均可长按或点按触发语音工具。
+
+**G10S PRO BT** 在右上角的遥控器菜单选择该型号，拔下 USB 接收器，同时长按 OK 和返回键至指示灯闪烁，在 Mac 蓝牙设置中连接 `G10_REMOTE`。关闭遥控器自带的飞鼠后，用方向键和 OK 检查按键高亮。开启飞鼠时，指针和鼠标左键由系统处理。本次未适配 2.4 GHz 接收器、语音键、遥控器麦克风和电量。详见[按键与验证范围](docs/behavior.md#g10s-pro-bt)。
 
 **Siri Remote** 在设置向导中按[代际](https://support.apple.com/en-za/103233)和[型号](https://appledb.dev/device-selection/Remote.html)选择。靠近 Mac，同时按住[返回和音量加约 5 秒](https://support.apple.com/en-ie/102569)，在系统蓝牙设置中连接新出现的设备。按键连接后，右上角和「连接与语音」会显示 macOS 提供的电量，无需麦克风授权。在「连接与语音 → Siri 键」点「按键设置」可选择「唤起 Siri」或「语音输入」，也可从「按键映射」或设置向导中设置。两种用途共用同一套麦克风设置。
 
@@ -131,9 +134,11 @@ RcHarness 是一款原生 macOS 菜单栏应用，通过蓝牙遥控器操作 Ch
 | 主页键 | 显示桌面 | Escape | 未设置 |
 | 小米 TV 键／Chromecast 输入源键 | 切换应用 | 查看所有窗口 | 显示桌面 |
 
+G10S PRO BT 的全局按键可在「连接与按键」中设置。电源键沿用上表操作。长按返回键触发主页，默认显示桌面。播放 / 暂停键单击控制播放，双击切换应用，长按查看所有窗口。
+
 Siri Remote 的电源键单击打开运行中的应用列表。长按电源键可能让 Mac 进入睡眠，因此停止映射改为长按 TV 键。TV 键的单击和双击沿用主页键设置。播放 / 暂停键单击控制播放，双击切换应用，长按查看所有窗口。
 
-这三项固定保留，第一项必选，后两项可留空。可在「连接与语音 → 全局按键」添加其他全局按键，也可从主面板或菜单栏重新启用遥控器映射。
+这三项固定保留，第一项必选，后两项可留空。可在连接页的「全局按键」中添加其他全局按键，也可从主面板或菜单栏重新启用遥控器映射。
 
 ## 常见问题
 
@@ -179,6 +184,7 @@ RC_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/RcHarness.app
 .build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-pages-dark --dark --narrow --color-mode cobalt
 # 按当前型号导出指定应用的映射（默认 chatgpt）
 .build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-claude --remote-profile xiaomi-rc001 --harness claude
+.build/RcHarness.app/Contents/MacOS/RcHarness --render-settings /tmp/rcharness-g10s --remote-profile g10s-pro-bt
 ```
 
 详细说明：[界面与运行时行为](docs/behavior.md) · [小米 RC001-MS 适配](docs/xiaomi-rc001.md) · [Google G9N9N 适配](docs/google-g9n9n.md)

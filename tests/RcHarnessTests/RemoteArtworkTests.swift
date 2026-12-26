@@ -1,3 +1,4 @@
+import AppKit
 import XCTest
 @testable import RcHarness
 
@@ -41,8 +42,8 @@ final class RemoteArtworkTests: XCTestCase {
         }
     }
 
-    func testGoogleConnectorsFollowPhysicalOrderWithoutOverlappingLeaders() throws {
-        for profile in [RemoteProfiles.googleG9N9N] {
+    func testConnectorsFollowPhysicalOrderWithoutOverlappingLeaders() throws {
+        for profile in [RemoteProfiles.googleG9N9N, RemoteProfiles.g10sProBT] {
             for size in [CGSize(width: 700, height: 468), CGSize(width: 1120, height: 620)] {
                 let layout = MappingLayout(size: size, profile: profile)
                 let positions = RemoteArtworkView.connectorPositions(for: profile.artwork)
@@ -57,8 +58,10 @@ final class RemoteArtworkTests: XCTestCase {
                                              "Leaders for \(upper) and \(lower) must remain separated")
                     }
                 }
-                XCTAssertTrue(layout.rightInputs.contains(.inputSource), "Input source must connect from its own side")
-                XCTAssertEqual(layout.leftInputs.last, .power)
+                if profile.adapter == .chromecast {
+                    XCTAssertTrue(layout.rightInputs.contains(.inputSource), "Input source must connect from its own side")
+                    XCTAssertEqual(layout.leftInputs.last, .power)
+                }
                 for input in profile.inputs {
                     let point = try XCTUnwrap(positions[input])
                     let bounds = CGRect(origin: .zero, size: CGSize(width: layout.remoteWidth, height: layout.remoteHeight))
@@ -67,6 +70,25 @@ final class RemoteArtworkTests: XCTestCase {
                 }
             }
         }
+    }
+
+    func testG10sSharesHomeAndBackKeyAndLeavesHardwareSwitchesAlone() throws {
+        let artwork = RemoteProfiles.g10sProBT.artwork
+        let root = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+            .deletingLastPathComponent().deletingLastPathComponent()
+        let data = try Data(contentsOf: root.appendingPathComponent("assets/app/" + artwork.assetName))
+        let image = try XCTUnwrap(NSBitmapImageRep(data: data))
+        let bounds = CGRect(x: 0, y: 0, width: image.pixelsWide, height: image.pixelsHigh)
+        XCTAssertEqual(RemoteArtworkView.artworkAspectRatio(for: artwork), bounds.width / bounds.height)
+        let buildScript = try String(contentsOf: root.appendingPathComponent("scripts/build_app.sh"))
+        XCTAssertTrue(buildScript.contains(artwork.assetName))
+        func hit(_ x: CGFloat, _ y: CGFloat) -> ControllerInput? {
+            RemoteArtworkView.input(at: CGPoint(x: x, y: y), in: bounds, artwork: artwork)
+        }
+        XCTAssertEqual(hit(66, 429), .home)
+        XCTAssertEqual(hit(110, 429), .buttonB)
+        XCTAssertNil(hit(223, 151), "The air mouse switch belongs to the hardware")
+        XCTAssertNil(hit(160, 550), "Microphone has no mapping")
     }
 
     func testPhysicalPressesOverridePreviewWithoutChangingTheOpenEditor() {
@@ -97,7 +119,7 @@ final class RemoteArtworkTests: XCTestCase {
     }
 
     func testButtonCentresAndArrowTipsHitTheSameControlsAtEverySize() throws {
-        for profile in [RemoteProfiles.xiaomiRC001, RemoteProfiles.xiaomiRC003] {
+        for profile in [RemoteProfiles.xiaomiRC001, RemoteProfiles.xiaomiRC003, RemoteProfiles.g10sProBT] {
             for size in [CGSize(width: 80, height: 316), CGSize(width: 180, height: 520),
                          CGSize(width: 260, height: 1100)] {
                 let bounds = RemoteArtworkView.artworkBounds(in: size, artwork: profile.artwork)

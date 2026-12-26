@@ -1,3 +1,4 @@
+import Carbon.HIToolbox
 import Foundation
 
 extension RemoteMapping {
@@ -18,9 +19,21 @@ extension RemoteMapping {
         guard let preset = HarnessKeyPreset.forHarness(harnessID) else { return .defaults }
         var mapping = Self.defaults
         mapping[.buttonA, .long] = ButtonMapping(action: .openPhrases)
-        mapping[.buttonB, .long] = ButtonMapping(action: .rapidDelete)
         mapping[.home] = ButtonMapping(action: .showDesktop)
-        mapping[.home, .double] = ButtonMapping(action: .escape)
+        if profile.adapter == .g10sProBT {
+            mapping[.buttonB] = ButtonMapping(action: .escape)
+            mapping[.delete] = ButtonMapping(action: .backspace)
+            mapping[.delete, .long] = ButtonMapping(action: .rapidDelete)
+            mapping[.pageUp] = ButtonMapping(action: .recordedShortcut,
+                shortcut: RecordedShortcut(keyCode: UInt16(kVK_PageUp), modifiers: 0, label: "Page Up"))
+            mapping[.pageDown] = ButtonMapping(action: .recordedShortcut,
+                shortcut: RecordedShortcut(keyCode: UInt16(kVK_PageDown), modifiers: 0, label: "Page Down"))
+            mapping[.playPause] = ButtonMapping(action: .playPause)
+            mapping[.options] = ButtonMapping(action: .disabled)
+        } else {
+            mapping[.buttonB, .long] = ButtonMapping(action: .rapidDelete)
+            mapping[.home, .double] = ButtonMapping(action: .escape)
+        }
         let navigation: [ControllerInput] = [.dpadUp, .dpadRight, .dpadDown, .dpadLeft, .rightShoulder, .leftShoulder]
         let navigationActions = profile.adapter == .chromecast
             ? preset.chromecastNavigation ?? preset.navigation : preset.navigation
@@ -38,7 +51,9 @@ extension RemoteMapping {
         mapping[menu] = preset.action(named: preset.menuSingle, macros: macros)
         let menuDouble = profile.adapter == .chromecast
             ? preset.chromecastMenuDouble ?? preset.menuDouble : preset.menuDouble
-        mapping[menu, .double] = preset.action(named: menuDouble, macros: macros)
+        if profile.supportedTriggers(for: menu).contains(.double) {
+            mapping[menu, .double] = preset.action(named: menuDouble, macros: macros)
+        }
         if profile.id == RemoteProfiles.xiaomiRC001.id && harnessID == "chatgpt" {
             mapping[.dpadUp, .long] = preset.action(named: preset.extraLeft, macros: macros)
             mapping[.dpadDown, .long] = preset.action(named: preset.extraRight, macros: macros)

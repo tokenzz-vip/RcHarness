@@ -56,6 +56,17 @@ final class SetupFlow: ObservableObject {
     @Published var toolConfigured = false
     @Published var transcriptConfirmed = false
     var usesRemoteMicrophone = true
+    var supportsVoiceInput = true {
+        didSet {
+            if oldValue != supportsVoiceInput, step.index > SetupStep.remote.index {
+                step = .remote
+            }
+        }
+    }
+    var steps: [SetupStep] {
+        supportsVoiceInput ? SetupStep.allCases : [.welcome, .permissions, .remote, .complete]
+    }
+    var previousStep: SetupStep? { steps.last { $0.index < step.index } }
     private let defaults: UserDefaults
     private var voiceActive = false
     /// Release active actions whenever the input routing policy changes.
@@ -93,7 +104,8 @@ final class SetupFlow: ObservableObject {
         switch step {
         case .welcome: true
         case .permissions: readiness.permissions
-        case .remote: readiness.permissions && readiness.remote && !testedInputs.isEmpty
+        case .complete where !supportsVoiceInput, .remote:
+            readiness.permissions && readiness.remote && !testedInputs.isEmpty
         case .audio: readiness.permissions && readiness.remote && readiness.audio
         case .voice: readiness.ready && toolConfigured
         case .test, .complete: readiness.ready && readiness.outputHealthy && voiceTestSucceeded && transcriptConfirmed
@@ -105,15 +117,15 @@ final class SetupFlow: ObservableObject {
         if step == .complete {
             completed = true
             isPresented = false
-        } else {
-            step = SetupStep.allCases[step.index + 1]
+        } else if let next = steps.first(where: { $0.index > step.index }) {
+            step = next
         }
         onRoutingChange?()
         save()
     }
 
     func goBack(to destination: SetupStep) {
-        guard isPresented, destination.index < step.index else { return }
+        guard isPresented, destination.index < step.index, steps.contains(destination) else { return }
         step = destination
         onRoutingChange?()
         resetVoiceTest()
@@ -128,7 +140,7 @@ final class SetupFlow: ObservableObject {
         return !(step == .test && input == .options)
     }
 
-    var allowsVoiceCapture: Bool { !isPresented || step == .test }
+    var allowsVoiceCapture: Bool { supportsVoiceInput && (!isPresented || step == .test) }
     var voiceTestSucceeded: Bool { voiceStarted && (!usesRemoteMicrophone || voiceSamplesReceived) && voiceEnded }
 
     func observeVoice(_ event: RemoteVoiceStreamEvent) {

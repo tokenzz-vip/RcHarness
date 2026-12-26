@@ -343,7 +343,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let ready = model.inputGranted && model.accessibilityGranted
         if !inputPermissionsWereReady, ready {
             hid.rescan()
-            model.postNotice("语音按键权限已就绪", level: .success)
+            model.postNotice("按键权限已就绪", level: .success)
             AudioDiagnostics.log("[RcHarness] voice permissions restored; HID restarted")
         }
         inputPermissionsWereReady = ready
@@ -1279,6 +1279,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             let statisticsMonthsPreview = index == pages.count + 17
             let macroEditorPreview = index == pages.count + 18
             let shortcutsPreview = index == pages.count + 21
+            if !dashboardModel.remoteProfile.supportsVoiceInput && (voiceEditorPreview || audioFailurePreview) {
+                render(index + 1)
+                return
+            }
             if shortcutsPreview {
                 dashboardModel.activateHarness(previewHarnessID)
                 dashboardModel.update(ButtonMapping(action: .showShortcuts), for: .buttonB, trigger: .double)
@@ -1287,10 +1291,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             } else if macroEditorPreview {
                 for notice in dashboardModel.actionNotices { dashboardModel.dismissNotice(notice.id) }
                 dashboardModel.page = .mapping
-                dashboardModel.selectedInput = .buttonY
+                dashboardModel.selectedInput = dashboardModel.remoteProfile.inputs.contains(.buttonY) ? .buttonY : .dpadUp
                 dashboardModel.selectedTrigger = .long
                 dashboardModel.update(ButtonMapping(action: .macro, referenceID: dashboardModel.macros.first?.id.uuidString),
-                                      for: .buttonY, trigger: .long)
+                                      for: dashboardModel.selectedInput, trigger: .long)
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else if statisticsYearsPreview || statisticsMonthsPreview {
                 for notice in dashboardModel.actionNotices { dashboardModel.dismissNotice(notice.id) }
@@ -1353,9 +1357,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else if rapidDeletePreview {
                 dashboardModel.page = .mapping
-                dashboardModel.selectedInput = .buttonB
+                dashboardModel.selectedInput = dashboardModel.remoteProfile.inputs.contains(.delete) ? .delete : .buttonB
                 dashboardModel.selectedTrigger = .long
-                dashboardModel.update(ButtonMapping(action: .rapidDelete), for: .buttonB, trigger: .long)
+                dashboardModel.update(ButtonMapping(action: .rapidDelete), for: dashboardModel.selectedInput, trigger: .long)
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else if phrasePreview {
                 phrasePicker.show(phrases: dashboardModel.phrases, assignments: dashboardModel.phraseAssignments,
@@ -1371,7 +1375,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             } else if voiceEditorPreview || profileNamePreview {
                 harnessSwitcher.model.dismiss(reason: "render-voice-editor")
                 dashboardModel.page = .mapping
-                dashboardModel.selectedInput = .options
+                if voiceEditorPreview { dashboardModel.selectedInput = .options }
                 dashboardModel.selectedTrigger = .single
                 windowController.window?.makeKeyAndOrderFront(nil)
             } else {
@@ -1584,7 +1588,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         preview.isConnected = true
         if preview.remoteProfile.adapter == .siriRemote {
             preview.setSiriMicrophoneStatus(.liveReady)
-        } else {
+        } else if preview.remoteProfile.supportsBLEVoice {
             preview.voiceReady = true
             preview.voiceStatus = "语音服务已连接"
         }
@@ -1594,7 +1598,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         preview.outputUID = RemoteMicrophoneOutput.deviceUID
         preview.outputDevices = [RemoteAudioDevice(id: preview.outputUID, name: RemoteMicrophoneOutput.deviceName)]
         preview.setup.present()
-        for step in SetupStep.allCases {
+        for step in preview.setup.steps {
             let content = NSHostingView(rootView: SetupView(model: preview, setup: preview.setup))
             content.appearance = NSApp.appearance
             content.frame = NSRect(origin: .zero, size: windowController.window?.contentView?.bounds.size ?? SettingsStyle.minimumWindowSize)

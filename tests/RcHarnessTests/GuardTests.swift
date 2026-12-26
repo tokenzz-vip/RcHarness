@@ -129,6 +129,11 @@ final class GuardTests: XCTestCase {
     }
 
     func testMappingNeverTouchesMouseServiceWithSameRemoteIdentity() throws {
+        try checkCompositeDevice(RemoteProfiles.xiaomiRC003)
+        try checkCompositeDevice(RemoteProfiles.g10sProBT)
+    }
+
+    private func checkCompositeDevice(_ profile: RemoteProfile) throws {
         let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: directory) }
@@ -136,20 +141,38 @@ final class GuardTests: XCTestCase {
         let pipe = Pipe()
         try pipe.fileHandleForWriting.write(contentsOf: Data("mapping\n".utf8))
         try pipe.fileHandleForWriting.close()
-        let profile = RemoteProfiles.xiaomiRC003
         let original = [RemoteKeyMapping(source: 0x700000052, destination: 0x700000004)]
         var current: [Int: [RemoteKeyMapping]] = [1: original, 2: original]
         var writes: [Int] = []
+        let identity = RemoteVolumeGuardWorker.DeviceIdentity(modelNumber: { _ in profile.model },
+            productName: { $0 == 1 || $0 == 2 ? profile.model : nil }, transport: { _ in "Bluetooth Low Energy" })
         let worker = RemoteVolumeGuardWorker(directory: directory, input: pipe.fileHandleForReading,
-                                             profiles: [profile]) { arguments in
+                                             profiles: [profile], identity: identity) { arguments in
             switch arguments.first {
             case "list":
-                let records: [[String: Any]] = [
+                var records: [[String: Any]] = [
                     ["type": "service", "IORegistryEntryID": 1, "VendorID": profile.vendorID!,
                      "ProductID": profile.productID!, "LocationID": 11, "PrimaryUsagePage": 1, "PrimaryUsage": 6],
                     ["type": "service", "IORegistryEntryID": 2, "VendorID": profile.vendorID!,
                      "ProductID": profile.productID!, "LocationID": 12, "PrimaryUsagePage": 1, "PrimaryUsage": 2],
                 ]
+                if profile.adapter == .g10sProBT {
+                    // The G10 service inherits its name from the provider.
+                    // Neither another named keyboard nor an anonymous one
+                    // with the same VID/PID may receive its suppression map.
+                    for id in [3, 4, 5] {
+                        var keyboard = records[0]
+                        keyboard["IORegistryEntryID"] = id
+                        keyboard["LocationID"] = id + 10
+                        if id == 3 { keyboard["Product"] = "T1-Remote" }
+                        if id == 5 {
+                            keyboard["Product"] = profile.model
+                            keyboard["Transport"] = "USB"
+                        }
+                        records.append(keyboard)
+                        current[id] = original
+                    }
+                }
                 return try records.reduce(into: Data()) { data, record in
                     data.append(try JSONSerialization.data(withJSONObject: record))
                     data.append(0x0A)
@@ -176,6 +199,7 @@ final class GuardTests: XCTestCase {
 
         XCTAssertTrue(worker.run())
         XCTAssertEqual(writes, [1, 1], "Only the keyboard service may receive temporary mappings")
+        XCTAssertEqual(current[1], original)
         XCTAssertEqual(current[2], original)
     }
 

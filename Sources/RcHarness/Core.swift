@@ -3,13 +3,14 @@ import CoreGraphics
 import SiriRemoteSupport
 
 enum RemoteAdapter: Equatable {
-    case xiaomi, chromecast, siriRemote
+    case xiaomi, chromecast, g10sProBT, siriRemote
 
     var usesATVVVoiceButton: Bool { self == .chromecast }
 }
 
 enum RemoteValidation: String {
     case voiceVerified = "语音已实测"
+    case hidPreview = "按键适配待实测"
 }
 
 enum SiriRemoteGeneration: Int {
@@ -58,6 +59,12 @@ struct RemoteProfile: Identifiable, Equatable {
     /// Physical buttons held together to enter Bluetooth pairing mode.
     var pairingButtons: [ControllerInput] = []
     var pairingHint: String = ""
+    /// Firmware emits a distinct command for a hold or handles it locally.
+    var singlePressInputs: Set<ControllerInput> = []
+
+    func supportedTriggers(for input: ControllerInput) -> [ButtonTrigger] {
+        singlePressInputs.contains(input) ? [.single] : input.supportedTriggers
+    }
 
     var modelCaption: String {
         guard case .siriRemote(let generation) = artwork else { return model }
@@ -104,9 +111,13 @@ struct RemoteProfile: Identifiable, Equatable {
         }
     }
 
-    func matchesHID(vendorID: Int?, productID: Int?, name: String?, modelNumber: String? = nil) -> Bool {
+    var requiresBluetoothProductName: Bool { adapter == .g10sProBT }
+
+    func matchesHID(vendorID: Int?, productID: Int?, name: String?, transport: String? = nil,
+                    modelNumber: String? = nil) -> Bool {
         if let vendor = self.vendorID, let product = self.productID {
             return vendorID == vendor && productID == product
+                && (!requiresBluetoothProductName || (transport == "Bluetooth Low Energy" && matchesBluetoothName(name)))
                 && (!requiresHIDModelConfirmation || acceptsVoiceModel(modelNumber))
         }
         return name.map { hidProductNames.contains($0) } ?? false
@@ -115,18 +126,20 @@ struct RemoteProfile: Identifiable, Equatable {
     /// BLE confirms the selected model; each HID device must also belong to
     /// that model. Older systems without a device model can only fall back to
     /// BLE confirmation when there is a single physical candidate.
-    func matchesHIDDevice(vendorID: Int?, productID: Int?, name: String?,
+    func matchesHIDDevice(vendorID: Int?, productID: Int?, name: String?, transport: String? = nil,
                           confirmedModelNumber: String?, deviceModelNumber: String?, isOnlyCandidate: Bool) -> Bool {
         guard !requiresHIDModelConfirmation || acceptsVoiceModel(confirmedModelNumber) else { return false }
         let deviceModel = deviceModelNumber?.trimmingCharacters(in: .controlCharacters.union(.whitespacesAndNewlines))
         let model = deviceModel.flatMap { $0.isEmpty ? nil : $0 } ?? (isOnlyCandidate ? confirmedModelNumber : nil)
-        return matchesHID(vendorID: vendorID, productID: productID, name: name, modelNumber: model)
+        return matchesHID(vendorID: vendorID, productID: productID, name: name, transport: transport, modelNumber: model)
     }
 
+    var supportsVoiceInput: Bool { inputs.contains(.options) }
     var supportsBLEVoice: Bool { !voiceModelNumbers.isEmpty }
     var supportsVoicePnPIdentity: Bool { adapter == .chromecast && vendorID != nil && productID != nil }
 
     func label(for input: ControllerInput) -> String {
+        if adapter == .g10sProBT && input == .home { return "主页（长按返回）" }
         if adapter == .siriRemote {
             if input == .home { return "TV / 主页" }
             if input == .options { return "Siri 键" }
@@ -219,6 +232,23 @@ enum RemoteProfiles {
         pairingHint: "同时长按约 3 秒，直到指示灯开始闪烁，再在蓝牙设置中选择遥控器并点击“连接”。"
     )
 
+    // The Bluetooth air mouse shares its numeric identity with T1-Remote.
+    // Require a known product name for both input and native-key protection.
+    static let g10sProBT = RemoteProfile(
+        id: "g10s-pro-bt", displayName: "G10S PRO BT 飞鼠遥控器",
+        shortName: "G10S PRO BT", model: "G10S PRO BT", keyProfilePrefix: "G10-",
+        vendorID: 0x620A, productID: 0x0407,
+        voiceModelNumbers: [], supportsVoiceTap: false,
+        bluetoothNames: ["g10_remote", "g10-remote", "g10 remote", "g10s pro bt", "g10s-pro-bt", "g10s_pro_bt", "g10s pro"],
+        bluetoothNameFragments: [],
+        inputs: [.power, .playPause, .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .buttonA,
+                 .buttonB, .home, .menu, .pageUp, .pageDown, .rightShoulder, .leftShoulder, .delete, .mute],
+        adapter: .g10sProBT, artwork: .g10sProBT, validation: .hidPreview,
+        pairingButtons: [.buttonA, .buttonB],
+        pairingHint: "拔下 USB 接收器，同时长按 OK 和返回，直到指示灯闪烁。在蓝牙设置中连接 G10_REMOTE。",
+        singlePressInputs: [.buttonB, .home, .menu]
+    )
+
     // AppleEmbeddedBluetoothButtons uses the Bluetooth SIG vendor ID.
     // The advertised product name can be the individual remote's serial.
     static let siriRemote2 = siriRemote(generation: .second, model: "A2540", productID: SiriRemoteProfile.second.rawValue)
@@ -242,7 +272,7 @@ enum RemoteProfiles {
         )
     }
 
-    static let all: [RemoteProfile] = [xiaomiRC001, xiaomiRC003, googleG9N9N, siriRemote2, siriRemote3, siriRemote4]
+    static let all: [RemoteProfile] = [xiaomiRC001, xiaomiRC003, googleG9N9N, g10sProBT, siriRemote2, siriRemote3, siriRemote4]
 }
 
 enum ControllerInput: String, Hashable, CaseIterable, Codable {
@@ -250,6 +280,7 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
     case dpadUp, dpadDown, dpadLeft, dpadRight
     case leftShoulder, rightShoulder
     case mute, inputSource, youtube, netflix, playPause
+    case pageUp, pageDown, delete
 
     var label: String {
         switch self {
@@ -271,6 +302,9 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
         case .youtube: "YouTube"
         case .netflix: "Netflix"
         case .playPause: "播放 / 暂停"
+        case .pageUp: "上一页"
+        case .pageDown: "下一页"
+        case .delete: "删除"
         }
     }
 
@@ -295,6 +329,9 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
         case .youtube: "play.rectangle"
         case .netflix: "film"
         case .playPause: "playpause"
+        case .pageUp: "arrow.up.to.line"
+        case .pageDown: "arrow.down.to.line"
+        case .delete: "delete.left"
         }
     }
 }
