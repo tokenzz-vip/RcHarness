@@ -1,5 +1,6 @@
 import Foundation
 import CoreGraphics
+import IOKit.hid
 import SiriRemoteSupport
 
 enum RemoteAdapter: Equatable {
@@ -88,7 +89,18 @@ struct RemoteProfile: Identifiable, Equatable {
                 "PrimaryUsagePage": 0x0D, "PrimaryUsage": 0x01]
     }
 
+    // IORegistry and the SDK use different spellings for the same BLE transport.
+    private static let bleTransports = ["Bluetooth Low Energy", kIOHIDTransportBluetoothLowEnergyValue]
+    var requiresBLEIdentity: Bool { adapter == .g10sProBT }
+
     var hidMatching: [[String: Any]] {
+        guard requiresBLEIdentity, let vendorID, let productID else { return hidServiceMatching }
+        return Self.bleTransports.map { ["VendorID": vendorID, "ProductID": productID, "Transport": $0] }
+    }
+
+    // hidutil services can inherit transport from a parent. Include every
+    // candidate when checking that a native-key write targets a unique service.
+    var hidServiceMatching: [[String: Any]] {
         if let vendorID, let productID {
             // AppleBluetoothRemote exposes separate button, audio, touch and
             // management interfaces with the same IDs. Only open the buttons.
@@ -111,14 +123,14 @@ struct RemoteProfile: Identifiable, Equatable {
         }
     }
 
-    var requiresBluetoothProductName: Bool { adapter == .g10sProBT }
-
     func matchesHID(vendorID: Int?, productID: Int?, name: String?, transport: String? = nil,
                     modelNumber: String? = nil) -> Bool {
         if let vendor = self.vendorID, let product = self.productID {
-            return vendorID == vendor && productID == product
-                && (!requiresBluetoothProductName || (transport == "Bluetooth Low Energy" && matchesBluetoothName(name)))
-                && (!requiresHIDModelConfirmation || acceptsVoiceModel(modelNumber))
+            guard vendorID == vendor, productID == product else { return false }
+            if requiresBLEIdentity {
+                guard let transport, Self.bleTransports.contains(transport), matchesBluetoothName(name) else { return false }
+            }
+            return !requiresHIDModelConfirmation || acceptsVoiceModel(modelNumber)
         }
         return name.map { hidProductNames.contains($0) } ?? false
     }
@@ -245,7 +257,7 @@ enum RemoteProfiles {
                  .buttonB, .home, .menu, .pageUp, .pageDown, .rightShoulder, .leftShoulder, .delete, .mute],
         adapter: .g10sProBT, artwork: .g10sProBT, validation: .hidPreview,
         pairingButtons: [.buttonA, .buttonB],
-        pairingHint: "拔下 USB 接收器，同时长按 OK 和返回，直到指示灯闪烁。在蓝牙设置中连接 G10_REMOTE。",
+        pairingHint: "仅支持蓝牙直连。同时长按 OK 和返回键，待指示灯闪烁后，在 Mac 蓝牙设置中连接 G10_REMOTE。",
         singlePressInputs: [.buttonB, .home, .menu]
     )
 

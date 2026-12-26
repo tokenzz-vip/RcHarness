@@ -6,8 +6,29 @@ final class G10SProBTTests: XCTestCase {
     private let profile = RemoteProfiles.g10sProBT
     private let bluetooth = "Bluetooth Low Energy"
 
+    func testDiscoveryAndInputRequireLowEnergyBluetooth() throws {
+        let matches = profile.hidMatching
+        let transports = try matches.map { try XCTUnwrap($0["Transport"] as? String) }
+        XCTAssertEqual(Set(transports), [bluetooth, "BluetoothLowEnergy"])
+        for match in matches {
+            XCTAssertEqual(match["VendorID"] as? Int, 0x620A)
+            XCTAssertEqual(match["ProductID"] as? Int, 0x0407)
+        }
+        for transport in transports {
+            XCTAssertTrue(profile.matchesHID(vendorID: profile.vendorID, productID: profile.productID,
+                                             name: profile.model, transport: transport))
+        }
+        for transport in ["USB", "Bluetooth", "", nil] {
+            let other = RemoteHIDPresence.Device(vendorID: profile.vendorID, productID: profile.productID,
+                name: profile.model, transport: transport, physicalID: "other")
+            XCTAssertFalse(profile.matchesHIDDevice(vendorID: other.vendorID, productID: other.productID, name: other.name,
+                transport: transport, confirmedModelNumber: profile.model, deviceModelNumber: profile.model, isOnlyCandidate: true))
+            XCTAssertTrue(RemoteHIDPresence.connectedProfiles(devices: [other], profiles: RemoteProfiles.all,
+                confirmedModelNumber: profile.model).isEmpty)
+        }
+    }
+
     func testPresenceAndInputRequireBothNumericIdentityAndProductName() {
-        XCTAssertEqual(profile.hidMatching.first as? [String: Int], ["VendorID": 0x620A, "ProductID": 0x0407])
         XCTAssertEqual(profile.pairingButtons, [.buttonA, .buttonB])
         XCTAssertFalse(profile.supportsBLEVoice)
         XCTAssertFalse(profile.supportsVoiceInput)
@@ -20,12 +41,6 @@ final class G10SProBTTests: XCTestCase {
         }
         let remote = RemoteHIDPresence.Device(vendorID: profile.vendorID, productID: profile.productID,
             name: "G10_REMOTE", transport: bluetooth, physicalID: "remote")
-        for transport in ["USB", nil] {
-            var other = remote
-            other.transport = transport
-            XCTAssertTrue(RemoteHIDPresence.connectedProfiles(devices: [other], profiles: RemoteProfiles.all,
-                confirmedModelNumber: nil).isEmpty)
-        }
         for name in [nil, "T1-Remote", "G10", "G10S", "G10_REMOTE Keyboard", "hid_mouse"] as [String?] {
             var other = remote
             other.name = name

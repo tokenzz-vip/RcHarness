@@ -292,7 +292,7 @@ final class RemoteVolumeGuardWorker {
         guard fields.removeValue(forKey: "IORegistryEntryID") == registryID,
               RemoteProfiles.all.contains(where: { profile in
                   guard profile.adapter == .siriRemote,
-                        let buttons = profile.hidMatching.first as? [String: Int] else { return false }
+                        let buttons = profile.hidServiceMatching.first as? [String: Int] else { return false }
                   return fields == buttons.mapValues { UInt64($0) }
               }),
               let physicalID = identity.physicalID(registryID), !physicalID.isEmpty else { return nil }
@@ -319,7 +319,7 @@ final class RemoteVolumeGuardWorker {
         var seenMatches: Set<String> = []
         let matches: [[String: Any]] = recoverRetiredShortcuts
             ? [["PrimaryUsagePage": 1, "PrimaryUsage": 6]]
-            : (profiles ?? self.profiles).flatMap(\.hidMatching)
+            : (profiles ?? self.profiles).flatMap(\.hidServiceMatching)
         return try matches.flatMap { match -> [[String: Any]] in
             let query = try Self.json(match)
             guard seenMatches.insert(query).inserted else { return [] }
@@ -396,7 +396,7 @@ final class RemoteVolumeGuardWorker {
             // Resolve missing properties only from the service's own provider,
             // never from a sibling with the same IDs.
             if profiles.contains(where: {
-                $0.requiresBluetoothProductName && $0.vendorID == vendor && $0.productID == product
+                $0.requiresBLEIdentity && $0.vendorID == vendor && $0.productID == product
             }) {
                 name = name ?? registryID.flatMap(identity.productName)
                 transport = transport ?? registryID.flatMap(identity.transport)
