@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "RcHarness 手势回放",
+  "type": "object",
+  "required": ["version", "cases"],
+  "additionalProperties": false,
+  "properties": {
+    "version": {"const": 1},
+    "cases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "mapping", "events", "expected"],
+        "properties": {
+          "name": {"$ref": "#/$defs/identifier"},
+          "mapping": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["single", "double", "long"],
+            "properties": {
+              "single": {"$ref": "#/$defs/identifier"},
+              "double": {"$ref": "#/$defs/identifier"},
+              "long": {"$ref": "#/$defs/identifier"}
+            }
+          },
+          "events": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["at_ms", "key", "pressed"],
+              "properties": {
+                "at_ms": {"$ref": "#/$defs/ms"},
+                "key": {"$ref": "#/$defs/identifier"},
+                "pressed": {"type": ["boolean", "null"], "description": "null 取消手势"}
+              }
+            }
+          },
+          "expected": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["at_ms", "action", "phase"],
+              "properties": {
+                "at_ms": {"$ref": "#/$defs/ms"},
+                "action": {"$ref": "#/$defs/identifier"},
+                "phase": {"enum": ["pressed", "released"]}
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {"type": "string", "minLength": 1},
+    "ms": {"type": "integer", "minimum": 0}
+  }
+}

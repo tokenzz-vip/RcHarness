@@ -26,7 +26,10 @@
 
 ## 复测
 
+从仓库根目录开始运行。
+
 ```bash
+cd apps/macos
 RC_HARNESS_LIBRARY_BENCHMARK=/tmp/rcharness-library.json \
   swift test -c release --filter MacroPerformanceTests
 RC_HARNESS_MACROS_BENCHMARK=/tmp/rcharness-navigation.json \

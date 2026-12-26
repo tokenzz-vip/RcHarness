@@ -25,7 +25,7 @@
 
 ### F1 · P1：小米遇到错误型号后停止继续发现
 
-位置：[XiaomiRemoteVoice.swift](../Sources/RcHarness/XiaomiRemoteVoice.swift#L188)，关联 `discover()`（144 行）、`connect()`（252 行）。
+位置：[XiaomiRemoteVoice.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift#L188)，关联 `discover()`（144 行）、`connect()`（252 行）。
 
 `receiveModelNumber()` 发现小米型号不符时取消连接超时，然后直接返回；没有断开候选、清空 `remote`、累计失败或安排下一次发现。`discover()` 又要求 `remote == nil`，所以这个错误候选只要保持连接，就会占住整个连接状态。后续唤醒正确遥控器不会自动触发新扫描；普通按键也因型号确认未通过而保持不可用。
 
@@ -37,7 +37,7 @@
 
 ### F2 · P2：移除一个 HID 服务时，普通按键没有释放
 
-位置：[XiaomiRemoteHID.swift](../Sources/RcHarness/XiaomiRemoteHID.swift#L188) 与 `deviceRemoved()`（331 行）。
+位置：[XiaomiRemoteHID.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteHID.swift#L188) 与 `deviceRemoved()`（331 行）。
 
 parser 只记录 Hat Switch 的方向状态，`reset()` 只返回这些方向的释放。普通 Keyboard/Consumer 按键不在 reset 状态里。移除某个服务时，如果还有其他匹配服务，manager 不发送总断连，应用也就不会执行 `gestures.cancel()`。
 
@@ -49,7 +49,7 @@ parser 只记录 Hat Switch 的方向状态，`reset()` 只返回这些方向的
 
 ### F3 · P2：两个输入持有同一合成键时，先松开的输入会释放另一方
 
-位置：[SystemEventSender.swift](../Sources/RcHarness/SystemEventSender.swift#L76)、[RemoteGestureController.swift](../Sources/RcHarness/RemoteGestureController.swift#L64)，语音快捷键入口位于 `sendShortcut()`（175 行）。
+位置：[SystemEventSender.swift](../apps/macos/Sources/RcHarness/SystemEventSender.swift#L76)、[RemoteGestureController.swift](../apps/macos/Sources/RcHarness/RemoteGestureController.swift#L64)，语音快捷键入口位于 `sendShortcut()`（175 行）。
 
 各手势虽然保存自己的映射，但最终输出没有按键持有权聚合。将 OK 和返回都映射为“按住左侧 Command”，依次按下两键，再松开 OK，就会发出清除 Command 标志的释放事件，而返回仍在按住。普通映射与语音快捷键复用同一修饰键时也存在同类冲突。
 
@@ -59,7 +59,7 @@ parser 只记录 Hat Switch 的方向状态，`reset()` 只返回这些方向的
 
 ### F4 · P2：退出时一次瞬时恢复失败，会遗留原生按键抑制
 
-位置：[RemoteVolumeSuppression.swift](../Sources/RcHarness/RemoteVolumeSuppression.swift#L188)、`restore()`（304 行）。
+位置：[RemoteVolumeSuppression.swift](../apps/macos/Sources/RcHarness/RemoteVolumeSuppression.swift#L188)、`restore()`（304 行）。
 
 EOF 是退出/崩溃后的恢复信号，但末尾的 `restore()` 一旦抛错，就进入最外层 catch 并结束辅助进程。恢复日志会保留，这是正确的；但是没有当次有界重试。只要某次 `hidutil` 短暂失败，遥控器的原生按键就可能继续被映射到零，直到下一次辅助进程启动恢复，或设备服务重建。
 
@@ -69,7 +69,7 @@ EOF 是退出/崩溃后的恢复信号，但末尾的 `restore()` 一旦抛错�
 
 ### F5 · P2：多个 BLE 候选时没有自动复查
 
-位置：[XiaomiRemoteVoice.swift](../Sources/RcHarness/XiaomiRemoteVoice.swift#L153)。
+位置：[XiaomiRemoteVoice.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift#L153)。
 
 `retrieveConnectedPeripherals` 返回多个候选时只更新状态，不扫描、不安排 fallback、不保留这些候选的断连监听。如果用户随后断开多余设备，而 central 的电源状态没有变化，就没有这条路径自身提供的再次发现触发；通常需要手动“立即重新连接”。这与 F1 的错误型号占位是两种不同控制流。
 

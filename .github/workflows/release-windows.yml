@@ -1,0 +1,45 @@
+name: Windows Preview
+
+on:
+  push:
+    tags: ['windows-v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-preview-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  build:
+    uses: ./.github/workflows/ci-windows.yml
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x86_64
+      - name: Publish Windows preview without changing the macOS update channel
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if [[ ! "$TAG" =~ ^windows-v[0-9]+\.[0-9]+\.[0-9]+-preview\.[1-9][0-9]*$ ]]; then
+            echo '::error::Expected windows-vMAJOR.MINOR.PATCH-preview.N'
+            exit 1
+          fi
+          file=RcHarness-windows-x86_64.zip
+          unzip -t "$file"
+          for entry in RcHarness.exe README.md LICENSE; do
+            unzip -Z1 "$file" | grep -Fx "$entry"
+          done
+          sha256sum "$file" > SHA256SUMS
+          gh release create "$TAG" "$file" SHA256SUMS --verify-tag --prerelease --latest=false \
+            --title "RcHarness $TAG" \
+            --notes 'Windows x64 开发预览，未签名。按键映射会向前台应用发送实际输入，系统原生按键也可能生效。蓝牙遥控器和收音仍需实机验证，未附带虚拟麦克风驱动。使用前请阅读压缩包中的 README.md。'

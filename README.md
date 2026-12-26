@@ -4,13 +4,15 @@
 
 # RcHarness
 
-RcHarness 是一款原生 macOS 菜单栏应用，通过蓝牙遥控器操作 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode 等 AI 对话与编程应用。支持自定义按键、应用切换、鼠标控制、常用语和语音输入，无需额外转接硬件。
+RcHarness 让你通过蓝牙遥控器操作 ChatGPT、Claude、Cursor、DeepSeek、WorkBuddy、OpenCode 等 AI 对话与编程应用。支持自定义按键、应用切换、鼠标控制、常用语和语音输入，无需额外转接硬件。
 
 **按键方案随前台应用自动切换**，同一实体按键可在不同软件中执行不同动作。
 
-**运行环境：Intel 或 Apple Silicon Mac · macOS 14+ · 简体中文界面**
+**macOS 正式版**支持 Intel 和 Apple Silicon，要求 macOS 14 或更高版本，提供简体中文界面。下文的遥控器接入、语音和设置说明适用于 macOS 菜单栏应用。
 
-[下载应用](https://github.com/tokenzz-vip/RcHarness/releases) · [快速开始](#快速开始) · [反馈问题](https://github.com/tokenzz-vip/RcHarness/issues)
+**[Windows x64 开发预览](apps/windows/README.md)** 已接入蓝牙遥控器按键、应用绑定、常用语和组合动作。启用映射会向前台应用发送真实输入，Windows 仍可能执行原生按键动作。四款遥控器和蓝牙收音尚待实机验证，预览包不含虚拟麦克风驱动。查看[功能支持矩阵](docs/feature-matrix.md)。
+
+[下载 macOS 正式版](https://github.com/tokenzz-vip/RcHarness/releases/latest) · [快速开始](#快速开始) · [反馈问题](https://github.com/tokenzz-vip/RcHarness/issues)
 
 ![按键映射界面：以小米遥控器和 ChatGPT 方案展示单击、双击、长按动作及实体按键对应关系](docs/images/key-mapping.png)
 
@@ -148,17 +150,28 @@ Siri Remote 的电源键单击打开运行中的应用列表。长按电源键�
 - **想切换语音触发方式**　在「按键映射」页打开语音键，选择可用的模式及对应快捷键。Siri Remote 只支持长按。小米使用遥控器麦克风时也只支持长按。
 - **配置需要迁移到另一台 Mac**：在“设置 → 配置导入与导出”导出配置文件；导入时先查看预览，确认后才替换当前配置。每次替换会保留一份可恢复的替换前配置。
 - **需要反馈问题**：打开「设置 → 诊断与支持 → 提交反馈」，描述问题并附上复现步骤。表单会填写版本和遥控器型号，可以预览并勾选诊断信息。也可以通过「复制诊断信息」获取完整状态。音频诊断日志位于 `~/Library/Logs/RcHarness/audio.log`，只记录计数和时延。应用内直提接口见[反馈服务部署](services/feedback/README.md)。
-- **窗口和菜单无响应**：强制退出前，在源码仓库运行 `scripts/capture_hang.sh` 采集线程与日志，结果位于 `.build/diagnostics/`。
+- **窗口和菜单无响应**：强制退出前，在仓库根目录运行 `apps/macos/scripts/capture_hang.sh` 采集线程与日志，结果位于 `apps/macos/.build/diagnostics/`。
 
 ## 开发
 
-项目使用 Swift、SwiftUI 和 Swift Package Manager，通过 Sparkle 2 提供应用内更新（SwiftPM 固定版本及校验和）。ARM CI 与发布使用 **Xcode 27.1 / Swift 6.4**，Intel 使用 `macos-15-intel` runner 自带的 Xcode / Swift 工具链，最低运行系统为 macOS 14。
+两个客户端独立构建，行为规范和测试数据共用。详见[仓库架构](docs/architecture.md)和[共享数据说明](shared/README.md)。
+
+| 目录 | 用途 | 从仓库根目录运行 |
+| --- | --- | --- |
+| [apps/macos](apps/macos) | Swift、SwiftUI、SwiftPM、HAL 驱动 | `apps/macos/scripts/test_all.sh` |
+| [apps/windows](apps/windows) | Rust、GPUI Kit、Cargo 工作区 | `cargo test --manifest-path apps/windows/Cargo.toml --workspace --locked` |
+| [shared](shared) | 设备目录、内置常用语、手势回放 | 两端原生测试读取相同文件 |
+
+### macOS 构建与验证
+
+以下命令均在 `apps/macos` 下执行。macOS 客户端使用 Swift、SwiftUI 和 Swift Package Manager，通过 Sparkle 2 提供应用内更新（SwiftPM 固定版本及校验和）。ARM CI 与发布使用 **Xcode 27.1 / Swift 6.4**，Intel 使用 `macos-15-intel` runner 自带的 Xcode / Swift 工具链，最低运行系统为 macOS 14。
 
 `scripts/build_app.sh` 默认只构建当前进程架构，可通过 `RC_HARNESS_ARCH=arm64` 或 `RC_HARNESS_ARCH=x86_64` 明确指定。主程序、HAL 驱动及 Sparkle 框架和辅助进程均只保留目标架构，打包时逐一检查架构和最低系统版本。CI 分别在 ARM 与 Intel runner 上执行原生测试和构建；发布流程分别签名、公证，待两种架构都成功后统一发布 DMG 及各自的更新源，安装包仅提供 DMG 格式。Sparkle 更新源使用 DMG。Intel 真机上的蓝牙、HID 和 HAL 加载仍需端到端验收；Rosetta 测试不能替代硬件验收。
 
 本机构建前，将 `RC_HARNESS_LOCAL_SIGNING_IDENTITY` 设置为 `security find-identity -v -p codesigning` 列出的有效 Apple 签名身份，值不能是 `-`。若配置在 `~/.zshrc` 中，非交互构建时通过 `zsh -ic` 加载。
 
 ```bash
+cd apps/macos
 scripts/test_all.sh
 scripts/build_app.sh .build/RcHarness.app
 open .build/RcHarness.app
@@ -189,7 +202,7 @@ RC_HARNESS_ARCH=x86_64 scripts/build_app.sh .build/apps/x86_64/RcHarness.app
 
 详细说明：[界面与运行时行为](docs/behavior.md) · [小米 RC001-MS 适配](docs/xiaomi-rc001.md) · [Google G9N9N 适配](docs/google-g9n9n.md)
 
-### 应用内更新与发布
+### macOS 应用内更新与发布
 
 在「设置」点击「检查更新」，可在应用内查看新版本、下载、校验签名并重启安装。默认只检查正式版。勾选「包含预发布版」后，手动和自动检查也会查找 alpha、beta 和 rc 版本。「自动检查更新」独立控制 Sparkle 的定期检查，默认关闭，安装仍需用户确认。
 

@@ -22,6 +22,8 @@
 
 ## 正常环境基线
 
+在每个采集终端里，先从仓库根目录执行 `cd apps/macos`。下文的脚本和 `.build/` 路径均相对于这个目录。
+
 命令：`scripts/test_audio_output.sh --latency`。探针要求已有录音授权和已安装回环设备，否则退出 2；仅输出合成静音，不发送按键或改变默认音频设备。它使用真实主线程、生产播放实现和 HAL，探针中的 RunLoop 等待仅用于真实硬件准备和 profiler 附加，不进入单元测试调度器。
 
 本机 macOS 26.6.2、Apple Silicon，12 轮；每轮强制重新枚举并另测缓存，准备播放图后查询健康、flush，投递 4 个各 16,000 样本的缓冲（共 4 秒），在仍有待播音频时 stop。这里压力来自较长待播音频，**没有人为阻塞 engineQueue，也没有模拟慢 HAL 或深队列 teardown**。
@@ -60,6 +62,7 @@ scripts/capture_hang.sh
 
 ```bash
 scripts/test_audio_output.sh --latency
+mkdir -p .build/diagnostics
 "$PWD/.build/audio-output-probe/probe" --latency --wait-for-profiler > .build/diagnostics/audio-latency-profiled.txt 2>&1 &
 LATENCY_PROBE_PID=$!
 scripts/capture_audio_latency.sh 20 "$LATENCY_PROBE_PID"

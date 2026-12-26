@@ -1,4 +1,6 @@
-# 应用内更新
+# macOS 应用内更新
+
+在仓库根目录执行 `cd apps/macos` 后运行本文的本地命令。下文的 `scripts/`、`Drivers/` 和 `.build/` 都位于这个目录内。
 
 RcHarness 使用 SwiftPM 固定的 Sparkle 2.10.1，沿用标准原生更新窗口，支持检查、显示更新、下载、签名校验和重启安装。首次下载和 Sparkle 应用内更新都使用 DMG。截图模式不启动更新器，测试使用注入驱动，不联网、不替换真实应用。
 
@@ -50,7 +52,9 @@ gh secret set SPARKLE_PRIVATE_KEY --repo tokenzz-vip/RcHarness < "$keyfile"
 
 发布 workflow 的矩阵分别在 ARM 与 Intel runner 上测试、构建、签名和公证，创建正式 Release 前要求所有签名 secret 就绪。每个架构完成应用公证和 staple 后生成最终 DMG，再使用相同的 Developer ID Application 身份签名 DMG、校验签名、单独公证和 staple，并通过 `spctl --assess --type open --context context:primary-signature` 检查 DMG，最后运行 `scripts/generate_update_feed.sh`。脚本从最终 DMG 读取构建号、展示版本和最低系统版本，生成签名更新源，并校验目标架构、包内更新源、下载地址、DMG 长度、版本及签名；任一步失败不会发布 Release。两个构建都成功后，发布任务合并并验证 SHA256SUMS，将两个带版本号 DMG、两个固定名称 DMG、两个 appcast 和 SHA256SUMS 作为同一 Release 的附件一起发布。
 
-`CFBundleVersion` 使用现有工作流的 `github.run_number`，从预发布到正式发布都必须保持递增。每次发布都必须同时附带两个架构的 appcast。每个架构提供独立全量更新，不生成增量包。
+`CFBundleVersion` 使用 [macOS 发布工作流](../.github/workflows/release.yml) 的 `github.run_number`，从预发布到正式发布都必须保持递增。每次 macOS 发布都必须同时附带两个架构的 appcast。每个架构提供独立全量更新，不生成增量包。
+
+独立发布 Windows 版本时，使用单独的标签前缀并确保该 Release 不占用 GitHub 的 Latest 入口。已安装的 Mac 客户端通过这个入口获取两个架构的更新源。
 
 发布包保留原有名称 `RcHarness-v版本号-macos-arm64.dmg` 和 `RcHarness-v版本号-macos-x86_64.dmg`，并额外提供固定名称 `RcHarness-macos-arm64.dmg` 和 `RcHarness-macos-x86_64.dmg`。固定名称文件从对应架构完成签名、公证及 staple 的最终 DMG 直接复制，内容与带版本号文件完全一致，四个文件均包含在 SHA256SUMS 中，并在同一 Release 发布。首次下载可使用固定的 [Apple Silicon 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-arm64.dmg) 和 [Intel 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-x86_64.dmg)，始终指向最新正式版；appcast 中的 DMG 下载地址仍包含具体版本标签，确保更新源与安装包属于同一版本。最低系统保持 macOS 14。DMG 内的应用都叫 `RcHarness.app`，主程序、HAL 驱动及所有 Sparkle 辅助进程均只含该包的目标架构。DMG 同时包含“应用程序”快捷方式，供首次安装使用。
 

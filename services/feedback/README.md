@@ -12,4 +12,4 @@ Worker 接收 `POST /api/feedback`，请求体为 `{ "title": "…", "body": "�
    npx wrangler secret put GITHUB_APP_PRIVATE_KEY < /path/to/app.private-key.pem
    ```
 
-3. 构建时将 `RC_HARNESS_FEEDBACK_URL` 设成 Worker 的完整 HTTPS 地址，例如 `https://rcharness-feedback.<subdomain>.workers.dev/api/feedback`。`scripts/build_app.sh` 会在签名前把地址写入应用。未提供地址的构建会使用 GitHub 预填页面。
+3. 从仓库根目录进入 `apps/macos`，将 `RC_HARNESS_FEEDBACK_URL` 设成 Worker 的完整 HTTPS 地址，例如 `https://rcharness-feedback.<subdomain>.workers.dev/api/feedback`。[构建脚本](../../apps/macos/scripts/build_app.sh) 会在签名前把地址写入应用。未提供地址的构建会使用 GitHub 预填页面。

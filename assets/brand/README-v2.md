@@ -19,7 +19,7 @@
 
 通过手工 SVG 绘制，使用 macOS Quick Look 渲染，ImageMagick 处理透明通道与缩放，sips / iconutil 输出 macOS 图标。已检查导出图与 ICNS 各档尺寸。
 
-第二版已接入 `scripts/build_app.sh`，打包为 `Contents/Resources/RcHarness.icns`，由 `Info.plist` 的 `CFBundleIconFile` 引用，用于 Finder 和 Dock。第一版作为历史方案保留在 `archive/v1/`。
+第二版已接入 [macOS 构建脚本](../../apps/macos/scripts/build_app.sh)，打包为 `Contents/Resources/RcHarness.icns`，由 `Info.plist` 的 `CFBundleIconFile` 引用，用于 Finder 和 Dock。第一版作为历史方案保留在 `archive/v1/`。
 
 设置页的应用介绍直接使用 AppKit 提供的当前应用图标，与 Finder、Dock 共用同一份品牌资源。
 

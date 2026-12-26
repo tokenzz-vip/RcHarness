@@ -1,0 +1,676 @@
+//! ATVV v1, 16 kHz mono IMA ADPCM. Predictor state spans BLE packets.
+const STEPS: [i32; 89] = [
+    7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+    73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
+    494, 544, 598, 658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272,
+    2499, 2749, 3024, 3327, 3660, 4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493,
+    10442, 11487, 12635, 13899, 15289, 16818, 18500, 20350, 22385, 24623, 27086, 29794, 32767,
+];
+
+pub fn frame_size(data: &[u8]) -> Option<usize> {
+    let [11, 1, 0, flags, mode, hi, lo, ..] = *data else {
+        return None;
+    };
+    let codec = if flags == 0 && data.len() >= 9 {
+        mode
+    } else {
+        flags
+    };
+    let bytes = u16::from_be_bytes([hi, lo]) as usize;
+    (codec & 2 != 0 && (1..=512).contains(&bytes)).then_some(bytes)
+}
+
+#[derive(Default)]
+pub struct Decoder {
+    sample: i32,
+    index: i32,
+    pending: Vec<u8>,
+}
+impl Decoder {
+    pub fn sync(&mut self, control: &[u8]) -> bool {
+        let [10, _, _, _, hi, lo, index @ 0..=88, ..] = *control else {
+            return false;
+        };
+        self.pending.clear();
+        self.sample = i16::from_be_bytes([hi, lo]) as i32;
+        self.index = index as i32;
+        true
+    }
+    pub fn append(&mut self, data: &[u8], frame: usize, gain_db: u8) -> Vec<i16> {
+        if frame == 0 {
+            return vec![];
+        }
+        self.pending.extend_from_slice(data);
+        let ready = self.pending.len() / frame * frame;
+        let gain = 10f32.powf(gain_db.min(24) as f32 / 20.);
+        let mut pcm = Vec::with_capacity(ready * 2);
+        for byte in self.pending.drain(..ready) {
+            for code in [byte >> 4, byte & 15] {
+                let step = STEPS[self.index as usize];
+                let mut delta = step / 8;
+                for bit in 0..3 {
+                    if code & (1 << bit) != 0 {
+                        delta += step >> (2 - bit);
+                    }
+                }
+                self.sample =
+                    (self.sample + if code & 8 != 0 { -delta } else { delta }).clamp(-32768, 32767);
+                self.index =
+                    (self.index + [-1, -1, -1, -1, 2, 4, 6, 8][(code & 7) as usize]).clamp(0, 88);
+                pcm.push((self.sample as f32 * gain).round() as i16);
+            }
+        }
+        pcm
+    }
+}
+// Keep the physical HTT press separate from the host's on-request stream.
+// The UI must authorize capture before PCM is forwarded or MIC_OPEN is sent.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Signal {
+    Button(bool),
+    Write([u8; 2]),
+    End,
+}
+
+struct NativePress {
+    started: u64,
+    stopping: bool,
+}
+
+#[derive(Default)]
+pub struct Capture {
+    google: bool,
+    toggle: bool,
+    audio: bool,
+    frame: usize,
+    decoder: Decoder,
+    // Up to 250 ms of native audio can precede the UI's response. It stays
+    // on this worker and cannot be played until the matching capture opens.
+    early: Option<(u64, Vec<i16>)>,
+    pressed_at: Option<u64>,
+    native: Option<NativePress>,
+    last_search: Option<u64>,
+    last_native: Option<u64>,
+    session: Option<u8>,
+    opened: Option<u64>,
+    last_pcm: u64,
+    first_frame_due: Option<u64>,
+    extend_at: Option<u64>,
+    closing_until: Option<u64>,
+    // Capture ID and the latest time we may wait for the remote's STOP.
+    drain: Option<(u64, u64)>,
+}
+
+impl Capture {
+    pub fn new(google: bool, audio: bool, toggle: bool) -> Self {
+        Self {
+            google,
+            audio,
+            toggle: google && audio && toggle,
+            ..Self::default()
+        }
+    }
+
+    pub fn capabilities(&self) -> [u8; 6] {
+        if self.toggle {
+            [10, 1, 0, 0, 2, 3]
+        } else if self.google {
+            [10, 1, 0, 0, 2, 2]
+        } else {
+            [10, 1, 0, 0, 3, 3]
+        }
+    }
+
+    pub fn ready(&self) -> bool {
+        self.frame > 0
+    }
+
+    pub fn negotiate(&mut self, data: &[u8]) -> Result<(), &'static str> {
+        if self.ready() {
+            return Ok(());
+        }
+        let frame = frame_size(data).ok_or("此遥控器的语音格式不受支持")?;
+        if self.toggle && (data[3] == 0 || data[4] > 3) {
+            return Err("此遥控器未接受点按收音，请改用长按模式");
+        }
+        self.frame = frame;
+        Ok(())
+    }
+
+    fn request(&mut self, now: u64) -> Signal {
+        self.decoder = Decoder::default();
+        self.session = None;
+        self.last_pcm = now;
+        self.first_frame_due = self.toggle.then_some(now + 1000);
+        self.extend_at = None;
+        Signal::Write([0x0c, 0])
+    }
+
+    pub fn open(&mut self, now: u64) -> Result<Vec<Signal>, &'static str> {
+        if !self.ready() {
+            return Err("语音设备尚未完成协商");
+        }
+        if !self.audio || self.opened.is_some() {
+            return Ok(vec![]);
+        }
+        if self
+            .early
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) >= 1000)
+        {
+            return Err("语音按键响应超时");
+        }
+        self.closing_until = None;
+        self.opened = Some(now);
+        self.last_pcm = now;
+        if self.session.is_some() {
+            // The native stream is already delivering frames. Opening again
+            // before its STOP can interrupt the physical press.
+            return Ok(vec![]);
+        }
+        Ok(vec![self.request(now)])
+    }
+
+    pub fn take_early(&mut self) -> Vec<i16> {
+        if self.opened.is_none() {
+            return Vec::new();
+        }
+        self.early
+            .take()
+            .map(|(_, samples)| samples)
+            .unwrap_or_default()
+    }
+
+    /// Ask the device to stop while retaining the decoder for its last packets.
+    /// The UI has a separate timeout covering a lost device or stalled output.
+    pub fn finish(&mut self, now: u64, id: u64) -> Option<[u8; 2]> {
+        self.drain = Some((id, now + 500));
+        self.extend_at = None;
+        self.first_frame_due = None;
+        self.opened.map(|_| [0x0d, self.session.unwrap_or(0)])
+    }
+
+    pub fn drained(&mut self, now: u64, output_empty: bool) -> Option<u64> {
+        let (id, deadline) = self.drain?;
+        if self.opened.is_some() {
+            if now < deadline {
+                return None;
+            }
+            self.reset();
+        }
+        if !output_empty {
+            return None;
+        }
+        self.drain = None;
+        Some(id)
+    }
+
+    pub fn close(&mut self, now: u64) -> Option<[u8; 2]> {
+        let pending = self.drain.take().is_none()
+            && self.audio
+            && (self.opened.is_some() || self.session.is_some());
+        let id = self.session.unwrap_or(0);
+        self.reset();
+        if !pending {
+            return None;
+        }
+        self.closing_until = Some(now + 500);
+        Some([0x0d, id])
+    }
+
+    fn reset(&mut self) {
+        self.session = None;
+        self.opened = None;
+        self.native = None;
+        self.early = None;
+        self.first_frame_due = None;
+        self.extend_at = None;
+        self.decoder = Decoder::default();
+        self.pressed_at = None;
+    }
+
+    fn down(&mut self, now: u64) -> Vec<Signal> {
+        // Xiaomi has a distinct HID button. Its audio packets cannot serve as
+        // another source of keystrokes.
+        if !self.google {
+            return vec![];
+        }
+        if self.toggle {
+            return vec![Signal::Button(true), Signal::Button(false)];
+        }
+        if self.pressed_at.is_some() {
+            return vec![];
+        }
+        self.pressed_at = Some(now);
+        vec![Signal::Button(true)]
+    }
+
+    fn start(&mut self, now: u64, reason: u8, id: u8) -> Result<Vec<Signal>, &'static str> {
+        if self.session == Some(id) && !(self.toggle && reason == 3 && self.native.is_none()) {
+            return Ok(vec![]);
+        }
+        let same_search = self
+            .last_search
+            .is_some_and(|t| now.saturating_sub(t) < 250);
+        let stopping = self.toggle
+            && !same_search
+            && self.opened.is_some()
+            && (self.session.is_some() || self.first_frame_due.is_some());
+        if reason == 0
+            && self.audio
+            && self.opened.is_none()
+            && (self.toggle || self.closing_until.is_some_and(|end| now < end))
+        {
+            // A MIC_OPEN acknowledgement can race a short press and CLOSE.
+            return Ok(vec![Signal::Write([0x0d, id])]);
+        }
+        if self.toggle && reason != 0 && reason != 3 {
+            return Err("遥控器未进入点按收音，请改用长按模式");
+        }
+        if self.toggle && reason == 0 && self.native.is_some() {
+            return Ok(vec![Signal::Write([0x0d, id])]);
+        }
+        if self.session.is_some() || self.toggle {
+            self.decoder = Decoder::default();
+        }
+        self.session = Some(id);
+        if self.audio && self.opened.is_none() {
+            self.early = Some((now, Vec::new()));
+        }
+        if self.toggle {
+            self.extend_at = Some(now + 5000);
+            if reason == 0 {
+                // Host ACK, not a second button click. Keep the first-frame deadline.
+                return Ok(vec![]);
+            }
+            self.native = Some(NativePress {
+                started: now,
+                stopping,
+            });
+            self.last_native = Some(now);
+            self.first_frame_due = None;
+            if same_search {
+                return Ok(vec![]);
+            }
+        }
+        Ok(self.down(now))
+    }
+
+    fn stop(&mut self, now: u64, reason: Option<u8>) -> Vec<Signal> {
+        if self.drain.is_some() {
+            self.reset();
+            return vec![];
+        }
+        if self.toggle && reason == Some(2) {
+            let Some(press) = self.native.take() else {
+                // Duplicate physical release cannot end or restart a host stream.
+                return vec![];
+            };
+            self.last_native = Some(now);
+            if !press.stopping && now.saturating_sub(press.started) < 550 {
+                self.session = None;
+                self.early = None;
+                self.decoder = Decoder::default();
+                self.extend_at = None;
+                return if self.opened.is_some() {
+                    vec![self.request(now)]
+                } else {
+                    vec![]
+                };
+            }
+        }
+        let mut signals = vec![];
+        if self.pressed_at.is_some() {
+            signals.push(Signal::Button(false));
+        }
+        if self.toggle && (self.opened.is_some() || self.native.is_some() || self.session.is_some())
+        {
+            signals.push(Signal::End);
+        }
+        self.reset();
+        signals
+    }
+
+    pub fn control(&mut self, now: u64, data: &[u8]) -> Result<Vec<Signal>, &'static str> {
+        if !self.ready() {
+            return Ok(vec![]);
+        }
+        match data {
+            [8, ..] if self.drain.is_some() => Ok(vec![]),
+            [4, _, 2, id, ..] if self.drain.is_some() => {
+                // A late ACK can carry the real session ID after CLOSE(0).
+                if self.session == Some(*id) {
+                    return Ok(vec![]);
+                }
+                if self.opened.is_some() && self.session.is_none() {
+                    self.session = Some(*id);
+                }
+                Ok(vec![Signal::Write([0x0d, *id])])
+            }
+            [8, ..] => {
+                if self.native.is_some()
+                    || self
+                        .last_native
+                        .is_some_and(|t| now.saturating_sub(t) < 250)
+                    || self.last_search.is_some_and(|t| now.saturating_sub(t) < 50)
+                    || self.closing_until.is_some_and(|t| now < t)
+                {
+                    return Ok(vec![]);
+                }
+                self.last_search = Some(now);
+                Ok(self.down(now))
+            }
+            [4, reason, 2, id, ..] => self.start(now, *reason, *id),
+            [4, ..] => Err("遥控器返回了不支持的音频格式"),
+            [0, ..] => Ok(self.stop(now, data.get(1).copied())),
+            [10, ..]
+                if (self.session.is_some() || (!self.toggle && self.opened.is_some()))
+                    && !self.decoder.sync(data) =>
+            {
+                Err("无效的语音同步帧")
+            }
+            [12, ..] if self.toggle => Err("遥控器无法开始点按收音，请改用长按模式"),
+            _ => Ok(vec![]),
+        }
+    }
+
+    pub fn pcm(&mut self, now: u64, data: &[u8], gain: u8) -> Vec<i16> {
+        if self.opened.is_none() {
+            if let Some((_, early)) = &mut self.early {
+                // Keep predictor continuity even if the UI is slow.
+                let decoded = self.decoder.append(data, self.frame, gain);
+                early.extend(decoded);
+                if early.len() > 4000 {
+                    early.drain(..early.len() - 4000);
+                }
+            }
+            return vec![];
+        }
+        if self.toggle && self.session.is_none() {
+            return vec![];
+        }
+        let pcm = self.decoder.append(data, self.frame, gain);
+        if !pcm.is_empty() {
+            self.first_frame_due = None;
+            self.last_pcm = now;
+        }
+        pcm
+    }
+
+    pub fn tick(&mut self, now: u64) -> Result<Option<[u8; 2]>, &'static str> {
+        if self.drain.is_some() {
+            return Ok(None);
+        }
+        if self
+            .early
+            .as_ref()
+            .is_some_and(|(at, _)| now.saturating_sub(*at) >= 1000)
+        {
+            return Ok(self.close(now));
+        }
+        if self.first_frame_due.is_some_and(|t| now >= t) {
+            return Err("点按开麦后未收到完整音频，请改用长按模式");
+        }
+        if self
+            .pressed_at
+            .is_some_and(|t| now.saturating_sub(t) >= 120_000)
+            || self.opened.is_some_and(|t| {
+                now.saturating_sub(t) >= 120_000 || now.saturating_sub(self.last_pcm) >= 2000
+            })
+        {
+            return Err("语音超时，已停止收音");
+        }
+        if self.opened.is_some()
+            && self.extend_at.is_some_and(|t| now >= t)
+            && let Some(session) = self.session
+        {
+            self.extend_at = Some(now + 5000);
+            return Ok(Some([0x0e, session]));
+        }
+        Ok(None)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn parses_both_packet_layouts_and_rejects_unknowns() {
+        assert_eq!(frame_size(&[11, 1, 0, 0, 3, 0, 64, 0, 0]), Some(64));
+        assert_eq!(frame_size(&[11, 1, 0, 2, 3, 0, 42]), Some(42));
+        assert_eq!(frame_size(&[11, 1, 0, 2, 3, 3, 0]), None);
+        assert_eq!(frame_size(&[11, 1, 0, 1, 3, 0, 4]), None);
+    }
+    #[test]
+    fn high_nibble_first_and_sync_discards_partial_frame() {
+        let mut decoder = Decoder::default();
+        assert!(decoder.append(&[0x71], 2, 0).is_empty());
+        assert_eq!(decoder.append(&[0x80], 2, 0), [11, 17, 16, 17]);
+        decoder.append(&[0xfe], 3, 0);
+        assert!(decoder.sync(&[10, 0, 0, 0, 0xff, 0xff, 0]));
+        assert_eq!(decoder.append(&[0x10], 1, 0), [0, 0]);
+        assert!(!decoder.sync(&[10, 0, 0, 0, 0, 0, 89]));
+    }
+
+    use Signal::{Button, End, Write};
+
+    fn tap() -> Capture {
+        let mut capture = Capture::new(true, true, true);
+        capture.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
+        capture
+    }
+
+    #[test]
+    fn capability_queries_and_responses_depend_on_interaction_mode() {
+        let mut c = Capture::new(true, true, true);
+        assert_eq!(c.capabilities(), [10, 1, 0, 0, 2, 3]);
+        assert!(c.control(1, &[4, 3, 2, 1]).unwrap().is_empty());
+        assert!(c.open(2).is_err());
+        assert!(c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).is_err());
+        assert!(c.negotiate(&[11, 1, 0, 2, 4, 0, 2]).is_err());
+        assert!(!c.ready());
+        for model in 0..=3 {
+            let mut c = Capture::new(true, true, true);
+            c.negotiate(&[11, 1, 0, 2, model, 0, 2]).unwrap();
+            assert!(c.ready());
+            assert!(c.control(10, &[4, 1, 2, 0]).is_err());
+        }
+        assert_eq!(
+            Capture::new(true, true, false).capabilities(),
+            [10, 1, 0, 0, 2, 2]
+        );
+        assert_eq!(
+            Capture::new(false, true, true).capabilities(),
+            [10, 1, 0, 0, 3, 3]
+        );
+    }
+
+    #[test]
+    fn google_native_short_press_opens_after_stop_and_only_once() {
+        let mut c = tap();
+        assert_eq!(
+            c.control(0, &[4, 3, 2, 26]).unwrap(),
+            [Button(true), Button(false)]
+        );
+        assert!(c.control(1, &[8]).unwrap().is_empty());
+        assert!(c.open(5).unwrap().is_empty());
+        assert_eq!(c.pcm(10, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+        assert_eq!(c.control(150, &[0, 2]).unwrap(), [Write([12, 0])]);
+        assert!(c.control(170, &[8]).unwrap().is_empty());
+        assert!(c.control(180, &[0, 2]).unwrap().is_empty());
+        assert!(c.control(200, &[4, 0, 2, 0]).unwrap().is_empty());
+        assert!(c.control(230, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.pcm(240, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+        assert_eq!(
+            c.control(800, &[4, 3, 2, 27]).unwrap(),
+            [Button(true), Button(false)]
+        );
+        assert!(c.control(825, &[8]).unwrap().is_empty());
+        // STOP can race the dashboard's close command. Neither ordering
+        // may issue a second MIC_OPEN.
+        assert_eq!(c.control(870, &[0, 2]).unwrap(), [End]);
+        assert_eq!(c.close(880), None);
+        assert!(c.pcm(890, &[0x71, 0x80], 0).is_empty());
+        assert_eq!(c.tick(6000), Ok(None));
+    }
+
+    #[test]
+    fn duplicate_start_does_not_restart_hold_clock_and_close_blocks_stale_ack() {
+        let mut c = tap();
+        c.control(0, &[4, 3, 2, 4]).unwrap();
+        c.open(10).unwrap();
+        assert!(c.control(300, &[4, 3, 2, 4]).unwrap().is_empty());
+        assert_eq!(c.control(550, &[0, 2]).unwrap(), [End]);
+        assert_eq!(c.control(610, &[4, 0, 2, 9]).unwrap(), [Write([13, 9])]);
+        assert!(c.pcm(620, &[0, 0], 0).is_empty());
+        c.control(700, &[4, 3, 2, 5]).unwrap();
+        c.open(750).unwrap();
+        assert_eq!(c.close(760), Some([13, 5]));
+        assert!(c.control(790, &[0, 2]).unwrap().is_empty());
+    }
+
+    #[test]
+    fn tap_requires_one_complete_frame_before_deadline() {
+        let mut c = tap();
+        assert_eq!(c.control(0, &[8]).unwrap(), [Button(true), Button(false)]);
+        assert_eq!(c.open(10).unwrap(), [Write([12, 0])]);
+        c.control(50, &[4, 0, 2, 0]).unwrap();
+        assert!(c.pcm(75, &[0x71], 0).is_empty());
+        c.control(500, &[0, 2]).unwrap();
+        c.control(680, &[4, 0, 2, 0]).unwrap();
+        assert_eq!(c.tick(1009), Ok(None));
+        assert!(c.tick(1010).is_err());
+        assert_eq!(c.close(1010), Some([13, 0]));
+    }
+
+    #[test]
+    fn keepalive_uses_active_session_and_cannot_defeat_idle_or_duration_limit() {
+        let mut c = tap();
+        c.open(0).unwrap();
+        c.control(10, &[4, 0, 2, 8]).unwrap();
+        for now in (50..120_000).step_by(1000) {
+            c.pcm(now, &[1, 2], 0);
+            let extend = c.tick(now).unwrap();
+            assert_eq!(
+                extend,
+                (now >= 5010 && (now - 50) % 5000 == 0).then_some([14, 8])
+            );
+        }
+        assert!(c.tick(120_000).is_err());
+        c.close(120_001);
+        assert_eq!(c.tick(125_050), Ok(None));
+        c.open(126_000).unwrap();
+        c.control(126_001, &[4, 0, 2, 5]).unwrap();
+        c.pcm(126_010, &[1, 2], 0);
+        assert!(c.tick(128_010).is_err());
+    }
+
+    #[test]
+    fn xiaomi_uses_hid_only_sync_discards_partial_frame_and_stop_resets_codec() {
+        let mut c = Capture::new(false, true, false);
+        c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+        assert!(c.control(0, &[8]).unwrap().is_empty());
+        assert!(c.control(5, &[4, 3, 2, 27]).unwrap().is_empty());
+        assert!(c.open(6).unwrap().is_empty());
+        assert!(c.pcm(7, &[0xf1], 0).is_empty());
+        assert!(
+            c.control(10, &[10, 0, 0, 0, 0xff, 0xff, 0])
+                .unwrap()
+                .is_empty()
+        );
+        assert_eq!(c.pcm(11, &[0x10, 0], 0), [0, 0, 0, 0]);
+        assert!(c.control(15, &[10, 0, 0, 0, 0, 0, 89]).is_err());
+        assert!(c.control(20, &[0, 2]).unwrap().is_empty());
+        assert!(c.pcm(22, &[0x71, 0x80], 0).is_empty());
+        assert_eq!(c.close(25), None);
+    }
+
+    #[test]
+    fn google_button_only_never_requests_microphone() {
+        let mut c = Capture::new(true, false, false);
+        c.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
+        assert_eq!(c.control(0, &[4, 3, 2, 7]).unwrap(), [Button(true)]);
+        assert!(c.open(3).unwrap().is_empty());
+        assert!(c.control(10, &[8]).unwrap().is_empty());
+        assert!(c.pcm(100, &[1, 2], 0).is_empty());
+        assert_eq!(c.control(200, &[0, 2]).unwrap(), [Button(false)]);
+        assert!(c.control(210, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.close(300), None);
+    }
+
+    #[test]
+    fn native_audio_is_buffered_until_accepted_or_discarded_at_timeout() {
+        let mut c = tap();
+        c.control(0, &[4, 3, 2, 1]).unwrap();
+        assert!(c.pcm(10, &[0x71, 0x80], 0).is_empty());
+        assert!(c.pcm(11, &[0x71], 0).is_empty());
+        assert!(c.take_early().is_empty());
+        c.open(50).unwrap();
+        assert_eq!(c.take_early(), [11, 17, 16, 17]);
+        assert!(c.take_early().is_empty());
+        assert_eq!(c.pcm(55, &[0x80], 0).len(), 4);
+        c.close(60);
+        c.control(700, &[4, 3, 2, 2]).unwrap();
+        assert!(c.pcm(720, &[0x71, 0x80], 0).is_empty());
+        assert_eq!(c.tick(1700), Ok(Some([13, 2])));
+        assert!(c.take_early().is_empty());
+    }
+
+    #[test]
+    fn hold_mode_ignores_late_open_ack_and_releases_the_confirmed_session() {
+        let mut c = Capture::new(true, true, false);
+        c.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
+        assert_eq!(c.control(0, &[8]).unwrap(), [Button(true)]);
+        assert_eq!(c.open(1).unwrap(), [Write([12, 0])]);
+        assert_eq!(c.close(12), Some([13, 0]));
+        assert_eq!(c.control(50, &[4, 0, 2, 3]).unwrap(), [Write([13, 3])]);
+        assert!(c.control(60, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.control(700, &[4, 3, 2, 20]).unwrap(), [Button(true)]);
+        c.open(725).unwrap();
+        assert_eq!(c.control(800, &[0, 2]).unwrap(), [Button(false)]);
+        assert_eq!(c.close(810), None);
+    }
+
+    #[test]
+    fn close_accepts_tail_until_stop_then_waits_for_output_completion() {
+        let mut c = tap();
+        c.open(10).unwrap();
+        c.control(20, &[4, 0, 2, 7]).unwrap();
+        assert_eq!(c.finish(200, 3), Some([13, 7]));
+        assert_eq!(c.drained(201, true), None);
+        assert_eq!(c.pcm(220, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+        assert!(c.control(230, &[0, 1]).unwrap().is_empty());
+        assert!(c.pcm(240, &[0, 0], 0).is_empty());
+        assert_eq!(c.drained(250, false), None);
+        assert_eq!(c.drained(280, true), Some(3));
+        assert_eq!(c.drained(290, true), None);
+    }
+
+    #[test]
+    fn missing_stop_has_a_deadline_and_cancellation_suppresses_drain_reply() {
+        let mut c = tap();
+        c.open(0).unwrap();
+        assert_eq!(c.finish(100, 4), Some([13, 0]));
+        assert_eq!(c.control(125, &[4, 0, 2, 9]).unwrap(), [Write([13, 9])]);
+        assert_eq!(c.drained(599, true), None);
+        assert_eq!(c.drained(600, false), None);
+        assert!(c.pcm(601, &[1, 2], 0).is_empty());
+        assert_eq!(c.drained(610, true), Some(4));
+        c.open(700).unwrap();
+        c.finish(725, 5);
+        c.close(730);
+        assert_eq!(c.drained(2000, true), None);
+    }
+
+    #[test]
+    fn physical_stop_before_release_only_waits_for_output() {
+        let mut c = Capture::new(false, true, false);
+        c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+        c.control(5, &[4, 3, 2, 2]).unwrap();
+        c.open(10).unwrap();
+        c.control(300, &[0, 2]).unwrap();
+        assert_eq!(c.finish(310, 6), None);
+        assert_eq!(c.drained(311, false), None);
+        assert_eq!(c.drained(320, true), Some(6));
+    }
+}

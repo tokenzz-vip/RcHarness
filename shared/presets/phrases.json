@@ -1,0 +1,117 @@
+{
+  "phrases" : [
+    {
+      "english_text" : "Please continue with the remaining tasks and let me know the results when you are done.",
+      "english_title" : "Continue",
+      "id" : "A1F00000-0000-4000-8000-000000000001",
+      "text" : "请继续完成剩余任务，完成后告诉我结果。",
+      "title" : "继续执行"
+    },
+    {
+      "english_text" : "Sounds good. Please proceed with this plan, then report the results and anything that needs my attention.",
+      "english_title" : "Confirm the plan",
+      "id" : "A1F00000-0000-4000-8000-000000000002",
+      "text" : "好的，按这个方案执行。完成后说明结果和需要我处理的事项。",
+      "title" : "确认方案"
+    },
+    {
+      "english_text" : "Please clarify the goals and constraints, then outline concise steps, validation methods, and any open questions. Wait for my confirmation before starting.",
+      "english_title" : "Make a plan first",
+      "id" : "A1F00000-0000-4000-8000-000000000003",
+      "text" : "请先梳理目标和约束，列出简洁的执行步骤、验证方式及需要确认的问题，等我确认后再开始。",
+      "title" : "先列计划"
+    },
+    {
+      "english_text" : "Please identify ambiguities in the requirements. Ask only the key questions that affect the outcome and provide options.",
+      "english_title" : "Clarify requirements",
+      "id" : "A1F00000-0000-4000-8000-000000000004",
+      "text" : "请指出当前需求中不明确的地方，只询问会影响结果的关键问题，并给出可选方案。",
+      "title" : "澄清需求"
+    },
+    {
+      "english_text" : "Please explain what this does, how it works, and the key tradeoffs in plain language. Include a simple example if helpful.",
+      "english_title" : "Explain",
+      "id" : "A1F00000-0000-4000-8000-000000000005",
+      "text" : "请用通俗的语言解释这部分的作用、实现思路和关键取舍，必要时给一个简单例子。",
+      "title" : "解释一下"
+    },
+    {
+      "english_text" : "Please briefly summarize the conclusions, completed work, unresolved issues, and next steps.",
+      "english_title" : "Summarize",
+      "id" : "A1F00000-0000-4000-8000-000000000006",
+      "text" : "请简要总结当前结论、已完成事项、尚未解决的问题和下一步。",
+      "title" : "简要总结"
+    },
+    {
+      "english_text" : "Please compare the options in terms of benefits, drawbacks, implementation effort, risks, and suitable use cases. Recommend one and explain why.",
+      "english_title" : "Compare options",
+      "id" : "A1F00000-0000-4000-8000-000000000007",
+      "text" : "请对比这些方案的优缺点、实现成本、风险和适用场景，给出建议并说明理由。",
+      "title" : "对比方案"
+    },
+    {
+      "english_text" : "Please check the result against the original requirements for omissions, especially edge cases, error handling, and compatibility. List anything that still needs attention.",
+      "english_title" : "Check for gaps",
+      "id" : "A1F00000-0000-4000-8000-000000000008",
+      "text" : "请对照原始需求检查是否有遗漏，特别关注边界情况、异常处理和兼容性，并列出需要补充的事项。",
+      "title" : "检查遗漏"
+    },
+    {
+      "english_text" : "Please reproduce the issue and identify its cause. Support your findings with logs or code evidence, then propose the smallest appropriate fix.",
+      "english_title" : "Diagnose the issue",
+      "id" : "A1F00000-0000-4000-8000-000000000009",
+      "text" : "请先复现问题并定位原因，结合日志或代码给出证据，再提出范围最小的修复方案。",
+      "title" : "定位问题"
+    },
+    {
+      "english_text" : "Please fix this issue with a focused change, preserve existing functionality, and verify the result.",
+      "english_title" : "Fix the issue",
+      "id" : "A1F00000-0000-4000-8000-000000000010",
+      "text" : "请修复这个问题，尽量缩小改动范围，保留现有功能，并验证修复结果。",
+      "title" : "修复问题"
+    },
+    {
+      "english_text" : "Please add the tests needed for this change, covering normal behavior, edge cases, and failure paths, then run the relevant tests.",
+      "english_title" : "Add tests",
+      "id" : "A1F00000-0000-4000-8000-000000000011",
+      "text" : "请为这次改动补充必要的测试，覆盖正常流程、边界情况和失败路径，并运行相关测试。",
+      "title" : "补充测试"
+    },
+    {
+      "english_text" : "Please verify that the implementation meets the requirements, run the relevant tests and build, and report what passed and what remains unverified.",
+      "english_title" : "Verify the result",
+      "id" : "A1F00000-0000-4000-8000-000000000012",
+      "text" : "请检查实现是否符合需求，运行相关测试和构建，并说明通过情况及尚未验证的部分。",
+      "title" : "检查结果"
+    },
+    {
+      "english_text" : "Please simplify the implementation while preserving its behavior. Reduce duplication and unnecessary complexity, and explain the benefits.",
+      "english_title" : "Improve the implementation",
+      "id" : "A1F00000-0000-4000-8000-000000000013",
+      "text" : "请在保持现有行为的前提下简化实现，减少重复和不必要的复杂度，并说明改动收益。",
+      "title" : "优化实现"
+    },
+    {
+      "english_text" : "Please review these changes for bugs, regression risks, and missing tests. List findings by severity with specific locations and explanations.",
+      "english_title" : "Review the changes",
+      "id" : "A1F00000-0000-4000-8000-000000000014",
+      "text" : "请审查本次改动，优先查找实际缺陷、回归风险和测试缺口，按严重程度列出具体位置及原因。",
+      "title" : "审查修改"
+    },
+    {
+      "english_text" : "Please polish this text while preserving its meaning and key information. Make it natural, clear, and concise, without filler.",
+      "english_title" : "Polish the wording",
+      "id" : "A1F00000-0000-4000-8000-000000000015",
+      "text" : "请在保留原意和关键信息的基础上润色这段文字，让表达自然、清晰、简洁，避免空话。",
+      "title" : "润色表达"
+    },
+    {
+      "english_text" : "Please prepare a concise handoff covering the goal, current progress, key decisions, relevant files, validation results, and remaining tasks.",
+      "english_title" : "Prepare a handoff",
+      "id" : "A1F00000-0000-4000-8000-000000000016",
+      "text" : "请整理一份简洁的交接说明，包括目标、当前进展、关键决定、相关文件、验证结果和后续待办。",
+      "title" : "整理交接"
+    }
+  ],
+  "version" : 1
+}

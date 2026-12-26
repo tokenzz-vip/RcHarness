@@ -1,0 +1,11 @@
+[package]
+name = "rcharness-ui"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+gpui-kit.workspace = true
+rcharness-core.workspace = true
+rcharness-platform.workspace = true

@@ -1,0 +1,79 @@
+//! Windows device, desktop, and audio adapters.
+pub mod desktop;
+pub mod input;
+#[cfg(windows)]
+mod native;
+pub mod program;
+#[cfg(windows)]
+mod tray;
+pub mod voice;
+#[cfg(windows)]
+pub use native::{
+    Popup, activate, foreground, open_app, running, set_startup, single_instance, startup,
+};
+#[cfg(windows)]
+pub use tray::Tray;
+
+#[derive(Clone, Copy, Debug)]
+pub enum TrayAction {
+    Show,
+    Mapping,
+    Mouse,
+    Overview,
+    Suspend,
+    Resume,
+    Exit,
+}
+
+#[cfg(not(windows))]
+mod preview {
+    pub fn single_instance() -> Result<(), String> {
+        Ok(())
+    }
+    pub fn foreground() -> Option<String> {
+        None
+    }
+    pub fn running() -> Vec<String> {
+        Vec::new()
+    }
+    pub fn open_app(exe: &str) -> Result<(), String> {
+        activate(exe)
+    }
+    pub fn activate(_: &str) -> Result<(), String> {
+        Err("需要 Windows 桌面".into())
+    }
+    pub fn startup() -> bool {
+        false
+    }
+    pub fn set_startup(_: bool) -> Result<(), String> {
+        Err("需要 Windows 桌面".into())
+    }
+    pub struct Tray;
+    impl Tray {
+        pub fn start() -> Result<Self, String> {
+            Err("系统托盘需要 Windows".into())
+        }
+        pub fn poll(&self) -> Option<super::TrayAction> {
+            None
+        }
+    }
+    #[derive(Default)]
+    pub struct Popup;
+    impl Popup {
+        pub fn show(&mut self, _: &str) {}
+        pub fn hide(&mut self) {}
+    }
+}
+#[cfg(not(windows))]
+pub use preview::*;
+pub mod updates;
+
+#[cfg(windows)]
+pub fn local_day() -> u32 {
+    let date = unsafe { windows::Win32::System::SystemInformation::GetLocalTime() };
+    rcharness_core::statistics::ordinal(date.wYear, date.wMonth, date.wDay)
+}
+#[cfg(not(windows))]
+pub fn local_day() -> u32 {
+    0
+}

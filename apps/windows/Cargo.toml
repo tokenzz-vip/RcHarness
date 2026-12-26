@@ -1,0 +1,17 @@
+[workspace]
+members = ["crates/app", "crates/core", "crates/ui", "crates/platform"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+license = "GPL-3.0-only"
+
+[workspace.dependencies]
+gpui-kit = { version = "0.11", default-features = false, features = ["component", "assets"] }
+rcharness-core = { path = "crates/core" }
+rcharness-ui = { path = "crates/ui" }
+rcharness-platform = { path = "crates/platform" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

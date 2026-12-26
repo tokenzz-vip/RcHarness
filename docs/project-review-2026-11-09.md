@@ -8,7 +8,7 @@
 
 ### F1 · P2：扩大按键接管范围后，会恢复过期的第三方键位
 
-位置：[RemoteVolumeSuppression.swift](../Sources/RcHarness/RemoteVolumeSuppression.swift#L376)，尤其已有 snapshot 的 sources 扩展逻辑。
+位置：[RemoteVolumeSuppression.swift](../apps/macos/Sources/RcHarness/RemoteVolumeSuppression.swift#L376)，尤其已有 snapshot 的 sources 扩展逻辑。
 
 当两只同 VID/PID 的小米设备尚未取得型号时，worker 可以先只抑制语音键。若其他工具此时把普通方向键从映射 A 改为 B，随后型号确认使同一 service 升级为全量抑制，代码会正确以 B 为当前 baseline，却只扩大 snapshot.sources，没有更新新接管 usage 的 snapshot.original。退出恢复时因此恢复成 A，覆盖了本工具接管普通按键之前已经生效的 B。
 
@@ -18,7 +18,7 @@
 
 ### F2 · P2：按住普通键时，同键码的不同快捷键会被静默吞掉
 
-位置：[SystemEventSender.swift](../Sources/RcHarness/SystemEventSender.swift#L220)。
+位置：[SystemEventSender.swift](../apps/macos/Sources/RcHarness/SystemEventSender.swift#L220)。
 
 HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的 wasHeld 却只比较 keyCode。先按住 Enter，再触发独立的 ⌘Enter 录制快捷键，第二次调用只修改持有计数，没有发出任何带 Command 的 keyDown；这次动作完全消失。遥控器多键并用、普通按键和组合动作重叠，或者语音触发与其他快捷键共用键码时均可进入此分支。
 
@@ -28,7 +28,7 @@ HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的
 
 ### F3 · P2：旧 Harness 迁移遗漏初始化标记，会重新绑定用户已解绑的方案
 
-位置：[HarnessConfiguration.swift](../Sources/RcHarness/HarnessConfiguration.swift#L61)，以及 normalizeProfiles 中默认方案初始化逻辑。
+位置：[HarnessConfiguration.swift](../apps/macos/Sources/RcHarness/HarnessConfiguration.swift#L61)，以及 normalizeProfiles 中默认方案初始化逻辑。
 
 当时的旧内置应用迁移到 DeepSeek 时复制了启用状态、profileID 和旧映射，但没有复制 didInitializeDefaultProfile。对于带有“已初始化、主动解绑”状态的旧配置，替换后的标记变为 false；normalizeProfiles 随即重新创建并绑定 DeepSeek 默认方案。
 
@@ -38,7 +38,7 @@ HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的
 
 ### F4 · P2：配置导入绕过方案名称唯一性约束
 
-位置：[RemoteDashboard.swift](../Sources/RcHarness/RemoteDashboard.swift#L516)，[RemoteDashboardModel+Configuration.swift](../Sources/RcHarness/RemoteDashboardModel+Configuration.swift#L30)。
+位置：[RemoteDashboard.swift](../apps/macos/Sources/RcHarness/RemoteDashboard.swift#L516)，[RemoteDashboardModel+Configuration.swift](../apps/macos/Sources/RcHarness/RemoteDashboardModel+Configuration.swift#L30)。
 
 新建、重命名会校验名称，但导入后的 normalizeProfiles 只按 UUID 去重，不处理空名称或忽略首尾空格、大小写后的重名。导入两个不同 UUID 的 `Work` 和 ` work ` 会被接受，造成同一遥控器内出现难以区分的选择项。macros 已有 normalizingNames，profiles 缺少对应处理。
 
@@ -50,7 +50,7 @@ HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的
 
 ### O1 · 优先：让配置变更一次提交，避免前台切换时重复编码全部配置
 
-位置：[RemoteDashboard.swift](../Sources/RcHarness/RemoteDashboard.swift#L408)，以及 selectedHarnessID / selectedProfileID 的 didSet 和 persistRemoteKeyConfiguration。
+位置：[RemoteDashboard.swift](../apps/macos/Sources/RcHarness/RemoteDashboard.swift#L408)，以及 selectedHarnessID / selectedProfileID 的 didSet 和 persistRemoteKeyConfiguration。
 
 即使已经处于默认方案，matchApplication 对每次未匹配应用的激活仍再次赋值相同的两个 selected ID。两个 didSet 各自重新构造、JSON 编码并写入所有型号的配置。
 
@@ -60,7 +60,7 @@ HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的
 
 ### O2 · 优先：缩小主线程对音频队列同步等待的范围
 
-位置：[CoreAudioRemoteMicrophonePlayback.swift](../Sources/RcHarness/CoreAudioRemoteMicrophonePlayback.swift#L33)、schedule、stop、flush；[AudioDeviceCatalog.swift](../Sources/RcHarness/AudioDeviceCatalog.swift#L47)。
+位置：[CoreAudioRemoteMicrophonePlayback.swift](../apps/macos/Sources/RcHarness/CoreAudioRemoteMicrophonePlayback.swift#L33)、schedule、stop、flush；[AudioDeviceCatalog.swift](../apps/macos/Sources/RcHarness/AudioDeviceCatalog.swift#L47)。
 
 引擎创建已经移到专用队列，但运行中的 health 查询、PCM 转换与 scheduleBuffer、stop 和 HAL flush 仍由主线程通过 engineQueue.sync 等待。catalog 也在持锁期间枚举 HAL，主线程读取缓存时可能等候正在进行的枚举。底层调用变慢时，UI、HID/BLE 回调和放在主队列的超时任务会一起延迟。
 
@@ -70,7 +70,7 @@ HeldKey 虽然包含修饰键和事件来源，真正决定是否发送 down 的
 
 ### O3 · 中期：将宏执行调度从 App delegate 抽成可测试组件
 
-位置：[RcHarnessApp.swift](../Sources/RcHarness/RcHarnessApp.swift#L435)。
+位置：[RcHarnessApp.swift](../apps/macos/Sources/RcHarness/RcHarnessApp.swift#L435)。
 
 MacroExecutionPlan 的展开、循环检测和步骤上限有单测，但实际执行器仍在 App delegate 中直接创建 DispatchWorkItem、使用 DispatchTime.now 和 asyncAfter。现有 Scheduler/TestClock 没有覆盖执行过程。
 
@@ -78,7 +78,7 @@ MacroExecutionPlan 的展开、循环检测和步骤上限有单测，但实际�
 
 ### O4 · 中期：常用语编辑合并保存，补齐长期数据增长策略
 
-位置：[RemoteDashboard.swift](../Sources/RcHarness/RemoteDashboard.swift#L44)、[PhrasesPage.swift](../Sources/RcHarness/PhrasesPage.swift#L21)、[SettingsState.swift](../Sources/RcHarness/SettingsState.swift#L189)。
+位置：[RemoteDashboard.swift](../apps/macos/Sources/RcHarness/RemoteDashboard.swift#L44)、[PhrasesPage.swift](../apps/macos/Sources/RcHarness/PhrasesPage.swift#L21)、[SettingsState.swift](../apps/macos/Sources/RcHarness/SettingsState.swift#L189)。
 
 TextField / TextEditor 直接绑定 phrases，每次文字更新都会在主线程编码并保存全部常用语。UsageStore 已合并写入，但历史天数和每日最长语音记录会持续增长，每次保存依然编码完整历史。
 
@@ -95,7 +95,7 @@ TextField / TextEditor 直接绑定 phrases，每次文字更新都会在主线�
 - F1–F4 复现结果：4 个测试各触发 1 个失败断言，展示当前缺口。
 - O1 计数结果：100 次无状态变化的匹配产生 200 次全量配置写入调用。
 
-修复前隔离复现得到上述 5 个失败断言。公开仓库以 [正式回归测试](../tests/RcHarnessTests/ProjectAuditBoundaryTests.swift) 为复现入口，运行 `swift test --filter ProjectAudit` 可验证修复。复现中的 UserDefaults 使用独立随机 suite，HID 使用内存模拟，事件通过注入出口收集；没有真实等待，也没有向用户桌面发送按键。
+修复前隔离复现得到上述 5 个失败断言。公开仓库以 [正式回归测试](../apps/macos/tests/RcHarnessTests/ProjectAuditBoundaryTests.swift) 为复现入口，运行 `swift test --filter ProjectAudit` 可验证修复。复现中的 UserDefaults 使用独立随机 suite，HID 使用内存模拟，事件通过注入出口收集；没有真实等待，也没有向用户桌面发送按键。
 
 审查阶段未修改 UI，因此未构建签名应用或导出新截图；未执行会激活 GUI fixture 的可选 Harness 激活探针，也未逐款实物验证无线重连、按键抑制和第三方语音应用识别。现有音频探针的通过范围是输出链路，不能替代端到端收音验收。
 
@@ -117,4 +117,4 @@ TextField / TextEditor 直接绑定 phrases，每次文字更新都会在主线�
 
 原始构建日志、故障注入归档与工作区补丁仅作本地审计材料，不随公开文档发布；验证结论和正式回归入口已列于本文。
 
-回归源码：[边界与恢复](../tests/RcHarnessTests/ProjectAuditBoundaryTests.swift)、[快捷键与配置兼容](../tests/RcHarnessTests/ProjectAuditRegressionTests.swift)。行为文档已同步。O2/O3 属于需要单独设计及实机验收的结构调整，O4 尚缺耗时证据，本轮保留为后续建议；O5 的 Git 跟踪状态未替用户修改。真实遥控器的无线连接及第三方语音应用端到端输入未重新进行现场验收。
+回归源码：[边界与恢复](../apps/macos/tests/RcHarnessTests/ProjectAuditBoundaryTests.swift)、[快捷键与配置兼容](../apps/macos/tests/RcHarnessTests/ProjectAuditRegressionTests.swift)。行为文档已同步。O2/O3 属于需要单独设计及实机验收的结构调整，O4 尚缺耗时证据，本轮保留为后续建议；O5 的 Git 跟踪状态未替用户修改。真实遥控器的无线连接及第三方语音应用端到端输入未重新进行现场验收。

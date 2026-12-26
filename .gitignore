@@ -4,3 +4,5 @@
 .swiftpm/
 .agents/
 *.xcuserstate
+
+/apps/windows/target/

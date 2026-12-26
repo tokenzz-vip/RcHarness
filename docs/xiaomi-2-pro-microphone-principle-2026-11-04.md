@@ -28,9 +28,9 @@
 ## 来源
 
 - [1] [SayAll README：Fn 点按兼容及小米固件松手停发音频](https://github.com/HD838A/remote-mic-app/blob/main/README.md#使用语音输入)，查阅于 2026-11-04。
-- [2] [RcHarnessApp.swift](../Sources/RcHarness/RcHarnessApp.swift)：`handle(input:pressed:)`，当前物理语音键按下与释放接线。
-- [3] [XiaomiRemoteVoice.swift](../Sources/RcHarness/XiaomiRemoteVoice.swift)：GATT UUID、`receiveControl`、`peripheral(_:didUpdateValueFor:error:)`；[RemoteVoiceProtocol.swift](../Sources/RcHarness/RemoteVoiceProtocol.swift)：格式协商和 ADPCM 解码。
+- [2] [RcHarnessApp.swift](../apps/macos/Sources/RcHarness/RcHarnessApp.swift)：`handle(input:pressed:)`，当前物理语音键按下与释放接线。
+- [3] [XiaomiRemoteVoice.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift)：GATT UUID、`receiveControl`、`peripheral(_:didUpdateValueFor:error:)`；[RemoteVoiceProtocol.swift](../apps/macos/Sources/RcHarness/RemoteVoiceProtocol.swift)：格式协商和 ADPCM 解码。
 - [4] [Google 托管的 Telink ATVV 参考固件 gl_audio.c，固定提交 86f5010](https://android.googlesource.com/platform/hardware/telink/atv/refDesignRcu/+/86f501098fb4ba60954cb046201ffe43ca360c3e/application/audio/gl_audio.c)：`app_audio_key_stop_by_htt` 处理松键停止；`google_voice_v1p0` 处理 MIC_OPEN、MIC_CLOSE、MIC_EXTEND。它是协议原理证据，不是小米固件源码。
-- [5] [RemoteVoiceSessionController.swift](../Sources/RcHarness/RemoteVoiceSessionController.swift)：按住/点按快捷键、流结束与尾音排空。
+- [5] [RemoteVoiceSessionController.swift](../apps/macos/Sources/RcHarness/RemoteVoiceSessionController.swift)：按住/点按快捷键、流结束与尾音排空。
 - [6] [mi-ao 的 ATVV 协议与固件 2671 实机记录](https://github.com/fanxeon/mi-ao/blob/main/docs/PROTOCOL.md#真机证据要求)。
 - [7] [SayAll TODO：普通语音一分钟限制及开关键开关式长录音实验](https://github.com/HD838A/remote-mic-app/blob/main/TODO.md)，查阅于 2026-11-04。该文件是项目维护者实验记录，未在本轮独立重现实验。

@@ -19,7 +19,7 @@
 | 快捷键 | `RemoteVoiceSessionController` 的 toggle 可忽略首次释放/STOP，结束时再发一次点按快捷键 | 不能把保留输入法窗口当作持续收音；应处理遥控器停流、超时与输入法状态同步 |
 | 配置 | `supportsVoiceTap = false`，模式归一化为 hold | 经实机验证后再开放对应能力和 UI |
 
-来源：[能力请求与解析](../Sources/RcHarness/RemoteVoiceProtocol.swift)、[Google 身份能力](../Sources/RcHarness/Core.swift)、[HID 映射](../Sources/RcHarness/XiaomiRemoteHID.swift)、[BLE 收音与语音边沿](../Sources/RcHarness/XiaomiRemoteVoice.swift)、[会话状态机](../Sources/RcHarness/RemoteVoiceSessionController.swift)。
+来源：[能力请求与解析](../apps/macos/Sources/RcHarness/RemoteVoiceProtocol.swift)、[Google 身份能力](../apps/macos/Sources/RcHarness/Core.swift)、[HID 映射](../apps/macos/Sources/RcHarness/XiaomiRemoteHID.swift)、[BLE 收音与语音边沿](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift)、[会话状态机](../apps/macos/Sources/RcHarness/RemoteVoiceSessionController.swift)。
 
 第二次点击存在具体阻断：`RcHarnessApp.handle` 只有在 `heldVoiceInput != input` 时才尝试 `finishToggle()`。若改用 PTT 后松手不再产生音频 STOP，`heldVoiceInput` 可能一直为 `.options`，再次语音按下被过滤；BLE 的 `RemoteVoiceButtonState` 也会去重未释放的按下。即使遥控器已持续收音，简单把 `supportsVoiceTap` 改为 `true` 仍不能保证同一语音键停止。[2][3]
 
@@ -56,8 +56,8 @@ PTT 也不自动等于“第二次同键停止”：Realtek 的按下处理在�
 ## 来源
 
 - [1] [本项目 G9N9N 适配与实机记录](google-g9n9n.md#验证边界)。本轮复核既有记录，没有重新现场验收。
-- [2] [RcHarnessApp.swift](../Sources/RcHarness/RcHarnessApp.swift)：`handle(input:pressed:)` 与语音回调接线。
-- [3] [RemoteVoiceSessionController.swift](../Sources/RcHarness/RemoteVoiceSessionController.swift)：`release`、`finishToggle`、BLE 生命周期；[XiaomiRemoteVoice.swift](../Sources/RcHarness/XiaomiRemoteVoice.swift)：`updateVoiceButton`、`startStream`、`receiveControl`。
+- [2] [RcHarnessApp.swift](../apps/macos/Sources/RcHarness/RcHarnessApp.swift)：`handle(input:pressed:)` 与语音回调接线。
+- [3] [RemoteVoiceSessionController.swift](../apps/macos/Sources/RcHarness/RemoteVoiceSessionController.swift)：`release`、`finishToggle`、BLE 生命周期；[XiaomiRemoteVoice.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift)：`updateVoiceButton`、`startStream`、`receiveControl`。
 - [4] [Google 托管 Telink gl_audio.h，固定提交 86f5010](https://android.googlesource.com/platform/hardware/telink/atv/refDesignRcu/+/86f501098fb4ba60954cb046201ffe43ca360c3e/application/audio/gl_audio.h)：模型定义与命令枚举。
 - [5] [同提交 gl_audio.c](https://android.googlesource.com/platform/hardware/telink/atv/refDesignRcu/+/86f501098fb4ba60954cb046201ffe43ca360c3e/application/audio/gl_audio.c)：`app_auido_google_callback`、`google_voice_start/stop`、`google_voice_v1p0`。
 - [6] [Google 托管 Realtek voice.c](https://android.googlesource.com/platform/hardware/google/atv/refDesignRcu/realtek/+/refs/heads/main/src/app/google_rcu/voice_module/voice.c)：`voice_handle_mic_key_pressed/released`、能力协商、MIC_OPEN/CLOSE/EXTEND。查阅时 blob 为 `c9bcc5b97cdeaf4bbd2adf64d7e1aa6b303bf87f`，参考设计不等同于 G9N9N 量产固件。

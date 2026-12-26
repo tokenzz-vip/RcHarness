@@ -25,10 +25,10 @@ RC003/RC003-MS 的基础协议和 ADPCM 解码没有发现本质差异。最值�
 
 本项目定位：
 
-- [XiaomiRemoteVoice.swift](../Sources/RcHarness/XiaomiRemoteVoice.swift)：94–179 发现/重连；207–259 控制；358–382 型号/音频。
-- [RemoteVoiceProtocol.swift](../Sources/RcHarness/RemoteVoiceProtocol.swift)：5–20 能力；23–59 解码；68–146 DSP；148–183 分帧与流。
-- [RemoteMicrophoneOutput.swift](../Sources/RcHarness/RemoteMicrophoneOutput.swift)：192–304 调度/恢复；311 起尾音；510 起 CoreAudio。
-- [RcHarnessApp.swift](../Sources/RcHarness/RcHarnessApp.swift)：136–186 HID/BLE/输出协调；198–204 Fn 点按。
+- [XiaomiRemoteVoice.swift](../apps/macos/Sources/RcHarness/XiaomiRemoteVoice.swift)：94–179 发现/重连；207–259 控制；358–382 型号/音频。
+- [RemoteVoiceProtocol.swift](../apps/macos/Sources/RcHarness/RemoteVoiceProtocol.swift)：5–20 能力；23–59 解码；68–146 DSP；148–183 分帧与流。
+- [RemoteMicrophoneOutput.swift](../apps/macos/Sources/RcHarness/RemoteMicrophoneOutput.swift)：192–304 调度/恢复；311 起尾音；510 起 CoreAudio。
+- [RcHarnessApp.swift](../apps/macos/Sources/RcHarness/RcHarnessApp.swift)：136–186 HID/BLE/输出协调；198–204 Fn 点按。
 
 ## 实际执行的差分实验
 

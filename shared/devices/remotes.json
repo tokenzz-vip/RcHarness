@@ -1,0 +1,251 @@
+{
+  "remotes" : [
+    {
+      "artwork" : "controller-dashboard-xiaomi-rc001.png",
+      "bluetooth_name_fragments" : [
+        "xiaomi bluetooth remote 2",
+        "小米蓝牙遥控器"
+      ],
+      "bluetooth_names" : [
+        "mi rc",
+        "xiaomi bluetooth remote 2",
+        "小米蓝牙语音遥控器",
+        "小米蓝牙遥控器2"
+      ],
+      "id" : "xiaomi-rc001",
+      "inputs" : [
+        "buttonA",
+        "buttonB",
+        "buttonY",
+        "options",
+        "menu",
+        "home",
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "leftShoulder",
+        "rightShoulder"
+      ],
+      "model" : "RC001-MS",
+      "product_id" : 12984,
+      "short_name" : "小米蓝牙遥控器 2",
+      "vendor_id" : 10007,
+      "voice_model_numbers" : [
+        "RC001",
+        "RC001-MS"
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-xiaomi-remote.png",
+      "bluetooth_name_fragments" : [
+        "xiaomi bluetooth remote 2",
+        "小米蓝牙遥控器"
+      ],
+      "bluetooth_names" : [
+        "mi rc",
+        "xiaomi bluetooth voice remote",
+        "小米蓝牙语音遥控器"
+      ],
+      "id" : "xiaomi-rc003-ms",
+      "inputs" : [
+        "buttonA",
+        "buttonB",
+        "buttonY",
+        "options",
+        "menu",
+        "home",
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "leftShoulder",
+        "rightShoulder"
+      ],
+      "model" : "RC003-MS",
+      "product_id" : 12984,
+      "short_name" : "小米蓝牙遥控器 2 Pro",
+      "vendor_id" : 10007,
+      "voice_model_numbers" : [
+        "RC003",
+        "RC003-MS"
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-google-g9n9n.png",
+      "bluetooth_name_fragments" : [
+
+      ],
+      "bluetooth_names" : [
+        "chromecast remote",
+        "chromecast voice remote",
+        "g9n9n"
+      ],
+      "id" : "google-g9n9n",
+      "inputs" : [
+        "buttonA",
+        "buttonB",
+        "options",
+        "home",
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "leftShoulder",
+        "rightShoulder",
+        "mute",
+        "inputSource",
+        "youtube",
+        "netflix"
+      ],
+      "model" : "G9N9N",
+      "product_id" : 37968,
+      "short_name" : "Chromecast 遥控器",
+      "vendor_id" : 6353,
+      "voice_model_numbers" : [
+        "G9N9N"
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-g10s-pro-bt.png",
+      "bluetooth_name_fragments" : [
+
+      ],
+      "bluetooth_names" : [
+        "g10 remote",
+        "g10-remote",
+        "g10_remote",
+        "g10s pro",
+        "g10s pro bt",
+        "g10s-pro-bt",
+        "g10s_pro_bt"
+      ],
+      "id" : "g10s-pro-bt",
+      "inputs" : [
+        "power",
+        "playPause",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "buttonA",
+        "buttonB",
+        "home",
+        "menu",
+        "pageUp",
+        "pageDown",
+        "rightShoulder",
+        "leftShoulder",
+        "delete",
+        "mute"
+      ],
+      "model" : "G10S PRO BT",
+      "product_id" : 1031,
+      "short_name" : "G10S PRO BT",
+      "vendor_id" : 25098,
+      "voice_model_numbers" : [
+
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-siri-remote-2.png",
+      "bluetooth_name_fragments" : [
+
+      ],
+      "bluetooth_names" : [
+
+      ],
+      "id" : "apple-siri-remote-2",
+      "inputs" : [
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "buttonA",
+        "buttonB",
+        "home",
+        "options",
+        "playPause",
+        "rightShoulder",
+        "mute",
+        "leftShoulder"
+      ],
+      "model" : "A2540",
+      "product_id" : 788,
+      "short_name" : "Siri Remote 第 2 代",
+      "vendor_id" : 76,
+      "voice_model_numbers" : [
+
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-siri-remote-3.png",
+      "bluetooth_name_fragments" : [
+
+      ],
+      "bluetooth_names" : [
+
+      ],
+      "id" : "apple-siri-remote-3",
+      "inputs" : [
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "buttonA",
+        "buttonB",
+        "home",
+        "options",
+        "playPause",
+        "rightShoulder",
+        "mute",
+        "leftShoulder"
+      ],
+      "model" : "A2854",
+      "product_id" : 789,
+      "short_name" : "Siri Remote 第 3 代",
+      "vendor_id" : 76,
+      "voice_model_numbers" : [
+
+      ]
+    },
+    {
+      "artwork" : "controller-dashboard-siri-remote-4.png",
+      "bluetooth_name_fragments" : [
+
+      ],
+      "bluetooth_names" : [
+
+      ],
+      "id" : "apple-siri-remote-4",
+      "inputs" : [
+        "power",
+        "dpadUp",
+        "dpadDown",
+        "dpadLeft",
+        "dpadRight",
+        "buttonA",
+        "buttonB",
+        "home",
+        "options",
+        "playPause",
+        "rightShoulder",
+        "mute",
+        "leftShoulder"
+      ],
+      "model" : "A3592",
+      "product_id" : 790,
+      "short_name" : "Siri Remote 第 4 代",
+      "vendor_id" : 76,
+      "voice_model_numbers" : [
+
+      ]
+    }
+  ],
+  "version" : 1
+}

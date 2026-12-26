@@ -1,0 +1,756 @@
+//! User configuration and the read-only hardware catalog. Configurations refer
+//! to hardware and other records by stable IDs, never by display order.
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
+use std::sync::LazyLock;
+
+pub type Map<T> = BTreeMap<String, T>;
+mod library;
+pub use library::*;
+pub const MAX_MACRO_STEPS: usize = 100;
+pub const PAD_KEYS: [&str; 5] = ["dpadUp", "dpadDown", "dpadLeft", "dpadRight", "buttonA"];
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
+pub struct Remote {
+    pub id: String,
+    pub short_name: String,
+    pub model: String,
+    pub vendor_id: u16,
+    pub product_id: u16,
+    pub inputs: Vec<String>,
+    pub artwork: String,
+    pub bluetooth_names: Vec<String>,
+    pub bluetooth_name_fragments: Vec<String>,
+    pub voice_model_numbers: Vec<String>,
+}
+
+impl Remote {
+    pub fn has_voice(&self) -> bool {
+        self.inputs.iter().any(|key| key == "options")
+    }
+
+    pub fn single_only(&self, key: &str) -> bool {
+        self.id == "g10s-pro-bt" && matches!(key, "buttonB" | "home" | "menu")
+    }
+
+    pub fn supports(&self, key: &str) -> bool {
+        self.inputs.iter().any(|input| input == key)
+    }
+
+    pub fn supports_mic_toggle(&self) -> bool {
+        self.id == "google-g9n9n"
+    }
+}
+
+pub fn remotes() -> &'static [Remote] {
+    #[derive(Deserialize)]
+    struct Catalog {
+        version: u32,
+        remotes: Vec<Remote>,
+    }
+    static REMOTES: LazyLock<Vec<Remote>> = LazyLock::new(|| {
+        let data = include_str!("../../../../../shared/devices/remotes.json");
+        let catalog: Catalog = serde_json::from_str(data).expect("设备目录格式错误");
+        assert_eq!(catalog.version, 1);
+        // New catalog entries require a Windows adapter before becoming selectable.
+        [
+            "xiaomi-rc001",
+            "xiaomi-rc003-ms",
+            "google-g9n9n",
+            "g10s-pro-bt",
+        ]
+        .into_iter()
+        .map(|id| {
+            catalog
+                .remotes
+                .iter()
+                .find(|r| r.id == id)
+                .expect("设备目录缺少型号")
+                .clone()
+        })
+        .collect()
+    });
+    &REMOTES
+}
+
+pub fn key_name(key: &str) -> &str {
+    match key {
+        "buttonA" => "确认 OK",
+        "buttonB" => "返回",
+        "buttonY" => "电视",
+        "options" => "语音",
+        "menu" => "菜单",
+        "home" => "主页",
+        "power" => "电源",
+        "dpadUp" => "上",
+        "dpadDown" => "下",
+        "dpadLeft" => "左",
+        "dpadRight" => "右",
+        "leftShoulder" => "音量 −",
+        "rightShoulder" => "音量 +",
+        "playPause" => "播放 / 暂停",
+        "inputSource" => "输入源",
+        "mute" => "静音",
+        "youtube" => "YouTube",
+        "netflix" => "Netflix",
+        "pageUp" => "上一页",
+        "pageDown" => "下一页",
+        "delete" => "删除",
+        _ => key,
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    #[default]
+    Disabled,
+    Shortcut(String),
+    Text(String),
+    Phrase(String),
+    PhraseEnglish(String),
+    Macro(String),
+    OpenApp(String),
+    SwitchApp,
+    Switcher,
+    ShowDesktop,
+    TaskView,
+    VolumeUp,
+    VolumeDown,
+    Mute,
+    PlayPause,
+    MouseMode,
+    LeftClick,
+    RightClick,
+    ScrollUp,
+    ScrollDown,
+    StopMapping,
+    Overview,
+    PhrasePad,
+    RapidDelete,
+}
+
+impl Action {
+    pub fn label(&self) -> String {
+        match self {
+            Self::Disabled => "未设置",
+            Self::Shortcut(keys) => return keys.clone(),
+            Self::Text(text) => {
+                return format!("输入 {}", text.chars().take(24).collect::<String>());
+            }
+            Self::Phrase(_) => "常用语",
+            Self::PhraseEnglish(_) => "英文常用语",
+            Self::Macro(_) => "组合动作",
+            Self::OpenApp(exe) => return format!("切换到 {exe}"),
+            Self::SwitchApp => "切换应用",
+            Self::Switcher => "快速切换",
+            Self::ShowDesktop => "显示桌面",
+            Self::TaskView => "任务视图",
+            Self::VolumeUp => "调高音量",
+            Self::VolumeDown => "调低音量",
+            Self::Mute => "静音",
+            Self::PlayPause => "播放 / 暂停",
+            Self::MouseMode => "切换鼠标模式",
+            Self::LeftClick => "鼠标左键",
+            Self::RightClick => "鼠标右键",
+            Self::ScrollUp => "向上滚动",
+            Self::ScrollDown => "向下滚动",
+            Self::StopMapping => "停止遥控器映射",
+            Self::Overview => "查看快捷键",
+            Self::PhrasePad => "打开常用语",
+            Self::RapidDelete => "快速删除",
+        }
+        .to_owned()
+    }
+
+    pub fn can_be_step(&self) -> bool {
+        !matches!(
+            self,
+            Self::Disabled
+                | Self::MouseMode
+                | Self::StopMapping
+                | Self::SwitchApp
+                | Self::Switcher
+                | Self::Overview
+                | Self::PhrasePad
+        )
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+pub struct Binding {
+    pub single: Action,
+    pub double: Action,
+    pub long: Action,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct Profile {
+    pub id: String,
+    pub name: String,
+    pub bindings: Map<Binding>,
+}
+
+impl Profile {
+    pub fn new(id: String, name: String, remote: &Remote) -> Self {
+        use Action::*;
+        let mut bindings = Map::new();
+        for key in &remote.inputs {
+            let single = match key.as_str() {
+                "options" => continue,
+                "buttonA" => Shortcut("Enter".into()),
+                "buttonB" if remote.single_only(key) => Shortcut("Esc".into()),
+                "buttonB" => Shortcut("Backspace".into()),
+                "dpadUp" => Shortcut("Up".into()),
+                "dpadDown" => Shortcut("Down".into()),
+                "dpadLeft" => Shortcut("Left".into()),
+                "dpadRight" => Shortcut("Right".into()),
+                "menu" | "youtube" => Overview,
+                "netflix" => PhrasePad,
+                "power" => Switcher,
+                "home" => ShowDesktop,
+                "buttonY" | "inputSource" => SwitchApp,
+                "rightShoulder" => VolumeUp,
+                "leftShoulder" => VolumeDown,
+                "mute" => Mute,
+                "playPause" => PlayPause,
+                "pageUp" => Shortcut("PageUp".into()),
+                "pageDown" => Shortcut("PageDown".into()),
+                "delete" => Shortcut("Backspace".into()),
+                _ => Disabled,
+            };
+            let mut binding = Binding {
+                single,
+                ..Binding::default()
+            };
+            match key.as_str() {
+                "buttonA" => binding.long = PhrasePad,
+                "buttonB" if !remote.single_only(key) => binding.long = RapidDelete,
+                "delete" => binding.long = RapidDelete,
+                "menu" | "youtube" if !remote.single_only(key) => binding.double = MouseMode,
+                _ => {}
+            }
+            bindings.insert(key.clone(), binding);
+        }
+        Self { id, name, bindings }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct RemoteSettings {
+    pub profiles: Vec<Profile>,
+    pub active_profile: String,
+    pub default_profile: String,
+    pub globals: Map<Binding>,
+    pub mouse_speed: i32,
+    pub mouse_left: String,
+    pub mouse_right: String,
+    pub voice_shortcut: String,
+    pub voice_toggle: bool,
+    pub remote_mic: bool,
+    pub audio_device: String,
+    pub gain_db: u8,
+}
+
+impl RemoteSettings {
+    pub fn clear_mouse_conflicts(&mut self) {
+        for key in [&mut self.mouse_left, &mut self.mouse_right] {
+            if self.globals.contains_key(key) {
+                key.clear();
+            }
+        }
+    }
+
+    fn new(remote: &Remote, macros: &[Macro]) -> Self {
+        use Action::*;
+        let mut globals = Map::new();
+        let defaults = [
+            ("power", Switcher, Disabled, StopMapping),
+            ("home", ShowDesktop, Shortcut("Esc".into()), Disabled),
+            ("buttonY", SwitchApp, TaskView, ShowDesktop),
+            ("inputSource", SwitchApp, TaskView, ShowDesktop),
+            ("playPause", PlayPause, SwitchApp, TaskView),
+        ];
+        for (key, single, double, long) in defaults {
+            if remote.supports(key) {
+                globals.insert(
+                    key.to_owned(),
+                    Binding {
+                        single,
+                        double,
+                        long,
+                    },
+                );
+            }
+        }
+        let mut profiles = vec![crate::presets::profile(
+            "default".into(),
+            "默认方案".into(),
+            remote,
+            macros,
+        )];
+        profiles.extend(BUILTINS.iter().map(|(exe, name)| {
+            crate::presets::profile(
+                exe.to_ascii_lowercase(),
+                format!("{name} 按键方案"),
+                remote,
+                macros,
+            )
+        }));
+        Self {
+            profiles,
+            mouse_speed: 21,
+            mouse_left: "buttonA".into(),
+            mouse_right: "buttonB".into(),
+            active_profile: "default".into(),
+            default_profile: "default".into(),
+            globals,
+            voice_shortcut: "Ctrl+Alt+V".into(),
+            voice_toggle: false,
+            remote_mic: false,
+            audio_device: String::new(),
+            gain_db: 0,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct AppBinding {
+    pub exe: String,
+    pub name: String,
+    pub enabled: bool,
+    pub profiles: Map<String>,
+}
+
+pub(crate) const BUILTINS: &[(&str, &str)] = &[
+    ("ChatGPT.exe", "ChatGPT"),
+    ("Claude.exe", "Claude"),
+    ("Cursor.exe", "Cursor"),
+    ("DeepSeek.exe", "DeepSeek"),
+    ("WorkBuddy.exe", "WorkBuddy"),
+    ("OpenCode.exe", "OpenCode"),
+];
+
+pub fn is_builtin_app(exe: &str) -> bool {
+    BUILTINS
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case(exe))
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct Phrase {
+    pub id: String,
+    pub title: String,
+    pub text: String,
+    pub english_title: String,
+    pub english_text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+pub struct Step {
+    pub action: Action,
+    pub delay_ms: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Eq, PartialEq)]
+pub struct Macro {
+    pub id: String,
+    pub name: String,
+    pub tags: Vec<String>,
+    pub steps: Vec<Step>,
+}
+
+impl Macro {
+    pub(crate) fn shortcuts(id: &str, name: &str, keys: &[&str]) -> Self {
+        Self {
+            id: id.into(),
+            name: name.into(),
+            tags: general_tags(),
+            steps: keys
+                .iter()
+                .map(|key| Step {
+                    action: Action::Shortcut((*key).into()),
+                    delay_ms: 50,
+                })
+                .collect(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, Eq, PartialEq)]
+pub struct Stats {
+    pub presses: u64,
+    pub voice_ms: u64,
+    pub by_key: Map<u64>,
+    #[serde(default)]
+    pub days: BTreeMap<u32, crate::statistics::Daily>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Settings {
+    pub version: u32,
+    pub selected_remote: String,
+    pub mapping_enabled: bool,
+    pub theme: String,
+    #[serde(default)]
+    pub accent: Accent,
+    #[serde(default)]
+    pub show_prefix: bool,
+    #[serde(default)]
+    pub start_hidden: bool,
+    #[serde(default)]
+    pub macro_tags: Vec<MacroTag>,
+    pub setup_done: bool,
+    pub remotes: Map<RemoteSettings>,
+    pub apps: Vec<AppBinding>,
+    pub phrases: Vec<Phrase>,
+    pub phrase_pad: Map<String>,
+    pub macros: Vec<Macro>,
+    pub stats: Stats,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        #[derive(Deserialize)]
+        struct Presets {
+            version: u32,
+            phrases: Vec<Phrase>,
+        }
+        let data = include_str!("../../../../../shared/presets/phrases.json");
+        let presets: Presets = serde_json::from_str(data).expect("常用语目录格式错误");
+        assert_eq!(presets.version, 1);
+        let macros = crate::presets::macros();
+        let apps = BUILTINS
+            .iter()
+            .map(|(exe, name)| AppBinding {
+                exe: (*exe).into(),
+                name: (*name).into(),
+                enabled: true,
+                profiles: remotes()
+                    .iter()
+                    .map(|remote| (remote.id.clone(), exe.to_ascii_lowercase()))
+                    .collect(),
+            })
+            .collect();
+        Self {
+            version: 1,
+            selected_remote: remotes()[0].id.clone(),
+            mapping_enabled: true,
+            theme: "system".into(),
+            accent: Accent::default(),
+            show_prefix: false,
+            start_hidden: false,
+            macro_tags: vec![],
+            setup_done: false,
+            remotes: remotes()
+                .iter()
+                .map(|remote| (remote.id.clone(), RemoteSettings::new(remote, &macros)))
+                .collect(),
+            apps,
+            phrase_pad: PAD_KEYS
+                .into_iter()
+                .zip([1, 12, 5, 10, 2])
+                .map(|(key, number)| {
+                    (
+                        key.to_string(),
+                        format!("A1F00000-0000-4000-8000-{number:012}"),
+                    )
+                })
+                .collect(),
+            phrases: presets.phrases,
+            macros,
+            stats: Stats::default(),
+        }
+    }
+}
+
+#[derive(Default, Copy, Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Accent {
+    #[default]
+    Graphite,
+    Cobalt,
+    Teal,
+    Iris,
+}
+
+impl Settings {
+    pub fn profile_label(&self, profile: &Profile) -> String {
+        if !self.show_prefix {
+            return profile.name.clone();
+        }
+        let prefix = match self.selected_remote.as_str() {
+            "xiaomi-rc001" => "RC1",
+            "xiaomi-rc003-ms" => "RC3",
+            "google-g9n9n" => "G9N",
+            "g10s-pro-bt" => "G10",
+            _ => return profile.name.clone(),
+        };
+        format!("{prefix}-{}", profile.name)
+    }
+
+    pub fn remote(&self) -> &'static Remote {
+        remotes()
+            .iter()
+            .find(|r| r.id == self.selected_remote)
+            .expect("未配置的遥控器型号")
+    }
+
+    pub fn current(&self) -> &RemoteSettings {
+        &self.remotes[&self.selected_remote]
+    }
+
+    pub fn current_mut(&mut self) -> &mut RemoteSettings {
+        self.remotes
+            .get_mut(&self.selected_remote)
+            .expect("未配置的遥控器型号")
+    }
+
+    pub fn profile(&self) -> &Profile {
+        let remote = self.current();
+        remote
+            .profiles
+            .iter()
+            .find(|profile| profile.id == remote.active_profile)
+            .expect("方案不存在")
+    }
+
+    pub fn profile_mut(&mut self) -> &mut Profile {
+        let remote = self.current_mut();
+        remote
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == remote.active_profile)
+            .expect("方案不存在")
+    }
+
+    pub fn activate_app(&mut self, exe: &str) -> bool {
+        let profile = self
+            .apps
+            .iter()
+            .find(|app| app.enabled && app.exe.eq_ignore_ascii_case(exe))
+            .and_then(|app| app.profiles.get(&self.selected_remote))
+            .unwrap_or(&self.current().default_profile);
+        if profile == &self.current().active_profile {
+            return false;
+        }
+        self.current_mut().active_profile = profile.clone();
+        true
+    }
+
+    /// Preserve all gestures when moving through a single-action button.
+    /// effective_binding masks unsupported slots only for dispatch.
+    pub fn move_global(&mut self, source: &str, target: &str) -> bool {
+        if target == "options"
+            || !self.remote().supports(target)
+            || self.current().globals.contains_key(target)
+        {
+            return false;
+        }
+        let Some(binding) = self.current_mut().globals.remove(source) else {
+            return false;
+        };
+        let current = self.current_mut();
+        current.globals.insert(target.into(), binding);
+        current.clear_mouse_conflicts();
+        true
+    }
+
+    pub fn effective_binding(&self, key: &str) -> Binding {
+        let remote = self.remote();
+        if !remote.supports(key) || key == "options" {
+            return Binding::default();
+        }
+        let mut binding = self
+            .current()
+            .globals
+            .get(key)
+            .or_else(|| self.profile().bindings.get(key))
+            .cloned()
+            .unwrap_or_default();
+        if remote.single_only(key) {
+            binding.double = Action::Disabled;
+            binding.long = Action::Disabled;
+        }
+        binding
+    }
+
+    pub fn action_label(&self, action: &Action) -> String {
+        match action {
+            Action::Phrase(id) | Action::PhraseEnglish(id) => {
+                self.phrases.iter().find(|p| &p.id == id).map(|p| {
+                    if matches!(action, Action::PhraseEnglish(_)) && !p.english_title.is_empty() {
+                        p.english_title.clone()
+                    } else {
+                        p.title.clone()
+                    }
+                })
+            }
+            Action::Macro(id) => self
+                .macros
+                .iter()
+                .find(|m| &m.id == id)
+                .map(|m| m.name.clone()),
+            _ => None,
+        }
+        .unwrap_or_else(|| action.label())
+    }
+}
+
+pub fn valid_exe(exe: &str) -> bool {
+    exe.len() > 4
+        && exe.len() <= 255
+        && exe.trim() == exe
+        && exe.to_ascii_lowercase().ends_with(".exe")
+        && !exe.starts_with('.')
+        && !exe.contains(['/', '\\', ':', '*', '?', '"', '<', '>', '|'])
+        && !exe.chars().any(char::is_control)
+}
+
+pub fn valid_shortcut(shortcut: &str) -> bool {
+    let mut modifiers = Vec::new();
+    let mut keys = shortcut.split('+').peekable();
+    while let Some(part) = keys.next() {
+        let key = part.trim().to_ascii_lowercase();
+        let modifier = match key.as_str() {
+            "ctrl" | "control" => "ctrl",
+            "win" | "windows" | "meta" => "win",
+            "alt" => "alt",
+            "shift" => "shift",
+            _ if keys.peek().is_some() => return false,
+            _ => {
+                let named = [
+                    "esc",
+                    "escape",
+                    "enter",
+                    "return",
+                    "tab",
+                    "space",
+                    "backspace",
+                    "delete",
+                    "del",
+                    "insert",
+                    "home",
+                    "end",
+                    "pageup",
+                    "pagedown",
+                    "up",
+                    "down",
+                    "left",
+                    "right",
+                    "volumeup",
+                    "volumedown",
+                    "mute",
+                    "playpause",
+                    "browserback",
+                    "browserforward",
+                    ",",
+                    ".",
+                    "-",
+                    "=",
+                    "/",
+                    "[",
+                    "]",
+                    ";",
+                    "'",
+                    "\\",
+                    "\u{60}",
+                ];
+                return (key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric())
+                    || key
+                        .strip_prefix('f')
+                        .and_then(|n| n.parse::<u8>().ok())
+                        .is_some_and(|n| (1..=24).contains(&n))
+                    || named.contains(&key.as_str());
+            }
+        };
+        if modifiers.contains(&modifier) {
+            return false;
+        }
+        modifiers.push(modifier);
+    }
+    !modifiers.is_empty()
+}
+
+/// A macro can use the same child repeatedly. The path only contains active
+/// calls, while the step budget spans the entire expansion.
+#[derive(Default)]
+struct MacroPlan<'a> {
+    stack: Vec<&'a str>,
+    count: usize,
+    at_ms: u64,
+    events: Vec<(u64, &'a Action)>,
+}
+
+impl<'a> MacroPlan<'a> {
+    fn expand(&mut self, settings: &'a Settings, id: &str) -> Result<(), String> {
+        let item = settings
+            .macros
+            .iter()
+            .find(|item| item.id == id)
+            .ok_or("组合动作不存在，请重新选择")?;
+        if self.stack.contains(&item.id.as_str()) {
+            return Err(format!("组合动作「{}」包含循环引用", item.name));
+        }
+        self.stack.push(&item.id);
+        for step in &item.steps {
+            self.count += 1;
+            if self.count > MAX_MACRO_STEPS {
+                return Err("组合动作展开后超过 100 个步骤，请减少步骤或嵌套".into());
+            }
+            if !step.action.can_be_step() || step.delay_ms > 60_000 {
+                return Err(format!(
+                    "组合动作「{}」含有不支持的步骤或等待超过 60 秒",
+                    item.name
+                ));
+            }
+            if let Action::Macro(child) = &step.action {
+                self.expand(settings, child)?;
+            } else {
+                self.events.push((self.at_ms, &step.action));
+            }
+            self.at_ms = self.at_ms.saturating_add(step.delay_ms);
+        }
+        self.stack.pop();
+        Ok(())
+    }
+}
+
+impl Settings {
+    pub(crate) fn validate_plan(&self, id: &str) -> Result<(), String> {
+        MacroPlan::default().expand(self, id)
+    }
+
+    /// Resolve phrase contents and nested calls before the first output so
+    /// edits while the timer is running only affect subsequent invocations.
+    pub fn macro_plan(&self, id: &str, start_ms: u64) -> Result<Vec<(u64, Action)>, String> {
+        let mut plan = MacroPlan {
+            at_ms: start_ms,
+            ..MacroPlan::default()
+        };
+        plan.expand(self, id)?;
+        plan.events
+            .into_iter()
+            .map(|(offset, action)| {
+                self.validate_action(action)?;
+                let resolved = match action {
+                    Action::Phrase(id) | Action::PhraseEnglish(id) => {
+                        let phrase = self
+                            .phrases
+                            .iter()
+                            .find(|p| p.id == *id)
+                            .ok_or("常用语不存在")?;
+                        Action::Text(if matches!(action, Action::PhraseEnglish(_)) {
+                            phrase.english_text.clone()
+                        } else {
+                            phrase.text.clone()
+                        })
+                    }
+                    _ => action.clone(),
+                };
+                Ok((offset, resolved))
+            })
+            .collect()
+    }
+}

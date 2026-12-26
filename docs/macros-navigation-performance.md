@@ -52,14 +52,16 @@
 
 ## 复测
 
-默认单步骤基准：
+从仓库根目录执行 `cd apps/macos`，在该目录运行以下复测命令。
+
+### 默认单步骤基准
 
 ```bash
 RC_HARNESS_MACROS_BENCHMARK=/tmp/rcharness-macros.json \
   swift test --filter MacrosLayoutTests.testMacroPageNavigationBenchmark
 ```
 
-Release 长动作基准：
+### Release 长动作基准
 
 ```bash
 RC_HARNESS_MACROS_BENCHMARK=/tmp/rcharness-macros-50.json \
@@ -69,6 +71,8 @@ RC_HARNESS_MACROS_BENCHMARK_MAX_MS=150 \
 ```
 
 步骤数支持 0–100。基准默认跳过；显式运行时输出原始耗时及中位数 JSON，检查中位耗时低于显式预算（默认 100 ms），阈值用于本机复测，会受机器负载和系统版本影响。常规交互测试不使用耗时阈值。
+
+### 常规回归测试
 
 ```bash
 swift test --filter MacrosEditorInteractionTests

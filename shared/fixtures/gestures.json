@@ -1,0 +1,143 @@
+{
+  "version": 1,
+  "cases": [
+    {
+      "name": "single_tracks_press_and_release",
+      "mapping": {"single": "copy", "double": "disabled", "long": "disabled"},
+      "events": [
+        {"at_ms": 10, "key": "buttonA", "pressed": true},
+        {"at_ms": 820, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 10, "action": "copy", "phase": "pressed"},
+        {"at_ms": 820, "action": "copy", "phase": "released"}
+      ]
+    },
+    {
+      "name": "single_waits_after_first_release",
+      "mapping": {"single": "copy", "double": "paste", "long": "disabled"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 80, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 380, "action": "copy", "phase": "pressed"},
+        {"at_ms": 380, "action": "copy", "phase": "released"}
+      ]
+    },
+    {
+      "name": "second_press_just_inside_window",
+      "mapping": {"single": "copy", "double": "paste", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 80, "key": "buttonA", "pressed": false},
+        {"at_ms": 379, "key": "buttonA", "pressed": true},
+        {"at_ms": 440, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 440, "action": "paste", "phase": "pressed"},
+        {"at_ms": 440, "action": "paste", "phase": "released"}
+      ]
+    },
+    {
+      "name": "second_press_at_deadline_starts_new_gesture",
+      "mapping": {"single": "copy", "double": "paste", "long": "disabled"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 80, "key": "buttonA", "pressed": false},
+        {"at_ms": 380, "key": "buttonA", "pressed": true},
+        {"at_ms": 440, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 380, "action": "copy", "phase": "pressed"},
+        {"at_ms": 380, "action": "copy", "phase": "released"},
+        {"at_ms": 740, "action": "copy", "phase": "pressed"},
+        {"at_ms": 740, "action": "copy", "phase": "released"}
+      ]
+    },
+    {
+      "name": "release_just_before_long_press",
+      "mapping": {"single": "copy", "double": "disabled", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 549, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 549, "action": "copy", "phase": "pressed"},
+        {"at_ms": 549, "action": "copy", "phase": "released"}
+      ]
+    },
+    {
+      "name": "long_only_at_threshold",
+      "mapping": {"single": "disabled", "double": "disabled", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 550, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 550, "action": "showDesktop", "phase": "pressed"},
+        {"at_ms": 550, "action": "showDesktop", "phase": "released"}
+      ]
+    },
+    {
+      "name": "second_hold_takes_priority_over_double",
+      "mapping": {"single": "copy", "double": "paste", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 60, "key": "buttonA", "pressed": false},
+        {"at_ms": 200, "key": "buttonA", "pressed": true},
+        {"at_ms": 900, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 750, "action": "showDesktop", "phase": "pressed"},
+        {"at_ms": 750, "action": "showDesktop", "phase": "released"}
+      ]
+    },
+    {
+      "name": "repeated_down_does_not_restart_long_timer",
+      "mapping": {"single": "copy", "double": "paste", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 20, "key": "buttonA", "pressed": true},
+        {"at_ms": 400, "key": "buttonA", "pressed": true},
+        {"at_ms": 600, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 570, "action": "showDesktop", "phase": "pressed"},
+        {"at_ms": 570, "action": "showDesktop", "phase": "released"}
+      ]
+    },
+    {
+      "name": "cancel_discards_pending_single",
+      "mapping": {"single": "copy", "double": "paste", "long": "disabled"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 40, "key": "buttonA", "pressed": false},
+        {"at_ms": 120, "key": "buttonA", "pressed": null}
+      ],
+      "expected": []
+    },
+    {
+      "name": "cancel_stops_long_timer_and_ignores_late_release",
+      "mapping": {"single": "copy", "double": "disabled", "long": "showDesktop"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 540, "key": "buttonA", "pressed": null},
+        {"at_ms": 640, "key": "buttonA", "pressed": false}
+      ],
+      "expected": []
+    },
+    {
+      "name": "cancel_releases_held_action_once",
+      "mapping": {"single": "copy", "double": "disabled", "long": "disabled"},
+      "events": [
+        {"at_ms": 0, "key": "buttonA", "pressed": true},
+        {"at_ms": 120, "key": "buttonA", "pressed": null},
+        {"at_ms": 240, "key": "buttonA", "pressed": false}
+      ],
+      "expected": [
+        {"at_ms": 0, "action": "copy", "phase": "pressed"},
+        {"at_ms": 120, "action": "copy", "phase": "released"}
+      ]
+    }
+  ]
+}

@@ -56,4 +56,4 @@ Google 的语音键可以没有独立 HID 事件，因此长按模式从 BLE 流
 
 ## 产品图片
 
-界面名称为「Chromecast 遥控器」，型号 G9N9N 单独展示，图片使用 Google Store 白色款产品图，保留透明背景、侧面音量键和真实按键标识。图片来源与裁剪信息见 [素材说明](../assets/app/README.md)。
+界面名称为「Chromecast 遥控器」，型号 G9N9N 单独展示，图片使用 Google Store 白色款产品图，保留透明背景、侧面音量键和真实按键标识。图片来源与裁剪信息见 [素材说明](../assets/remotes/README.md)。

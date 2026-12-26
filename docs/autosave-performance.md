@@ -11,9 +11,10 @@
 
 这里测量的是主线程编辑回调，不包含完整 SwiftUI 重绘、真实键盘输入到屏幕显示的延迟，也不等同于磁盘同步耗时。单次保存仍在主线程编码整个已变更集合和外层快照；本次只合并重复编码与写入，没有改存储格式或增加后台并发。极大配置的单次保存成本仍存在。
 
-复测命令：
+从仓库根目录执行以下命令进行复测。
 
 ```bash
+cd apps/macos
 RC_HARNESS_AUTOSAVE_BENCHMARK=/tmp/rcharness-autosave.json \
   swift test --filter SettingsAutosaveTests.testLargeConfigurationEditingBenchmark
 ```
