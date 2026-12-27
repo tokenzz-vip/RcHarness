@@ -8,25 +8,65 @@ use windows::{
         System::LibraryLoader::GetModuleHandleW,
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::w,
+    core::{PCWSTR, w},
 };
 
+#[derive(Default)]
+struct MenuState {
+    model: String,
+    mapping: bool,
+    mouse: bool,
+    guide: bool,
+}
+
 thread_local! {
+    static STATE: RefCell<MenuState> = RefCell::default();
     static COMMANDS:RefCell<VecDeque<TrayAction>> = const { RefCell::new(VecDeque::new()) };
 }
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 fn menu(hwnd: HWND) -> Option<TrayAction> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        for (id, label) in [
-            (1, w!("打开 RcHarness")),
-            (2, w!("启用或停止映射")),
-            (5, w!("切换鼠标模式")),
-            (3, w!("查看快捷键")),
-            (4, w!("退出")),
-        ] {
-            let _ = AppendMenuW(menu, MF_STRING, id, label);
-        }
+        STATE.with_borrow(|state| {
+            let title = format!("RcHarness · {}\0", state.model)
+                .encode_utf16()
+                .collect::<Vec<_>>();
+            let items = [
+                (0, PCWSTR(title.as_ptr()), MF_GRAYED),
+                (1, w!("打开 RcHarness"), MF_STRING),
+                (6, w!("设置向导"), MF_STRING),
+                (0, PCWSTR::null(), MF_SEPARATOR),
+                (
+                    2,
+                    if state.mapping {
+                        w!("模式：映射")
+                    } else {
+                        w!("模式：原生")
+                    },
+                    MF_STRING,
+                ),
+                (
+                    5,
+                    w!("鼠标模式"),
+                    if state.mouse { MF_CHECKED } else { MF_STRING },
+                ),
+                (3, w!("查看快捷键"), MF_STRING),
+                (7, w!("恢复当前方案的默认映射"), MF_STRING),
+                (0, PCWSTR::null(), MF_SEPARATOR),
+                (8, w!("GitHub"), MF_STRING),
+                (9, w!("官网"), MF_STRING),
+                (0, PCWSTR::null(), MF_SEPARATOR),
+                (4, w!("退出 RcHarness"), MF_STRING),
+            ];
+            for (id, label, mut flags) in items {
+                if (state.guide && matches!(id, 2 | 3 | 5 | 7))
+                    || (!state.mapping && matches!(id, 3 | 5))
+                {
+                    flags |= MF_GRAYED;
+                }
+                let _ = AppendMenuW(menu, flags, id, label);
+            }
+        });
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         let _ = SetForegroundWindow(hwnd);
@@ -46,6 +86,10 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
             2 => Some(TrayAction::Mapping),
             3 => Some(TrayAction::Overview),
             5 => Some(TrayAction::Mouse),
+            6 => Some(TrayAction::Guide),
+            7 => Some(TrayAction::Reset),
+            8 => Some(TrayAction::Repository),
+            9 => Some(TrayAction::Website),
             4 => Some(TrayAction::Exit),
             _ => None,
         }
@@ -139,6 +183,16 @@ impl Tray {
             }
             Ok(Self(info, owned))
         }
+    }
+    pub fn update(&self, model: &str, mapping: bool, mouse: bool, guide: bool) {
+        STATE.with_borrow_mut(|state| {
+            if state.model != model {
+                model.clone_into(&mut state.model);
+            }
+            state.mapping = mapping;
+            state.mouse = mouse;
+            state.guide = guide;
+        });
     }
     pub fn poll(&self) -> Option<TrayAction> {
         COMMANDS.with_borrow_mut(VecDeque::pop_front)

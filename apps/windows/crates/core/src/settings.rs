@@ -4,7 +4,7 @@ use std::{
     collections::HashSet,
     fs::{self, File},
     io::{Read, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -16,6 +16,49 @@ fn name_ok(name: &str) -> bool {
 
 fn text_ok(text: &str) -> bool {
     !text.is_empty() && !text.contains('\0') && text.chars().count() <= 16_384
+}
+
+// A removed model can still appear in historical usage. Its old key labels
+// remain valid for statistics only, never for active bindings or input.
+fn historical_key(key: &str) -> bool {
+    matches!(key, "delete" | "pageUp" | "pageDown" | "playPause")
+        || remotes().iter().any(|r| r.supports(key))
+}
+
+fn read_json(path: &Path) -> Result<String, String> {
+    let mut json = String::new();
+    File::open(path)
+        .and_then(|file| file.take((MAX_BYTES + 1) as u64).read_to_string(&mut json))
+        .map_err(|err| format!("无法读取 {}：{err}", path.display()))?;
+    Ok(json)
+}
+
+// Keep the complete original outside the rolling recovery slot. Never change
+// the selected import file and never overwrite an earlier migration backup.
+fn archive_original(path: &Path, raw: &str) -> Result<(), String> {
+    for index in 0..100 {
+        let extension = if index == 0 {
+            "before-g10s.json".to_string()
+        } else {
+            format!("before-g10s-{index}.json")
+        };
+        let archive = path.with_extension(extension);
+        match File::create_new(&archive) {
+            Ok(mut file) => {
+                return file
+                    .write_all(raw.as_bytes())
+                    .and_then(|_| file.sync_all())
+                    .map_err(|e| format!("保存旧版配置副本失败 · {e}"));
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
+                if read_json(&archive).is_ok_and(|saved| saved == raw) {
+                    return Ok(());
+                }
+            }
+            Err(e) => return Err(format!("创建旧版配置副本失败 · {e}")),
+        }
+    }
+    Err("无法为旧版配置创建独立副本".into())
 }
 
 impl Settings {
@@ -31,21 +74,11 @@ impl Settings {
         {
             return Err("配置中的遥控器型号无效".into());
         }
-        if !self
-            .stats
-            .by_key
-            .keys()
-            .all(|key| remotes().iter().any(|r| r.supports(key)))
-        {
+        if !self.stats.by_key.keys().all(|key| historical_key(key)) {
             return Err("统计数据包含未知按键".into());
         }
         for day in self.stats.days.values() {
-            if day.longest.len() > 15
-                || day
-                    .by_key
-                    .keys()
-                    .any(|k| !remotes().iter().any(|r| r.supports(k)))
-            {
+            if day.longest.len() > 15 || day.by_key.keys().any(|k| !historical_key(k)) {
                 return Err("每日统计格式无效".into());
             }
         }
@@ -122,6 +155,10 @@ impl Settings {
                 ));
             }
             if !valid_shortcut(&config.voice_shortcut)
+                || config
+                    .alternate_voice_shortcut
+                    .as_ref()
+                    .is_some_and(|keys| !remote.has_voice() || !valid_shortcut(keys))
                 || config.gain_db > 24
                 || config.audio_device.contains('\0')
                 || config.remote_mic
@@ -159,6 +196,32 @@ impl Settings {
                 }
             }
             self.validate_bindings(remote, &config.globals)?;
+            if !config.global_slots.is_empty() {
+                let mut assigned = HashSet::new();
+                let invalid = || format!("{} 的全局按键位置与绑定不一致", remote.short_name);
+                if config.global_slots.len() < REQUIRED_GLOBAL_SLOTS
+                    || !matches!(config.global_slots.first(), Some(GlobalSlot::Key(_)))
+                {
+                    return Err(invalid());
+                }
+                for slot in &config.global_slots {
+                    match slot {
+                        GlobalSlot::Key(key) => {
+                            if !config.globals.contains_key(key) || !assigned.insert(key) {
+                                return Err(invalid());
+                            }
+                        }
+                        GlobalSlot::Vacant(binding) => {
+                            for action in [&binding.single, &binding.double, &binding.long] {
+                                self.validate_action(action)?;
+                            }
+                        }
+                    }
+                }
+                if assigned.len() != config.globals.len() {
+                    return Err(invalid());
+                }
+            }
         }
         let mut apps = HashSet::new();
         for app in &self.apps {
@@ -219,14 +282,32 @@ impl Settings {
         }
     }
 
-    pub fn from_json(json: &str) -> Result<Self, String> {
+    fn decode(json: &str) -> Result<(Self, bool), String> {
         if json.len() > MAX_BYTES {
             return Err("配置文件超过 8 MiB".into());
         }
-        let settings: Self =
+        let mut settings: Self =
             serde_json::from_str(json).map_err(|err| format!("无法读取 Windows 配置：{err}"))?;
+
+        // Earlier Windows v1 files contained this model even when unused.
+        const LEGACY: &str = "g10s-pro-bt";
+        let migrated = settings.remotes.remove(LEGACY).is_some();
+        if migrated {
+            for app in &mut settings.apps {
+                app.profiles.remove(LEGACY);
+            }
+            if settings.selected_remote == LEGACY {
+                settings.selected_remote = remotes()[0].id.clone();
+                settings.mapping_enabled = false;
+                settings.setup_done = false;
+            }
+        }
         settings.validate()?;
-        Ok(settings)
+        Ok((settings, migrated))
+    }
+
+    pub fn from_json(json: &str) -> Result<Self, String> {
+        Self::decode(json).map(|(settings, _)| settings)
     }
 
     pub fn to_json(&self) -> Result<String, String> {
@@ -239,28 +320,69 @@ impl Settings {
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        let mut json = String::new();
-        File::open(path)
-            .and_then(|file| file.take((MAX_BYTES + 1) as u64).read_to_string(&mut json))
-            .map_err(|err| format!("无法读取 {}：{err}", path.display()))?;
-        Self::from_json(&json)
+        Self::from_json(&read_json(path)?)
     }
 
     pub fn save_export(&self, path: &Path) -> Result<(), String> {
         replace_file(path, &self.to_json()?)
     }
 
+    /// Both import and restore commit the settings that were reviewed in the preview.
+    pub fn commit_import(&self, path: &Path, preview: &Self) -> Result<Self, String> {
+        let mut next = preview.clone();
+        next.setup_done = self.setup_done;
+        next.mapping_enabled = false;
+        for remote in next.remotes.values_mut() {
+            remote.remote_mic = false;
+        }
+        // Prepare both snapshots and the rolling backup before touching the
+        // restore point. Only a rename remains once the new restore point is live.
+        let recovery = path.with_extension("before-import.json");
+        let snapshot = self.to_json()?;
+        let incoming = StagedFile::new(path, next.to_json()?.as_bytes())?;
+        let previous = match File::open(&recovery) {
+            Ok(file) => Some(StagedFile::new(&recovery, file)?),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+            Err(e) => return Err(format!("无法读取原恢复副本：{e}")),
+        };
+        let changed = next.backup_previous(path)?;
+        replace_file(&recovery, &snapshot)?;
+        if changed && let Err(error) = incoming.commit(path) {
+            // A shared Windows file handle can still deny the final rename.
+            // Roll back from staged bytes without requiring additional space.
+            let rollback = match previous {
+                Some(file) => file.restore(&recovery),
+                None => fs::remove_file(&recovery).map_err(|e| e.to_string()),
+            };
+            rollback.map_err(|e| format!("{error}；恢复原副本失败：{e}"))?;
+            return Err(error);
+        }
+        Ok(next)
+    }
+
     /// Keep the last valid distinct settings file. An invalid source file
     /// must never replace a valid recovery copy.
     pub fn save(&self, path: &Path) -> Result<(), String> {
         let json = self.to_json()?;
-        if let Ok(previous) = Self::load(path) {
-            if previous == *self {
-                return Ok(());
+        if self.backup_previous(path)? {
+            replace_file(path, &json)?;
+        }
+        Ok(())
+    }
+
+    /// Returns false when the current file already matches the new settings.
+    fn backup_previous(&self, path: &Path) -> Result<bool, String> {
+        if let Ok(raw) = read_json(path)
+            && let Ok((previous, migrated)) = Self::decode(&raw)
+        {
+            if migrated {
+                archive_original(path, &raw)?;
+            } else if previous == *self {
+                return Ok(false);
             }
             previous.save_export(&path.with_extension("bak"))?;
         }
-        replace_file(path, &json)
+        Ok(true)
     }
 
     pub fn restore(path: &Path) -> Result<Self, String> {
@@ -270,22 +392,45 @@ impl Settings {
 
 /// Stage alongside the destination so the rename cannot cross filesystems.
 fn replace_file(path: &Path, json: &str) -> Result<(), String> {
-    static SERIAL: AtomicU64 = AtomicU64::new(0);
-    let id = SERIAL.fetch_add(1, Ordering::Relaxed);
-    let temporary = path.with_file_name(format!(".rcharness-{}-{id}.tmp", std::process::id()));
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("无法创建 {}：{err}", parent.display()))?;
+    StagedFile::new(path, json.as_bytes())?.commit(path)
+}
+
+struct StagedFile(PathBuf);
+
+impl StagedFile {
+    fn new(path: &Path, mut source: impl Read) -> Result<Self, String> {
+        static SERIAL: AtomicU64 = AtomicU64::new(0);
+        let id = SERIAL.fetch_add(1, Ordering::Relaxed);
+        let temporary = path.with_file_name(format!(".rcharness-{}-{id}.tmp", std::process::id()));
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|err| format!("无法创建 {}：{err}", parent.display()))?;
+        }
+        let mut file =
+            File::create_new(&temporary).map_err(|err| format!("无法创建配置临时文件：{err}"))?;
+        let staged = Self(temporary);
+        let result = std::io::copy(&mut source, &mut file).and_then(|_| file.sync_all());
+        drop(file);
+        result.map_err(|e| format!("无法写入配置临时文件：{e}"))?;
+        Ok(staged)
     }
-    let mut file =
-        File::create_new(&temporary).map_err(|err| format!("无法创建配置临时文件：{err}"))?;
-    let outcome = file
-        .write_all(json.as_bytes())
-        .and_then(|_| file.sync_all());
-    drop(file);
-    if let Err(err) = outcome.and_then(|_| fs::rename(&temporary, path)) {
-        let _ = fs::remove_file(temporary);
-        return Err(format!("无法保存 {}：{err}", path.display()));
+
+    fn commit(mut self, path: &Path) -> Result<(), String> {
+        fs::rename(&self.0, path).map_err(|err| format!("无法保存 {}：{err}", path.display()))?;
+        self.0.clear();
+        Ok(())
     }
-    Ok(())
+
+    fn restore(mut self, path: &Path) -> Result<(), String> {
+        let saved = std::mem::take(&mut self.0);
+        fs::rename(&saved, path).map_err(|e| format!("{e}，原副本保留在 {}", saved.display()))
+    }
+}
+
+impl Drop for StagedFile {
+    fn drop(&mut self) {
+        if !self.0.as_os_str().is_empty() {
+            let _ = fs::remove_file(&self.0);
+        }
+    }
 }

@@ -207,7 +207,7 @@ pub(crate) fn profile(id: String, name: String, remote: &Remote, macros: &[Macro
         if !menu.is_empty() {
             binding.single = action(menu);
         }
-        if !remote.single_only(key) && !menu_double.is_empty() {
+        if !menu_double.is_empty() {
             binding.double = action(menu_double);
         }
     }

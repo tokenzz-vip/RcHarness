@@ -16,3 +16,11 @@ cargo build --release --locked --bin RcHarness
 ```
 
 非 Windows 环境可运行 `cargo test --locked -p rcharness-core -p rcharness-platform`。已安装 MSVC 目标时可用 `cargo check --target x86_64-pc-windows-msvc -p rcharness-platform --locked` 检查系统适配代码。工具链、启动及预发布说明见 [README](README.md)。
+
+## 修改后自动编译安装
+
+每次完成影响 Windows 客户端的修改后，主动执行以下步骤，无需等用户另行要求。仅修改文档时跳过。
+
+1. 在 `apps/windows` 运行上述检查和 Release 构建。构建成功后再停止旧版，避免构建失败中断使用。
+2. 沿用现有安装目录，首次安装默认使用 `%LOCALAPPDATA%\Programs\RcHarness`。若旧版正在运行，核对可执行文件路径，停止旧版并确认进程已退出。关闭窗口可能只会最小化到托盘。
+3. 将 `target/release/RcHarness.exe` 安装到该目录，保留用户配置。核对安装文件与本次构建产物的 SHA-256 一致。若安装前旧版正在运行，从安装目录启动新版并确认进程正常运行。

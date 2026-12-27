@@ -7,7 +7,11 @@ mod decode;
 #[cfg(windows)]
 mod device;
 #[cfg(windows)]
+mod google;
+#[cfg(windows)]
 mod raw;
+#[cfg(windows)]
+pub(crate) use google::Readers;
 
 #[derive(Debug)]
 pub enum Event {
@@ -25,6 +29,8 @@ pub enum Event {
 pub struct Monitor {
     pub events: Receiver<Event>,
     #[cfg(windows)]
+    pub(crate) readers: Readers,
+    #[cfg(windows)]
     _worker: raw::Worker,
 }
 
@@ -36,9 +42,11 @@ pub fn listen(remote_id: &str) -> Result<Monitor, String> {
         .ok_or("未知遥控器型号")?;
     let family = decode::Family::for_id(remote_id).ok_or("此型号尚未适配 Windows 输入")?;
     let (send, events) = std::sync::mpsc::channel();
-    let worker = raw::Worker::start(remote, family, send)?;
+    let readers = Readers::default();
+    let worker = raw::Worker::start(remote, family, send, readers.clone())?;
     Ok(Monitor {
         events,
+        readers,
         _worker: worker,
     })
 }

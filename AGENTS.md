@@ -5,8 +5,8 @@
 | 变更范围 | 必读规则和验证 |
 | --- | --- |
 | `apps/macos/`、Mac 打包资源或 macOS 工作流 | [macOS 规则](apps/macos/AGENTS.md)。在 `apps/macos` 中测试、构建，按规则签名并安装 |
-| `apps/windows/` 或 Windows 工作流 | [Windows 规则](apps/windows/AGENTS.md)。在 `apps/windows` 中运行 Cargo 检查，无需构建或安装 Mac 应用 |
-| `shared/` 或两端共用资源 | 阅读两端规则，验证两个客户端。涉及 Mac 构建产物时执行本机签名安装 |
+| `apps/windows/` 或 Windows 工作流 | [Windows 规则](apps/windows/AGENTS.md)。每次修改 Windows 客户端后，主动运行 Cargo 检查、编译并在本机安装。安装前先停止正在运行的旧版。无需构建或安装 Mac 应用 |
+| `shared/` 或两端共用资源 | 阅读两端规则，验证两个客户端。影响 Windows 客户端时同样按 Windows 规则编译安装。涉及 Mac 构建产物时执行本机签名安装 |
 | 仅文档或反馈服务 | 检查相应链接或服务，跳过客户端安装 |
 
 - 单端任务只修改相应平台及相关文档。通用行为变更先更新 `docs/features/` 中的规则和 `shared/fixtures/` 中的样例，再分别验证两端实现。

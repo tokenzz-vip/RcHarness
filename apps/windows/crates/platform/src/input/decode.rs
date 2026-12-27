@@ -3,13 +3,12 @@ use rcharness_core::{gestures::Input, model::Remote};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Key = &'static str;
-type Keys = BTreeSet<Key>;
+pub(super) type Keys = BTreeSet<Key>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Family {
     Xiaomi,
     Google,
-    G10,
 }
 
 impl Family {
@@ -17,28 +16,20 @@ impl Family {
         match id {
             "xiaomi-rc001" | "xiaomi-rc003-ms" => Some(Self::Xiaomi),
             "google-g9n9n" => Some(Self::Google),
-            "g10s-pro-bt" => Some(Self::G10),
             _ => None,
         }
     }
 
     // Consumer Control, System Control, keyboard, joystick and game pad.
-    // Never register a mouse, including the G10 air-mouse collection.
+    // Never register a mouse collection.
     pub fn classes(self) -> &'static [(u16, u16)] {
         match self {
             Self::Google => &[(12, 1)],
-            Self::G10 => &[(12, 1), (1, 0x80), (1, 6)],
             Self::Xiaomi => &[(12, 1), (1, 0x80), (1, 6), (1, 4), (1, 5)],
         }
     }
 
-    pub fn matches(
-        self,
-        remote: &Remote,
-        bluetooth: bool,
-        names: &[String],
-        model: Option<&str>,
-    ) -> bool {
+    pub fn matches(self, remote: &Remote, bluetooth: bool, model: Option<&str>) -> bool {
         if !bluetooth || Self::for_id(&remote.id) != Some(self) {
             return false;
         }
@@ -50,15 +41,6 @@ impl Family {
                     .iter()
                     .any(|number| number.eq_ignore_ascii_case(value.trim()))
             }),
-            // Other devices share the numeric ID. Never accept a USB receiver or generic keyboard.
-            Self::G10 => names.iter().any(|name| {
-                let name = name.trim().to_lowercase();
-                remote.bluetooth_names.contains(&name)
-                    || remote
-                        .bluetooth_name_fragments
-                        .iter()
-                        .any(|fragment| name.contains(fragment))
-            }),
             Self::Google => true,
         }
     }
@@ -67,16 +49,15 @@ impl Family {
     fn usage(self, page: u16, usage: u16) -> Option<Key> {
         use Family::*;
         Some(match (self, page, usage) {
-            (Xiaomi | G10, 1, 0x81)
-            | (Xiaomi, 12, 0x30)
-            | (Xiaomi, 7, 0x66)
-            | (Google, 12, 0x19e) => "power",
-            (Xiaomi, 1, 0x84 | 0x86) | (Xiaomi, 12, 0x40) | (Xiaomi | G10, 7, 0x65) => "menu",
+            (Xiaomi, 1, 0x81) | (Xiaomi, 12, 0x30) | (Xiaomi, 7, 0x66) | (Google, 12, 0x19e) => {
+                "power"
+            }
+            (Xiaomi, 1, 0x84 | 0x86) | (Xiaomi, 12, 0x40) | (Xiaomi, 7, 0x65) => "menu",
             (Xiaomi, 1, 0x89)
             | (Xiaomi, 9, 1)
-            | (Xiaomi | Google, 12, 0x41)
+            | (_, 12, 0x41)
             | (Xiaomi, 12, 0xcd)
-            | (Xiaomi | G10, 7, 0x28) => "buttonA",
+            | (Xiaomi, 7, 0x28) => "buttonA",
             (_, 12, 0x224)
             | (Xiaomi, 1, 0x88)
             | (Xiaomi, 12, 0x42)
@@ -84,21 +65,17 @@ impl Family {
             | (Xiaomi, 9, 2) => "buttonB",
             (Xiaomi, 12, 0x194 | 0x80 | 0x6f) | (Xiaomi, 7, 0x35) | (Xiaomi, 9, 4) => "buttonY",
             (_, 12, 0x223) | (Xiaomi, 1, 0x85) | (Xiaomi, 7, 0x4a) => "home",
-            (Xiaomi | Google, 12, 0xcf) | (Xiaomi, 7, 0x3e) | (Xiaomi, 9, 3) => "options",
-            (Xiaomi, 1, 0x90) | (Google, 12, 0x42) | (Xiaomi | G10, 7, 0x52) => "dpadUp",
-            (Xiaomi, 1, 0x91) | (Google, 12, 0x43) | (Xiaomi | G10, 7, 0x51) => "dpadDown",
-            (Xiaomi, 1, 0x92) | (Google, 12, 0x45) | (Xiaomi | G10, 7, 0x4f) => "dpadRight",
-            (Xiaomi, 1, 0x93) | (Google, 12, 0x44) | (Xiaomi | G10, 7, 0x50) => "dpadLeft",
+            (_, 12, 0xcf) | (Xiaomi, 7, 0x3e) | (Xiaomi, 9, 3) => "options",
+            (Xiaomi, 1, 0x90) | (Google, 12, 0x42) | (Xiaomi, 7, 0x52) => "dpadUp",
+            (Xiaomi, 1, 0x91) | (Google, 12, 0x43) | (Xiaomi, 7, 0x51) => "dpadDown",
+            (Xiaomi, 1, 0x92) | (Google, 12, 0x45) | (Xiaomi, 7, 0x4f) => "dpadRight",
+            (Xiaomi, 1, 0x93) | (Google, 12, 0x44) | (Xiaomi, 7, 0x50) => "dpadLeft",
             (_, 12, 0xe9) | (Xiaomi, 7, 0x80) => "rightShoulder",
             (_, 12, 0xea) | (Xiaomi, 7, 0x81) => "leftShoulder",
-            (Google | G10, 12, 0xe2) => "mute",
+            (Google, 12, 0xe2) => "mute",
             (Google, 12, 0x89 | 0x189) => "inputSource",
             (Google, 12, 0x77) => "youtube",
             (Google, 12, 0x78) => "netflix",
-            (G10, 12, 0xcd) => "playPause",
-            (G10, 7, 0x4b) => "pageUp",
-            (G10, 7, 0x4e) => "pageDown",
-            (G10, 7, 0x2a) => "delete",
             _ => return None,
         })
     }
@@ -116,8 +93,6 @@ impl Family {
             0x08 => 0x2a,
             0x5d => 0x65,
             0x24 => 0x4a,
-            0x21 => 0x4b,
-            0x22 => 0x4e,
             0x74 => 0x3e,
             0xc0 => 0x35,
             0xaf => 0x80,
@@ -145,6 +120,9 @@ impl Family {
 /// Keyboard class handles have no numeric HID attributes in RIDI_DEVICEINFO.
 /// Match complete hardware ID tokens, including Bluetooth's vendor-ID source.
 pub(super) fn keyboard_identity(ids: &str, remote: &Remote) -> bool {
+    if Family::for_id(&remote.id) != Some(Family::Xiaomi) {
+        return false;
+    }
     let (vendor, product) = (remote.vendor_id, remote.product_id);
     let patterns = [
         format!("VID_{vendor:04X}&PID_{product:04X}"),
@@ -176,6 +154,22 @@ impl Buttons {
     }
 
     pub fn report(&mut self, device: usize, report: u16, keys: Keys) -> Vec<(Key, Input)> {
+        self.replace(device, report, keys, Input::Up)
+    }
+
+    /// A valid replacement with unmapped slots supersedes the previous state,
+    /// but cannot prove a normal release. Preserve other slots and owners.
+    pub fn partial_report(&mut self, device: usize, report: u16, keys: Keys) -> Vec<(Key, Input)> {
+        self.replace(device, report, keys, Input::Cancel)
+    }
+
+    fn replace(
+        &mut self,
+        device: usize,
+        report: u16,
+        keys: Keys,
+        release: Input,
+    ) -> Vec<(Key, Input)> {
         let before = self.active();
         if keys.is_empty() {
             self.held.remove(&(device, report));
@@ -185,13 +179,17 @@ impl Buttons {
         let after = self.active();
         let mut changes = Vec::new();
         for &key in before.difference(&after) {
-            changes.push((key, Input::Up));
+            changes.push((key, release));
         }
         for &key in after.difference(&before) {
             changes.push((key, Input::Down));
         }
-        for &(key, _) in &changes {
-            self.last.insert(key, device);
+        for &(key, input) in &changes {
+            if input == Input::Cancel {
+                self.last.remove(key);
+            } else {
+                self.last.insert(key, device);
+            }
         }
         changes
     }
@@ -240,54 +238,72 @@ mod tests {
     fn unknown_devices_and_mouse_collections_are_rejected() {
         assert_eq!(Family::for_id("keyboard"), None);
         for device in remotes() {
-            let family = Family::for_id(&device.id).unwrap();
+            let family = Family::for_id(&device.id)
+                .unwrap_or_else(|| panic!("Missing Windows input adapter for {}", device.id));
             assert!(!family.classes().contains(&(1, 2)));
-            assert!(!family.matches(device, false, &device.bluetooth_names, Some(&device.model)));
+            assert!(!family.matches(device, false, Some(&device.model)));
             // Letter keys are neither mapped nor converted to text.
             assert_eq!(family.virtual_key(0x41), None);
         }
         let google = remote("google-g9n9n");
         assert!(!Family::Google.classes().contains(&(1, 6)));
-        assert!(Family::Google.matches(google, true, &[], None));
+        assert!(Family::Google.matches(google, true, None));
     }
 
     #[test]
-    fn shared_ids_need_model_or_matching_bluetooth_name() {
+    fn shared_xiaomi_ids_require_a_matching_model() {
         let first = remote("xiaomi-rc001");
         let second = remote("xiaomi-rc003-ms");
         assert_eq!(
             (first.vendor_id, first.product_id),
             (second.vendor_id, second.product_id)
         );
-        assert!(!Family::Xiaomi.matches(first, true, &first.bluetooth_names, None));
-        assert!(!Family::Xiaomi.matches(first, true, &[], Some(&second.model)));
-        assert!(Family::Xiaomi.matches(first, true, &[], Some(&first.model)));
-        assert!(Family::Xiaomi.matches(second, true, &[], Some(&second.model)));
-        let g10 = remote("g10s-pro-bt");
-        assert!(!Family::G10.matches(g10, true, &["Keyboard".into()], None));
-        assert!(Family::G10.matches(g10, true, &[g10.bluetooth_names[0].to_uppercase()], None));
+        assert!(!Family::Xiaomi.matches(first, true, None));
+        assert!(!Family::Xiaomi.matches(first, true, Some(&second.model)));
+        assert!(Family::Xiaomi.matches(first, true, Some(&first.model)));
+        assert!(Family::Xiaomi.matches(second, true, Some(&second.model)));
+    }
+
+    #[test]
+    fn unsupported_g10_is_ignored_even_with_a_matching_bluetooth_model() {
+        let mut unsupported = remote("xiaomi-rc001").clone();
+        unsupported.id = "g10s-pro-bt".into();
+        assert_eq!(Family::for_id(&unsupported.id), None);
+        let ids = format!(
+            r"HID\VID_{:04X}&PID_{:04X}",
+            unsupported.vendor_id, unsupported.product_id
+        );
+        assert!(!keyboard_identity(&ids, &unsupported));
+        for family in [Family::Xiaomi, Family::Google] {
+            assert!(!family.matches(&unsupported, true, Some(&unsupported.model)));
+        }
     }
 
     #[test]
     fn remote_keyboard_requires_both_exact_hardware_id_tokens() {
-        let g10 = remote("g10s-pro-bt");
-        let (vid, pid) = (g10.vendor_id, g10.product_id);
+        let xiaomi = remote("xiaomi-rc001");
+        let (vid, pid) = (xiaomi.vendor_id, xiaomi.product_id);
         let exact = format!(r"HID\VID_{vid:04x}&PID_{pid:04x}");
-        assert!(keyboard_identity(&exact, g10));
-        assert!(keyboard_identity(&format!("other\0{exact}&COL01"), g10));
+        assert!(keyboard_identity(&exact, xiaomi));
+        assert!(keyboard_identity(&format!("other\0{exact}&COL01"), xiaomi));
         assert!(keyboard_identity(
             &format!(r"HID\collection_VID&0002{vid:04X}_PID&{pid:04X}"),
-            g10
+            xiaomi
         ));
-        assert!(!keyboard_identity(&format!("{exact}1"), g10));
-        assert!(!keyboard_identity(&exact, remote("xiaomi-rc001")));
-        assert!(!keyboard_identity(r"HID\Keyboard", g10));
+        assert!(!keyboard_identity(&format!("{exact}1"), xiaomi));
+        assert!(!keyboard_identity(
+            &format!(r"HID\VID_{vid:04X}&PID_{:04X}", pid ^ 1),
+            xiaomi
+        ));
+        assert!(!keyboard_identity(&exact, remote("google-g9n9n")));
+        assert!(!keyboard_identity(r"HID\Keyboard", xiaomi));
     }
 
     #[test]
     fn scalar_usage_tables_cover_the_catalog_and_disambiguate_keys() {
         for device in remotes() {
-            let family = Family::for_id(&device.id).unwrap();
+            let family = Family::for_id(&device.id)
+                .unwrap_or_else(|| panic!("Missing Windows input adapter for {}", device.id));
             let usages = [1, 7, 9, 12]
                 .into_iter()
                 .flat_map(|page| (1..=0x224).map(move |u| (page, u)));
@@ -297,7 +313,6 @@ mod tests {
         }
         assert_eq!(Family::Xiaomi.usage(12, 0x42), Some("buttonB"));
         assert_eq!(Family::Google.usage(12, 0x42), Some("dpadUp"));
-        assert_eq!(Family::G10.virtual_key(0x08), Some("delete"));
         assert_eq!(Family::Xiaomi.virtual_key(0x08), Some("buttonB"));
         assert_eq!(Family::Google.virtual_key(0x08), None);
     }
@@ -317,6 +332,21 @@ mod tests {
         // A released key may still have a pending single-tap deadline.
         assert_eq!(state.remove(2), [("buttonA", Input::Cancel)]);
         assert!(state.remove(2).is_empty());
+    }
+
+    #[test]
+    fn partial_input_cancels_only_lost_keys_from_its_report() {
+        let mut state = Buttons::default();
+        state.report(1, 1, Keys::from(["buttonA", "dpadUp"]));
+        state.report(1, 2, Keys::from(["home"]));
+        state.report(2, 1, Keys::from(["dpadUp"]));
+        assert_eq!(
+            state.partial_report(1, 1, Keys::new()),
+            [("buttonA", Input::Cancel)]
+        );
+        assert!(state.report(1, 1, Keys::new()).is_empty());
+        assert_eq!(state.report(1, 2, Keys::new()), [("home", Input::Up)]);
+        assert_eq!(state.report(2, 1, Keys::new()), [("dpadUp", Input::Up)]);
     }
 
     #[test]

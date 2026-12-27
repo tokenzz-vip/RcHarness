@@ -1,5 +1,59 @@
 use super::*;
 
+// Match ordered characters in a field, never crossing between a title and a
+// body. Different search terms can be satisfied by different fields.
+fn folded(text: &str) -> impl Iterator<Item = char> + '_ {
+    text.chars()
+        .map(|c| match c {
+            '！'..='～' => char::from((c as u32 - 0xfee0) as u8),
+            _ => c,
+        })
+        .flat_map(char::to_lowercase)
+        .filter(|c| {
+            !c.is_whitespace()
+                && !c.is_ascii_punctuation()
+                && !matches!(
+                    c,
+                    '\u{300}'
+                        ..='\u{36f}' | '、' | '。' | '“' | '”' | '‘' | '’' | '…' | '—' | '·'
+                )
+        })
+        .map(|c| match c {
+            'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ǎ' | 'ą' => 'a',
+            'ç' | 'ć' | 'č' => 'c',
+            'ď' => 'd',
+            'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ě' | 'ę' | 'ė' => 'e',
+            'ğ' => 'g',
+            'ì' | 'í' | 'î' | 'ï' | 'ī' | 'ǐ' => 'i',
+            'ñ' | 'ń' | 'ň' => 'n',
+            'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ō' | 'ǒ' | 'ő' => 'o',
+            'ř' => 'r',
+            'ś' | 'š' | 'ş' => 's',
+            'ť' => 't',
+            'ù' | 'ú' | 'û' | 'ü' | 'ū' | 'ǔ' | 'ǖ' | 'ǘ' | 'ǚ' | 'ǜ' | 'ů' | 'ű' => {
+                'u'
+            }
+            'ý' | 'ÿ' => 'y',
+            'ź' | 'ż' | 'ž' => 'z',
+            _ => c,
+        })
+}
+
+fn matches_phrase(phrase: &Phrase, terms: &[String]) -> bool {
+    let fields = [
+        &phrase.title,
+        &phrase.english_title,
+        &phrase.text,
+        &phrase.english_text,
+    ];
+    terms.iter().all(|term| {
+        fields.iter().any(|field| {
+            let mut chars = folded(field);
+            term.chars().all(|wanted| chars.any(|c| c == wanted))
+        })
+    })
+}
+
 // Keep the persisted list in manual order. Pinning is a projection, so a
 // phrase returns to its previous position as soon as its last slot is cleared.
 fn slots<'a>(settings: &'a Settings, id: &'a str) -> impl Iterator<Item = &'static str> + 'a {
@@ -12,26 +66,16 @@ fn slots<'a>(settings: &'a Settings, id: &'a str) -> impl Iterator<Item = &'stat
 }
 
 fn phrase_order(settings: &Settings, query: &str) -> Vec<usize> {
-    let terms: Vec<_> = query.split_whitespace().collect();
+    let terms: Vec<_> = query
+        .split_whitespace()
+        .map(|term| folded(term).collect::<String>())
+        .filter(|term| !term.is_empty())
+        .collect();
     let mut order: Vec<_> = settings
         .phrases
         .iter()
         .enumerate()
-        .filter(|(_, phrase)| {
-            if terms.is_empty() {
-                return true;
-            }
-            let fields = [
-                &phrase.title,
-                &phrase.text,
-                &phrase.english_title,
-                &phrase.english_text,
-            ]
-            .map(|field| field.to_lowercase());
-            terms
-                .iter()
-                .all(|term| fields.iter().any(|text| text.contains(term)))
-        })
+        .filter(|(_, phrase)| matches_phrase(phrase, &terms))
         .map(|(i, _)| i)
         .collect();
     order.sort_by_cached_key(|i| {
@@ -44,172 +88,604 @@ fn phrase_order(settings: &Settings, query: &str) -> Vec<usize> {
     order
 }
 
-impl Dashboard {
-    pub(super) fn phrase_pad(&self, cx: &Context<Self>) -> Div {
-        let active = self.library.assigning;
-        let keys = PAD_KEYS.into_iter().enumerate().map(|(i, key)| {
-            let assigned = self
-                .settings
-                .phrase_pad
-                .get(key)
-                .and_then(|id| self.settings.phrases.iter().find(|p| &p.id == id));
-            let name = assigned.map_or("未分配", |p| p.title.as_str());
-            let short = if name.chars().count() > 6 {
-                format!("{}…", name.chars().take(5).collect::<String>())
-            } else {
-                name.to_owned()
-            };
-            let selected = active == Some(key);
-            div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w(px(0.))
-                .gap_1()
-                .child(caption(key_name(key).to_owned(), cx))
-                .child(
-                    Button::new(("phrase-pad", i))
-                        .small()
-                        .w_full()
-                        .label(short)
-                        .tooltip(name.to_owned())
-                        .when(selected, |button| button.primary())
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.library.deleting = None;
-                            this.library.assigning = (!selected).then_some(key);
-                            cx.notify();
-                        })),
-                )
-        });
-        let group = column()
-            .p_3()
-            .bg(cx.theme().muted)
-            .rounded_lg()
-            .child(
-                row()
-                    .justify_between()
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("五向分配"))
-                    .child(caption(
-                        "常用语浮层中，单击输入内容 1，双击输入内容 2。",
-                        cx,
-                    )),
-            )
-            .child(row().children(keys));
-        if let Some(key) = active {
-            group.child(
-                row()
-                    .child(
-                        div()
-                            .flex_1()
-                            .child(format!("从下方选择要分配给「{}」的常用语", key_name(key))),
-                    )
-                    .child(Button::new("cancel-assign").small().label("取消").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.library.assigning = None;
-                            cx.notify();
-                        }),
-                    ))
-                    .child(
-                        Button::new("unassign")
-                            .small()
-                            .label("不分配")
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.library.assigning = None;
-                                this.settings.phrase_pad.remove(key);
-                                this.save(cx);
-                            })),
-                    ),
-            )
-        } else {
-            group
-        }
-    }
+#[derive(Clone)]
+struct DragPhrase {
+    id: String,
+    title: String,
+}
 
-    pub(super) fn phrase_rows(&self, query: &str, cx: &Context<Self>) -> Vec<Div> {
-        let order = phrase_order(&self.settings, query);
-        let unpinned = order
-            .iter()
-            .position(|&index| {
-                slots(&self.settings, &self.settings.phrases[index].id)
-                    .next()
-                    .is_none()
-            })
-            .unwrap_or(order.len());
-        order
-            .iter()
-            .enumerate()
-            .map(|(pos, &i)| {
-                let phrase = &self.settings.phrases[i];
-                let assigned = slots(&self.settings, &phrase.id)
-                    .map(key_name)
-                    .collect::<Vec<_>>()
-                    .join("、");
-                let preview = phrase
-                    .text
-                    .lines()
-                    .next()
-                    .unwrap_or("")
-                    .chars()
-                    .take(90)
-                    .collect::<String>();
-                let mut entry = row().child(details(phrase.title.clone(), preview, cx));
-                if pos < unpinned {
-                    let labels = if self.library.deleting == Some(i) {
-                        format!("将解除{assigned}分配")
-                    } else {
-                        assigned
-                    };
-                    entry = entry.child(caption(labels, cx));
-                }
-                if let Some(key) = self.library.assigning {
-                    return entry.child(Button::new(("assign", i)).small().label("分配").on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.settings
-                                .phrase_pad
-                                .insert(key.to_owned(), this.settings.phrases[i].id.clone());
-                            this.library.assigning = None;
-                            this.save(cx);
-                        }),
-                    ));
-                }
-                if pos >= unpinned {
-                    entry = entry
-                        .child(move_button(
-                            i,
-                            if pos > unpinned {
-                                Some(order[pos - 1])
-                            } else {
-                                None
-                            },
-                            true,
-                            cx,
-                        ))
-                        .child(move_button(i, order.get(pos + 1).copied(), false, cx));
-                }
-                self.library_row(i, entry.child(edit_button(i, "编辑", cx)), true, cx)
-            })
-            .collect()
+impl Render for DragPhrase {
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .bg(cx.theme().background)
+            .border_1()
+            .border_color(cx.theme().primary)
+            .rounded_md()
+            .px_3()
+            .py_2()
+            .max_w(px(260.))
+            .truncate()
+            .text_size(px(BODY_SIZE))
+            .font_weight(FontWeight::MEDIUM)
+            .child(self.title.clone())
     }
 }
 
-fn move_button(i: usize, target: Option<usize>, up: bool, cx: &Context<Dashboard>) -> Button {
-    Button::new((if up { "up" } else { "down" }, i))
-        .small()
-        .ghost()
-        .label(if up { "上移" } else { "下移" })
-        .disabled(target.is_none())
-        .on_click(cx.listener(move |this, _, _, cx| {
-            if let Some(j) = target {
-                this.library.deleting = None;
-                this.settings.phrases.swap(i, j);
-                this.save(cx);
+// Rotate visible, unassigned entries only. Hidden and pinned items keep their
+// exact manual indices, even when the user has narrowed the list by search.
+fn reorder(settings: &mut Settings, query: &str, source: &str, target: &str) -> bool {
+    let order: Vec<_> = phrase_order(settings, query)
+        .into_iter()
+        .filter(|&i| slots(settings, &settings.phrases[i].id).next().is_none())
+        .collect();
+    let index = |id: &str| order.iter().position(|&i| settings.phrases[i].id == id);
+    let (Some(from), Some(to)) = (index(source), index(target)) else {
+        return false;
+    };
+    if from < to {
+        for pair in order[from..=to].windows(2) {
+            settings.phrases.swap(pair[0], pair[1]);
+        }
+    } else {
+        for pair in order[to..=from].windows(2).rev() {
+            settings.phrases.swap(pair[0], pair[1]);
+        }
+    }
+    from != to
+}
+
+pub(super) struct PhraseEditor {
+    id: String,
+    titles: [Entity<InputState>; 2],
+    texts: [Entity<TextareaState>; 2],
+    error: Option<String>,
+}
+
+impl PhraseEditor {
+    fn new(id: String, data: Option<&Phrase>, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
+        let titles = [
+            data.map_or("新常用语", |p| p.title.as_str()),
+            data.map_or("", |p| p.english_title.as_str()),
+        ]
+        .map(|value| {
+            let input = cx.new(|cx| InputState::new(w, cx).default_value(value.to_owned()));
+            cx.subscribe(&input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.store_phrase(cx)
+                }
+            })
+            .detach();
+            input
+        });
+        let texts = [
+            data.map_or("", |p| p.text.as_str()),
+            data.map_or("", |p| p.english_text.as_str()),
+        ]
+        .map(|value| {
+            let input = cx.new(|cx| {
+                TextareaState::new(w, cx)
+                    .rows(6)
+                    .default_value(value.to_owned())
+            });
+            cx.subscribe(&input, |this, _, ev: &InputEvent, cx| {
+                if matches!(ev, InputEvent::Change) {
+                    this.store_phrase(cx)
+                }
+            })
+            .detach();
+            input
+        });
+        Self {
+            id,
+            titles,
+            texts,
+            error: None,
+        }
+    }
+
+    fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
+        let title = self.titles[0].read(cx).value();
+        let mut body = column().gap_4();
+        for i in 0..2 {
+            let text = self.texts[i].clone();
+            let title_label = ["内容1标题", "内容2标题"][i];
+            let text_label = ["内容1正文", "内容2正文"][i];
+            body = body.child(
+                column()
+                    .gap_2()
+                    .when(i == 1, |d| {
+                        d.pt_4().border_t_1().border_color(cx.theme().border)
+                    })
+                    .child(
+                        row()
+                            .line_height(px(16.))
+                            .justify_between()
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(format!("内容 {}", i + 1)),
+                            )
+                            .child(
+                                Button::new(("copy", i))
+                                    .xsmall()
+                                    .h(px(16.))
+                                    .px_0()
+                                    .ghost()
+                                    .accessibility_label("复制")
+                                    .child(control_label(
+                                        "复制".into(),
+                                        CAPTION_SIZE,
+                                        FontWeight::MEDIUM,
+                                    ))
+                                    .icon(Icon::new(Symbol::Copy))
+                                    .disabled(text.read(cx).value().is_empty())
+                                    .on_click(cx.listener(move |this, _, _, cx| {
+                                        cx.write_to_clipboard(ClipboardItem::new_string(
+                                            text.read(cx).value().to_string(),
+                                        ));
+                                        this.status = "常用语已复制".into();
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        column()
+                            .gap(px(6.))
+                            .child(
+                                caption("标题", cx)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .line_height(px(15.)),
+                            )
+                            .child(title_input(&self.titles[i], title_label)),
+                    )
+                    .child(
+                        column()
+                            .gap(px(6.))
+                            .child(
+                                caption("正文", cx)
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .line_height(px(15.)),
+                            )
+                            .child(
+                                Textarea::new(&self.texts[i])
+                                    .aria_label(text_label)
+                                    .text_size(px(BODY_SIZE))
+                                    .line_height(px(16.))
+                                    .h(px(130.)),
+                            ),
+                    ),
+            );
+        }
+        let mut panel = card(cx)
+            .flex_1()
+            .p(px(15.))
+            .gap_4()
+            .child(
+                row()
+                    .justify_between()
+                    .child(
+                        heading(title.to_string())
+                            .text_size(px(18.))
+                            .line_height(px(22.))
+                            .truncate()
+                            .flex_1(),
+                    )
+                    .child(caption("修改后自动保存", cx).flex_shrink_0()),
+            )
+            .when_some(self.error.clone(), |d, e| {
+                d.child(caption(e, cx).text_color(cx.theme().danger))
+            })
+            .child(
+                div()
+                    .overflow_y_scrollbar()
+                    .id("phrase-edit")
+                    .flex_1()
+                    .min_h(px(0.))
+                    .child(body),
+            );
+        if let Some(i) = dashboard
+            .settings
+            .phrases
+            .iter()
+            .position(|p| p.id == self.id)
+        {
+            panel = panel.child(
+                dashboard.library_row(
+                    i,
+                    row()
+                        .justify_end()
+                        .pt_4()
+                        .border_t_1()
+                        .border_color(cx.theme().border),
+                    true,
+                    cx,
+                ),
+            );
+        } else {
+            panel = panel.child(
+                row()
+                    .justify_between()
+                    .child(caption("填写正文后保存", cx))
+                    .child(
+                        Button::new("cancel-phrase")
+                            .small()
+                            .body_label("取消")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.library.phrase = None;
+                                cx.notify();
+                            })),
+                    ),
+            );
+        }
+        panel
+    }
+}
+
+impl Dashboard {
+    fn store_phrase(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = &mut self.library.phrase else {
+            return;
+        };
+        let phrase = Phrase {
+            id: editor.id.clone(),
+            title: editor.titles[0].read(cx).value().trim().to_owned(),
+            text: editor.texts[0].read(cx).value().to_string(),
+            english_title: editor.titles[1].read(cx).value().trim().to_owned(),
+            english_text: editor.texts[1].read(cx).value().to_string(),
+        };
+        self.library.deleting = None;
+        let mut next = self.settings.clone();
+        let new = if let Some(item) = next.phrases.iter_mut().find(|p| p.id == editor.id) {
+            *item = phrase;
+            false
+        } else {
+            next.phrases.push(phrase);
+            true
+        };
+        if let Err(e) = next.validate() {
+            editor.error = Some(if editor.texts[0].read(cx).value().is_empty() {
+                "内容 1 正文为空，暂未保存".into()
+            } else {
+                format!("暂未保存 · {e}")
+            });
+        } else {
+            editor.error = None;
+            self.settings = next;
+            self.runtime.dirty.get_or_insert_with(Instant::now);
+            if new {
+                self.library.list.scroll_to_bottom();
             }
-        }))
+        }
+        cx.notify();
+    }
+
+    fn move_phrase(&mut self, source: &str, target: &str, cx: &mut Context<Self>) {
+        let mut next = self.settings.clone();
+        if reorder(&mut next, "", source, target) {
+            self.library.deleting = None;
+            self.save_library(next, cx);
+            let order = phrase_order(&self.settings, "");
+            if let Some(index) = order
+                .iter()
+                .position(|&i| self.settings.phrases[i].id == source)
+            {
+                self.library.list.scroll_to_item(index);
+            }
+        }
+    }
+
+    fn assignment_picker(&self, key: &'static str, cx: &Context<Self>) -> AnyElement {
+        let colors = dashboard::palette(self.settings.accent, cx.theme().is_dark());
+        let query = self.library.search.read(cx).value();
+        let ordered = phrase_order(&self.settings, &query);
+        let count = ordered.len();
+        let unassign = Button::new("unassign")
+            .small()
+            .ghost()
+            .h(px(32.))
+            .action_label("不分配")
+            .on_click(cx.listener(move |this, _, _, cx| {
+                let mut next = this.settings.clone();
+                next.phrase_pad.remove(key);
+                this.save_library(next, cx);
+            }));
+        let mut list = column().gap_1();
+        if ordered.is_empty() {
+            list = list.child(caption("没有符合条件的结果。", cx));
+        }
+        for i in ordered {
+            let p = &self.settings.phrases[i];
+            let selected = self.settings.phrase_pad.get(key) == Some(&p.id);
+            list = list.child(
+                row()
+                    .id(("assign", i))
+                    .rounded_md()
+                    .cursor_pointer()
+                    .p_2()
+                    .when(selected, |d| d.bg(colors.selection))
+                    .when(!selected, |d| d.hover(|d| d.bg(cx.theme().muted)))
+                    .child(details(p.title.clone(), p.english_title.clone(), cx).gap_1())
+                    .when(selected, |d| {
+                        d.child(
+                            Icon::new(Symbol::Check)
+                                .size(px(14.))
+                                .text_color(colors.ink),
+                        )
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let mut next = this.settings.clone();
+                        next.phrase_pad
+                            .insert(key.into(), next.phrases[i].id.clone());
+                        this.save_library(next, cx);
+                    })),
+            );
+        }
+        let popup = card(cx)
+            .w(px(300.))
+            .p(px(15.))
+            .gap_3()
+            .shadow_lg()
+            .id("phrase-popup")
+            .occlude()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.library.assigning = None;
+                cx.notify();
+            }))
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                if ev.keystroke.key == "escape" {
+                    this.library.assigning = None;
+                    cx.notify();
+                }
+            }))
+            .child(
+                row()
+                    .child(mapping::symbol(key).size(px(14.)))
+                    .child(
+                        heading(format!("分配给「{}」", key_name(key)))
+                            .text_size(px(14.))
+                            .flex_1()
+                            .truncate(),
+                    )
+                    .child(
+                        Button::new("close-assign")
+                            .small()
+                            .ghost()
+                            .body_label("取消")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.library.assigning = None;
+                                cx.notify();
+                            })),
+                    ),
+            )
+            .child(search_input(&self.library.search, "搜索常用语", cx))
+            .child(unassign)
+            .child(
+                row()
+                    .pt_3()
+                    .border_t_1()
+                    .border_color(cx.theme().border)
+                    .justify_between()
+                    .child(caption(
+                        if query.is_empty() {
+                            "常用语库"
+                        } else {
+                            "搜索结果"
+                        },
+                        cx,
+                    ))
+                    .child(caption(format!("{count} 条"), cx)),
+            )
+            .child(
+                div()
+                    .id("phrase-popup-results")
+                    .h(px(260.))
+                    .min_h(px(0.))
+                    .overflow_y_scrollbar()
+                    .child(list),
+            );
+        div()
+            .absolute()
+            .left(px(244.))
+            .top_0()
+            .bottom(relative(0.25))
+            .flex()
+            .flex_col()
+            .justify_center()
+            .child(popup)
+            .into_any_element()
+    }
+
+    pub(super) fn phrases(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
+        let colors = dashboard::palette(self.settings.accent, cx.theme().is_dark());
+        let order = phrase_order(&self.settings, "");
+        if self.library.phrase.is_none()
+            && let Some(&i) = order.first()
+        {
+            let p = &self.settings.phrases[i];
+            self.library.phrase = Some(PhraseEditor::new(p.id.clone(), Some(p), w, cx));
+        }
+        let chosen = self.library.phrase.as_ref().map(|e| e.id.as_str());
+        let free = order
+            .iter()
+            .copied()
+            .filter(|&i| {
+                slots(&self.settings, &self.settings.phrases[i].id)
+                    .next()
+                    .is_none()
+            })
+            .collect::<Vec<_>>();
+        let pos = free
+            .iter()
+            .position(|&i| Some(self.settings.phrases[i].id.as_str()) == chosen);
+        let mut controls = row();
+        for (n, delta) in [-1, 1].into_iter().enumerate() {
+            let target = pos
+                .and_then(|i| i.checked_add_signed(delta))
+                .and_then(|i| free.get(i))
+                .map(|&i| self.settings.phrases[i].id.clone());
+            controls = controls.child(
+                action_button(("move", n), ["上移", "下移"][n])
+                    .w(px(67.))
+                    .icon(Icon::new(if n == 0 {
+                        Symbol::ArrowUp
+                    } else {
+                        Symbol::ArrowDown
+                    }))
+                    .disabled(target.is_none())
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let (Some(editor), Some(to)) = (&this.library.phrase, &target) {
+                            this.move_phrase(&editor.id.clone(), to, cx);
+                        }
+                    })),
+            );
+        }
+        let mut list = div()
+            .id("phrase-list")
+            .flex_1()
+            .min_h(px(0.))
+            .overflow_y_scroll()
+            .p(px(9.))
+            .pr(px(23.))
+            .track_scroll(&self.library.list);
+        if order.is_empty() {
+            list = list.child(caption("还没有常用语，点击“新建”开始添加。", cx));
+        }
+        for i in order {
+            let phrase = &self.settings.phrases[i];
+            let markers = slots(&self.settings, &phrase.id).collect::<Vec<_>>();
+            let id = phrase.id.clone();
+            let drag = markers.is_empty();
+            let entry = row()
+                .id(("phrase", i))
+                .h(px(50.))
+                .mb_1()
+                .rounded(px(8.))
+                .px(px(6.))
+                .cursor_pointer()
+                .when(Some(id.as_str()) == chosen, |d| d.bg(colors.selection))
+                .when(Some(id.as_str()) != chosen, |d| {
+                    d.hover(|d| d.bg(cx.theme().muted))
+                })
+                .when(drag, |d| {
+                    d.child(
+                        Icon::new(Symbol::Menu)
+                            .size(px(12.))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                })
+                .child(details(
+                    phrase.title.clone(),
+                    phrase
+                        .text
+                        .lines()
+                        .next()
+                        .unwrap_or("")
+                        .chars()
+                        .take(60)
+                        .collect(),
+                    cx,
+                ))
+                .children(
+                    markers
+                        .into_iter()
+                        .map(|s| mapping::symbol(s).size(px(12.)).text_color(colors.ink)),
+                )
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    let p = &this.settings.phrases[i];
+                    if this.library.phrase.as_ref().is_some_and(|e| e.id == p.id) {
+                        return;
+                    }
+                    this.library.deleting = None;
+                    this.library.phrase = Some(PhraseEditor::new(p.id.clone(), Some(p), w, cx));
+                    cx.notify();
+                }))
+                .when(drag, |d| {
+                    d.on_drag(
+                        DragPhrase {
+                            id: id.clone(),
+                            title: phrase.title.clone(),
+                        },
+                        |item, _, _, cx| cx.new(|_| item.clone()),
+                    )
+                    .drag_over::<DragPhrase>(|d, _, _, cx| d.bg(cx.theme().primary.opacity(0.15)))
+                    .on_drop(cx.listener(
+                        move |this, source: &DragPhrase, _, cx| {
+                            this.move_phrase(&source.id, &id, cx)
+                        },
+                    ))
+                });
+            list = list.child(entry);
+        }
+        let center = card(cx)
+            .w(px(232.))
+            .flex_shrink_0()
+            .child(
+                column()
+                    .px(px(15.))
+                    .pb_3()
+                    .gap_0()
+                    .border_b_1()
+                    .border_color(cx.theme().border)
+                    .child(
+                        row()
+                            .h(px(47.))
+                            .justify_between()
+                            .child(heading("常用语库"))
+                            .child(
+                                action_button("library-add", "新建")
+                                    .w(px(68.))
+                                    .icon(Icon::new(Symbol::Plus))
+                                    .on_click(cx.listener(|this, _, w, cx| {
+                                        let id = editor::fresh_id(
+                                            "phrase",
+                                            this.settings.phrases.iter().map(|p| p.id.as_str()),
+                                            &this.undo,
+                                        );
+                                        this.library.phrase =
+                                            Some(PhraseEditor::new(id, None, w, cx));
+                                        this.library.deleting = None;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .child(
+                        row()
+                            .line_height(px(17.))
+                            .mb_2()
+                            .justify_between()
+                            .child(caption("未绑定项可拖动排序", cx))
+                            .child(caption(format!("{} 条", self.settings.phrases.len()), cx)),
+                    )
+                    .when(chosen.is_some(), |d| d.child(controls)),
+            )
+            .child(list.vertical_scrollbar(&self.library.list));
+        let editor = self.library.phrase.as_ref().map_or_else(
+            || {
+                card(cx)
+                    .flex_1()
+                    .p_4()
+                    .child(heading("常用语内容"))
+                    .child(caption("选择一条常用语", cx))
+            },
+            |e| e.render(self, cx),
+        );
+        div()
+            .flex()
+            .relative()
+            .size_full()
+            .gap(px(16.))
+            .child(self.assignment_panel(cx))
+            .child(center)
+            .child(editor)
+            .when_some(self.library.assigning, |d, k| {
+                d.child(self.assignment_picker(k, cx))
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{PAD_KEYS, Settings, phrase_order, slots};
+    use super::{PAD_KEYS, Settings, phrase_order, reorder, slots};
 
     #[test]
     fn assigning_to_two_slots_pins_a_phrase_once_and_keeps_its_manual_position() {
@@ -240,5 +716,40 @@ mod tests {
         first.english_text = "Test the second message".into();
         assert_eq!(phrase_order(&s, "自定义 second"), vec![0]);
         assert!(phrase_order(&s, "自定义 missing").is_empty());
+    }
+
+    #[test]
+    fn ordered_search_folds_width_common_accents_and_punctuation_without_joining_fields() {
+        let mut s = Settings::default();
+        s.phrases.truncate(1);
+        let p = &mut s.phrases[0];
+        p.title = "需求澄清".into();
+        p.text = "第一行".into();
+        p.english_title = "Ｃａｆé".into();
+        p.english_text = "Re\u{301}sume\u{301} of A-B-C".into();
+        assert_eq!(phrase_order(&s, "需清 cafe ＲＳＭÉ a.c"), [0]);
+        assert!(phrase_order(&s, "清需").is_empty());
+        assert!(phrase_order(&s, "清第").is_empty());
+        assert_eq!(phrase_order(&s, " ，。 "), [0]);
+    }
+
+    #[test]
+    fn drag_ignores_pinned_and_filtered_entries_in_both_directions() {
+        let mut s = Settings::default();
+        s.phrases.truncate(5);
+        let ids: Vec<_> = s.phrases.iter().map(|p| p.id.clone()).collect();
+        s.phrase_pad.clear();
+        s.phrase_pad.insert(PAD_KEYS[1].into(), ids[1].clone());
+        for i in [0, 1, 2, 4] {
+            s.phrases[i].title = "可见".into();
+        }
+        s.phrases[3].title = "隐藏".into();
+        let before = s.clone();
+        assert!(!reorder(&mut s, "可见", &ids[1], &ids[4]));
+        assert!(reorder(&mut s, "可见", &ids[0], &ids[4]));
+        let now: Vec<_> = s.phrases.iter().map(|p| &p.id).collect();
+        assert_eq!(now, [&ids[2], &ids[1], &ids[4], &ids[3], &ids[0]]);
+        assert!(reorder(&mut s, "可见", &ids[0], &ids[2]));
+        assert_eq!(s, before);
     }
 }

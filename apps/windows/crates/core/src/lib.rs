@@ -5,5 +5,6 @@ pub mod model;
 mod presets;
 pub mod settings;
 
+pub mod setup;
 pub mod statistics;
 mod switcher;

@@ -1,6 +1,6 @@
 //! Resolve a Raw Input handle through its own PnP ancestry. Numeric IDs and
 //! model numbers must describe the same peripheral, even with two remotes paired.
-use super::decode::{Family, keyboard_identity};
+use super::decode::{Family, Keys, keyboard_identity};
 use rcharness_core::model::Remote;
 use windows::{
     Devices::Bluetooth::{
@@ -22,11 +22,13 @@ use windows::{
 pub(super) enum Collection {
     Keyboard,
     Hid(Vec<u32>),
+    GoogleIndexed(Vec<u32>),
 }
 
 pub(super) struct Candidate {
     pub collection: Collection,
     pub check_address: Option<u64>,
+    pub google_reader: Option<(u64, Vec<u16>)>,
 }
 
 fn node(path: PCWSTR) -> Option<u32> {
@@ -148,13 +150,10 @@ pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option
         Collection::Hid(preparsed(handle)?)
     };
 
-    let mut names = Vec::new();
     let mut bluetooth = false;
     let mut address = None;
     for _ in 0..8 {
         let id = property(current, &DEVPKEY_Device_InstanceId)?.to_ascii_uppercase();
-        names.extend(property(current, &DEVPKEY_Device_FriendlyName));
-        names.extend(property(current, &DEVPKEY_Device_BusReportedDeviceDesc));
         bluetooth |= id.starts_with("BTHLE\\") || id.starts_with("BTHLEDEVICE\\");
         if let Some(suffix) = id.strip_prefix("BTHLE\\DEV_") {
             let raw = suffix.split('\\').next()?;
@@ -173,14 +172,32 @@ pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option
     let check_address = if family == Family::Xiaomi {
         // Do not fall back to a display name when the two Xiaomi models overlap.
         Some(address?)
-    } else if family.matches(remote, bluetooth, &names, None) {
+    } else if family.matches(remote, bluetooth, None) {
         None
     } else {
         return None;
     };
+    // Other batches use direct Consumer usages. Check this interface's
+    // descriptor before interpreting any byte as an index.
+    let collection = match collection {
+        Collection::Hid(data) if family == Family::Google && indexed_buttons(&data) => {
+            Collection::GoogleIndexed(data)
+        }
+        other => other,
+    };
+    // Match the BLE voice hint to this verified Consumer Control collection,
+    // never to a second paired remote with the same VID/PID.
+    let google_reader = address
+        .filter(|_| matches!(collection, Collection::GoogleIndexed(_)))
+        .map(|address| {
+            let name = PCWSTR(path.as_ptr().cast());
+            let path = unsafe { name.as_wide() };
+            (address, path.iter().copied().chain([0]).collect())
+        });
     Some(Candidate {
         collection,
         check_address,
+        google_reader,
     })
 }
 
@@ -215,40 +232,75 @@ pub(super) fn read_model(address: u64) -> windows::core::Result<String> {
     result
 }
 
+fn indexed_buttons(data: &[u32]) -> bool {
+    let mut caps = HIDP_CAPS::default();
+    let descriptor = PHIDP_PREPARSED_DATA(data.as_ptr() as isize);
+    if unsafe { HidP_GetCaps(descriptor, &mut caps) } != HIDP_STATUS_SUCCESS
+        || caps.InputReportByteLength != 3
+    {
+        return false;
+    }
+    // Parse known slots locally. No reports are sent to the device or desktop.
+    [(7, "buttonA"), (3, "dpadUp")]
+        .into_iter()
+        .all(|(index, key)| decode_hid(data, Family::Google, &[1, index, 0]) == Some([key].into()))
+}
+
+pub(super) struct Decoded {
+    pub keys: Keys,
+    pub partial: bool,
+}
+
 impl Collection {
-    pub fn decode(
-        &self,
-        family: Family,
-        report: &[u8],
-    ) -> Option<std::collections::BTreeSet<&'static str>> {
-        let Self::Hid(data) = self else { return None };
-        let descriptor = PHIDP_PREPARSED_DATA(data.as_ptr() as isize);
-        // Both the preparsed data and the report come from this exact interface.
-        unsafe {
-            let mut usages = [USAGE_AND_PAGE::default(); 64];
-            let mut count = usages.len() as u32;
-            let status = HidP_GetUsagesEx(
-                HidP_Input,
-                None,
-                usages.as_mut_ptr(),
-                &mut count,
-                descriptor,
-                report,
-            );
-            let mut value = 0u32;
-            let hat = (family == Family::Xiaomi
-                && HidP_GetUsageValue(HidP_Input, 1, None, 0x39, &mut value, descriptor, report)
-                    == HIDP_STATUS_SUCCESS)
-                .then_some(value);
-            if status != HIDP_STATUS_SUCCESS {
-                hat?;
-                count = 0;
+    pub fn decode(&self, family: Family, report: &[u8]) -> Option<Decoded> {
+        match self {
+            Self::Keyboard => None,
+            Self::GoogleIndexed(data) if report.first() == Some(&1) => {
+                let slots @ [_, a, b] = super::google::indexed(report)?;
+                let keys = decode_hid(data, family, &slots)?;
+                // Count distinct occupied slots. Unmapped Consumer usages
+                // (e.g. play/pause) must never look like an all-zero release.
+                let occupied = usize::from(a != 0) + usize::from(b != 0 && b != a);
+                Some(Decoded {
+                    partial: keys.len() < occupied,
+                    keys,
+                })
             }
-            let pressed = usages
-                .get(..count as usize)?
-                .iter()
-                .map(|entry| (entry.UsagePage, entry.Usage));
-            Some(family.report(pressed, hat))
+            Self::Hid(data) | Self::GoogleIndexed(data) => Some(Decoded {
+                keys: decode_hid(data, family, report)?,
+                partial: false,
+            }),
         }
+    }
+}
+
+fn decode_hid(data: &[u32], family: Family, report: &[u8]) -> Option<Keys> {
+    let descriptor = PHIDP_PREPARSED_DATA(data.as_ptr() as isize);
+    // Both the preparsed data and the report come from this exact interface.
+    unsafe {
+        let mut usages = [USAGE_AND_PAGE::default(); 64];
+        let mut count = usages.len() as u32;
+        let status = HidP_GetUsagesEx(
+            HidP_Input,
+            None,
+            usages.as_mut_ptr(),
+            &mut count,
+            descriptor,
+            report,
+        );
+        let mut value = 0u32;
+        let hat = (family == Family::Xiaomi
+            && HidP_GetUsageValue(HidP_Input, 1, None, 0x39, &mut value, descriptor, report)
+                == HIDP_STATUS_SUCCESS)
+            .then_some(value);
+        if status != HIDP_STATUS_SUCCESS {
+            hat?;
+            count = 0;
+        }
+        let pressed = usages
+            .get(..count as usize)?
+            .iter()
+            .map(|entry| (entry.UsagePage, entry.Usage));
+        Some(family.report(pressed, hat))
     }
 }

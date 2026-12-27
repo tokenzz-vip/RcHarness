@@ -22,13 +22,21 @@
 | 模块 | 边界 |
 | --- | --- |
 | [app](../apps/windows/crates/app/src/main.rs) | 单实例检查、初始化 GPUI Kit 和打开窗口 |
-| [ui](../apps/windows/crates/ui/src/lib.rs) | 视图和交互。[运行时](../apps/windows/crates/ui/src/runtime.rs)在 UI 线程处理输入队列、前台应用、计时器和浮层，调用系统适配层执行动作 |
-| [core](../apps/windows/crates/core/src) | [模型](../apps/windows/crates/core/src/model.rs)读取编译时嵌入的设备与常用语目录。[引擎](../apps/windows/crates/core/src/engine.rs)按调用方传入的时间推进手势、鼠标移动和组合动作。配置校验和本地持久化在 `settings.rs` |
-| [platform](../apps/windows/crates/platform/src) | Windows Raw Input、蓝牙 GATT、WinMM、SendInput、窗口激活、托盘、登录启动与更新检查。非 Windows 构建提供界面开发所需的替代实现 |
+| [ui](../apps/windows/crates/ui/src/lib.rs) | [主面板](../apps/windows/crates/ui/src/dashboard.rs)的导航、外观和交互。[向导](../apps/windows/crates/ui/src/guide.rs)根据型号和实时检测结果推进步骤，试用语音使用独立配置。[运行时](../apps/windows/crates/ui/src/runtime.rs)在 UI 线程处理输入队列、前台应用、计时器和浮层，调用系统适配层执行动作 |
+| [core](../apps/windows/crates/core/src) | [模型](../apps/windows/crates/core/src/model.rs)读取编译时嵌入的设备与常用语目录。[引擎](../apps/windows/crates/core/src/engine.rs)按调用方传入的时间推进手势、鼠标移动和组合动作。[首次设置](../apps/windows/crates/core/src/setup.rs)只保存进度提示，不复用设备检测结果。配置校验和本地持久化在 `settings.rs` |
+| [platform](../apps/windows/crates/platform/src) | Windows Raw Input、蓝牙 GATT、WASAPI、SendInput、窗口激活、[浮层](../apps/windows/crates/platform/src/popup.rs)、托盘、登录启动、[反馈](../apps/windows/crates/platform/src/feedback.rs)与更新检查。非 Windows 构建提供界面开发所需的替代实现 |
 
-[输入适配器](../apps/windows/crates/platform/src/input)只读取已确认来源的按键报告，按设备和报告去重。断连时取消失去来源的按键。窗口内的手势测试使用独立的识别器实例，模拟结果只显示为计数。实体遥控器的映射仍可在后台运行。
+[输入适配器](../apps/windows/crates/platform/src/input)只读取已确认来源的按键报告，按设备和报告去重。断连时取消失去来源的按键。自动化测试通过虚拟时钟回放输入，在发送给系统前比对动作。实体遥控器的映射仍可在后台运行。
 
-[语音适配器](../apps/windows/crates/platform/src/voice)在独立线程验证蓝牙设备、读取语音通知并解码，音频经 WinMM 发送到用户选择的播放端。UI 只接收按键、状态和电量等事件。让第三方听写工具收到这一路音频需要现有回环设备。后续计划提供自有 Windows 虚拟麦克风驱动，当前包不含驱动。
+部分 Chromecast 声明 3 字节输入报告，实际读回的是报告 ID 和 8 字节数据。Windows 端先用设备自身的 HID 描述符确认 OK 和方向上键的索引，再按[遥控搭子的 G9N9N 报告格式](https://github.com/zfdang/remote-buddy-windows/blob/v26-12-27.598/docs/g9n9n-buttons.md)解析带 ID 1 的 1、2 或 8 字节载荷。三个长度共用同一按键状态。8 字节载荷只接受单索引加七个零。无效索引和未写满的报告不能触发松手动作。
+
+[兼容读取](../apps/windows/crates/platform/src/input/google.rs)在收到同一蓝牙地址的 ATVV `00 02` 通知时查询已核验的 HID 接口。通知本身无法区分按键。按住时复查松手状态，失去响应时取消。收到同一报告 ID 的原生按下后，该连接改用 Raw Input。若 Windows 未投递按键报告且补读一直为空，客户端无法恢复键位。
+
+[语音适配器](../apps/windows/crates/platform/src/voice)在独立线程验证蓝牙设备、读取语音通知并解码，通过 WASAPI 共享模式写入用户选定的播放端。UI 只接收按键、状态和电量等事件。播放端按设备 ID 定位，旧配置中的 WinMM 名称仅在唯一匹配时生效。设备失效时停止输出，不切换到默认扬声器。
+
+第三方听写工具通过已有的虚拟声卡接收音频，Windows 包不含驱动。[端点检测](../apps/windows/crates/platform/src/voice/endpoints.rs)按设备容器配对 VB-CABLE 的播放端和录音端。[测试音回读](../apps/windows/crates/platform/src/voice/audio/probe.rs)仅打开配对明确的虚拟录音端。[微信输入法权限检查](../apps/windows/crates/platform/src/voice/permission.rs)只查询当前用户会话中 `wetype_server.exe` 的麦克风访问状态。
+
+微信点按同步独立于权限检查。[平台层](../apps/windows/crates/platform/src/voice/wechat.rs)在独立 MTA 线程查询配对录音端的 WASAPI 会话，核对当前登录会话、用户和微信输入法安装路径，识别 `wetype_update.exe` 或 `wetype_server.exe`。查询不打开音频流。[运行时](../apps/windows/crates/ui/src/runtime/tap_sync.rs)只过滤引擎标记的听写点按，成对保留或跳过按下与释放。空闲时不轮询，结束、取消或重连时丢弃未完成的查询。详见[实测与验收](windows-remote-microphone-comparison-2026-12-27.md#验收场景)。
 
 ## 构建与发布
 

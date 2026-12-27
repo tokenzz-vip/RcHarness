@@ -1,5 +1,4 @@
 //! Windows dashboard. OS events and synthetic output pass through Runtime.
-//! The gesture preview has its own isolated recognizer and never posts input.
 use gpui_kit::component::Sizable as _;
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, Div, ElementId, Entity, FocusHandle, FontWeight,
@@ -8,6 +7,7 @@ use gpui_kit::{
     component::{
         ActiveTheme, IconName, Theme, ThemeMode,
         button::{Button, ButtonVariants},
+        menu::PopupMenuItem,
     },
     div, img,
     prelude::*,
@@ -24,14 +24,78 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod charts;
+mod guide;
+use rcharness_core::setup::{Readiness, Setup, Step as GuideStep};
 mod connection;
+mod dashboard;
 mod feedback;
 mod library;
 mod mapping;
 mod preferences;
-mod preview;
+use dashboard::{page_bg, panel_bg, theme};
 mod runtime;
+mod shortcut;
+mod updates;
 use mapping::{Edit, action_choices};
+
+// SettingsStyle uses a separate one-point divider. GPUI includes it in the box.
+const SIDEBAR_WIDTH: f32 = 108. + 1.;
+const HEADER_HEIGHT: f32 = 76. + 1.;
+const PAGE_PADDING: f32 = 20.;
+const PANEL_INSET: f32 = 16.;
+const BODY_SIZE: f32 = 13.;
+const CAPTION_SIZE: f32 = 12.;
+
+// GPUI sets its own font size inside Button and PopupMenu. Style the visible
+// label directly so that changing control metrics doesn't change typography.
+trait ButtonText {
+    fn body_label(self, text: impl Into<SharedString>) -> Self;
+    fn action_label(self, text: impl Into<SharedString>) -> Self;
+    fn sized_label(self, text: impl Into<SharedString>, size: f32) -> Self;
+}
+
+fn control_label(text: SharedString, size: f32, weight: FontWeight) -> Div {
+    div()
+        .min_w(px(0.))
+        .whitespace_nowrap()
+        .text_ellipsis()
+        .text_size(px(size))
+        .font_weight(weight)
+        .child(text)
+}
+
+impl ButtonText for Button {
+    fn body_label(self, text: impl Into<SharedString>) -> Self {
+        self.sized_label(text, BODY_SIZE)
+    }
+
+    fn action_label(self, text: impl Into<SharedString>) -> Self {
+        let text = text.into();
+        self.accessibility_label(text.clone()).child(control_label(
+            text,
+            BODY_SIZE,
+            FontWeight::MEDIUM,
+        ))
+    }
+
+    fn sized_label(self, text: impl Into<SharedString>, size: f32) -> Self {
+        let text = text.into();
+        self.accessibility_label(text.clone())
+            .child(control_label(text, size, FontWeight::NORMAL))
+    }
+}
+
+fn menu_item(text: impl Into<SharedString>) -> PopupMenuItem {
+    let text = text.into();
+    PopupMenuItem::element(move |_, _| {
+        control_label(text.clone(), BODY_SIZE, FontWeight::NORMAL)
+            .flex_1()
+            .id("option-label")
+            .role(gpui_kit::Role::Label)
+            .aria_value(text.clone())
+    })
+}
 
 #[derive(Copy, Clone, PartialEq, Eq)]
 enum Page {
@@ -43,30 +107,23 @@ enum Page {
     Macros,
     Statistics,
     Settings,
-    Preview,
 }
-
-const PAGES: [(Page, &str, IconName); 9] = [
-    (Page::Mapping, "按键映射", IconName::LayoutDashboard),
-    (Page::Apps, "应用绑定", IconName::WindowRestore),
-    (Page::Profiles, "键位方案", IconName::GalleryVerticalEnd),
-    (Page::Connection, "连接与语音", IconName::Network),
-    (Page::Phrases, "常用语", IconName::BookOpen),
-    (Page::Macros, "组合动作", IconName::SquareTerminal),
-    (Page::Statistics, "使用统计", IconName::ChartPie),
-    (Page::Preview, "手势测试", IconName::Play),
-    (Page::Settings, "设置", IconName::Settings),
-];
 
 pub struct Dashboard {
     settings: Settings,
     path: PathBuf,
     page: Page,
     status: String,
+    expanded_status: Option<String>,
     runtime: Runtime,
+    guide: Option<Setup>,
+    trial: Option<Box<Settings>>,
+    audio_state: connection::AudioState,
     library: Library,
     undo: library::UndoHistory,
     edit: Option<Edit>,
+    diagram: Option<&'static str>,
+    tools: shortcut::Tools,
     pending: Option<Settings>,
     feedback: Option<feedback::Feedback>,
     backup_task: Option<Task<()>>,
@@ -74,11 +131,9 @@ pub struct Dashboard {
     confirm_clear: bool,
     confirm_reset: bool,
     show_filters: bool,
-    preview: Entity<preview::GesturePanel>,
     logo: Arc<Image>,
     remote_image: Arc<Image>,
-    devices: Vec<String>,
-    update_pending: bool,
+    updates: updates::Updater,
     focus: FocusHandle,
 }
 
@@ -105,37 +160,15 @@ fn artwork(remote: &Remote) -> Arc<Image> {
         "xiaomi-rc001" => png!("xiaomi-rc001"),
         "xiaomi-rc003-ms" => png!("xiaomi-remote"),
         "google-g9n9n" => png!("google-g9n9n"),
-        "g10s-pro-bt" => png!("g10s-pro-bt"),
         _ => unreachable!("unregistered remote"),
     };
     Arc::new(Image::from_bytes(ImageFormat::Png, data.to_vec()))
 }
 
-fn theme(settings: &Settings, cx: &mut App) {
-    match settings.theme.as_str() {
-        "light" => Theme::change(ThemeMode::Light, None, cx),
-        "dark" => Theme::change(ThemeMode::Dark, None, cx),
-        _ => Theme::sync_system_appearance(None, cx),
-    }
-    let palette = match settings.accent {
-        Accent::Graphite => return,
-        Accent::Cobalt => (0x215bd4, 0x184bb8, 0x133fa2),
-        Accent::Teal => (0x04766e, 0x03665f, 0x02564e),
-        Accent::Iris => (0x6946c4, 0x5c3bb4, 0x4e309b),
-    };
-    Theme::update(cx, |theme| {
-        theme.primary = rgb(palette.0).into();
-        theme.primary_hover = rgb(palette.1).into();
-        theme.primary_active = rgb(palette.2).into();
-        theme.primary_foreground = rgb(0xffffff).into();
-        theme.ring = theme.primary;
-    });
-}
-
 impl Dashboard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = path();
-        let (settings, status) = if path.exists() {
+        let (mut settings, status) = if path.exists() {
             match Settings::load(&path) {
                 Ok(s) => (s, String::new()),
                 Err(e) => match Settings::restore(&path) {
@@ -149,8 +182,28 @@ impl Dashboard {
         } else {
             (Settings::default(), String::new())
         };
+        // An unfinished first run must wait for a deliberate mapping toggle.
+        if !settings.setup_done {
+            settings.mapping_enabled = false;
+        }
         theme(&settings, cx);
-        let runtime = Runtime::new(&settings);
+        let guide = (!settings.setup_done).then(|| guide::resume(&path));
+        let runtime = Runtime::new(&settings, guide.as_ref());
+        cx.observe_window_activation(window, |this, w, cx| {
+            if w.is_window_active() {
+                if this.guide.is_some()
+                    || matches!(this.page, Page::Connection | Page::Settings)
+                    || this.page == Page::Mapping && this.edit.is_some()
+                {
+                    this.refresh_outputs(cx);
+                    cx.notify();
+                }
+            } else if this.tools.recording().is_some() {
+                this.tools.stop();
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_appearance(window, |this, _, cx| {
             if this.settings.theme == "system" {
                 theme(&this.settings, cx)
@@ -159,7 +212,15 @@ impl Dashboard {
         .detach();
         if cfg!(windows) {
             if runtime.tray.is_some() {
-                window.on_window_should_close(cx, |window, _| {
+                let owner = cx.weak_entity();
+                window.on_window_should_close(cx, move |window, cx| {
+                    let _ = owner.update(cx, |this, cx| {
+                        if this.guide.is_some() {
+                            this.pause_guide(window, cx);
+                        } else if this.page == Page::Mapping {
+                            this.close_mapping(cx);
+                        }
+                    });
                     window.minimize_window();
                     false
                 });
@@ -188,7 +249,7 @@ impl Dashboard {
         })
         .detach();
         cx.on_release(|this, _| this.shutdown()).detach();
-        Self {
+        let mut dashboard = Self {
             page: if settings.setup_done {
                 Page::Mapping
             } else {
@@ -199,25 +260,31 @@ impl Dashboard {
                 include_bytes!("../../../../../assets/brand/rcharness-icon-v2.png").to_vec(),
             )),
             remote_image: artwork(settings.remote()),
-            devices: platform::voice::devices(),
             focus: cx.focus_handle(),
             settings,
+            updates: updates::Updater::load(&path),
             path,
             status,
+            expanded_status: None,
             runtime,
+            guide,
+            trial: None,
+            audio_state: Default::default(),
             edit: None,
+            diagram: None,
+            tools: Default::default(),
             pending: None,
             feedback: None,
             backup_task: None,
-            period: None,
+            period: Some(7),
             confirm_clear: false,
             confirm_reset: false,
             show_filters: false,
-            update_pending: false,
             library: Library::new(window, cx),
             undo: Default::default(),
-            preview: cx.new(|cx| preview::GesturePanel::new(window, cx)),
-        }
+        };
+        dashboard.refresh_outputs(cx);
+        dashboard
     }
 
     fn program_button(&self, i: usize, app: &AppBinding, cx: &Context<Self>) -> Button {
@@ -235,7 +302,7 @@ impl Dashboard {
         Button::new(("program", i))
             .small()
             .ghost()
-            .label(label)
+            .body_label(label)
             .tooltip(tooltip)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if existing.is_some() {
@@ -268,81 +335,40 @@ impl Dashboard {
             }))
     }
 
-    fn appearance(&self, cx: &Context<Self>) -> Div {
-        let accents = [
-            ("经典灰", Accent::Graphite),
-            ("钴蓝", Accent::Cobalt),
-            ("湖蓝绿", Accent::Teal),
-            ("鸢尾紫", Accent::Iris),
-        ];
-        let label = accents
-            .iter()
-            .find(|a| a.1 == self.settings.accent)
-            .unwrap()
-            .0;
-        column()
-            .child(
-                row()
-                    .justify_between()
-                    .child("颜色模式")
-                    .child(library::picker(
-                        "accent",
-                        label,
-                        accents
-                            .into_iter()
-                            .map(|(name, a)| (name.to_owned(), a))
-                            .collect(),
-                        cx,
-                        |this, color, _, cx| {
-                            this.settings.accent = color;
-                            this.save(cx);
-                        },
-                    )),
-            )
-            .child(
-                row().justify_between().child("显示键位方案前缀").child(
-                    Button::new("prefix")
-                        .small()
-                        .label(if self.settings.show_prefix {
-                            "已开启"
-                        } else {
-                            "已关闭"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings.show_prefix = !this.settings.show_prefix;
-                            this.save(cx);
-                        })),
-                ),
-            )
-            .child(
-                row().justify_between().child("手动启动时打开主面板").child(
-                    Button::new("hidden")
-                        .small()
-                        .label(if self.settings.start_hidden {
-                            "已关闭"
-                        } else {
-                            "已开启"
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.settings.start_hidden = !this.settings.start_hidden;
-                            this.save(cx);
-                        })),
-                ),
-            )
+    fn feedback_busy(&mut self, cx: &mut Context<Self>) -> bool {
+        if self
+            .feedback
+            .as_ref()
+            .is_some_and(feedback::Feedback::is_submitting)
+        {
+            self.status = "正在提交反馈，请稍候".into();
+            cx.notify();
+            return true;
+        }
+        false
     }
 
     fn navigate(&mut self, page: Page, window: &mut Window, cx: &mut Context<Self>) {
+        if self.feedback_busy(cx) {
+            return;
+        }
         self.page = page;
+        self.expanded_status = None;
         self.show_filters = false;
         self.library = Library::new(window, cx);
         self.edit = None;
+        self.diagram = None;
+        self.tools = Default::default();
         self.confirm_clear = false;
         self.confirm_reset = false;
         self.pending = None;
         self.feedback = None;
         self.backup_task = None;
-        if page == Page::Connection {
-            self.devices = platform::voice::devices();
+        if page == Page::Apps {
+            self.runtime.running = self.running_apps();
+        }
+        if matches!(page, Page::Connection | Page::Settings) {
+            self.refresh_outputs(cx);
         }
         self.focus.focus(window, cx);
         cx.notify();
@@ -365,90 +391,44 @@ impl Dashboard {
         cx.notify();
     }
 
-    fn replace_settings(
-        &mut self,
-        mut next: Settings,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
+    fn replace_settings(&mut self, preview: Settings, window: &mut Window, cx: &mut Context<Self>) {
         self.cancel();
-        next.mapping_enabled = false;
-        for r in next.remotes.values_mut() {
-            r.remote_mic = false;
-        }
-        if let Err(e) = self
-            .settings
-            .save_export(&self.path.with_extension("before-import.json"))
-            .and_then(|_| next.save(&self.path))
-        {
-            self.status = format!("替换失败 · {e}");
-        } else {
-            self.settings = next;
-            self.runtime.front.clear();
-            self.undo = Default::default();
-            self.remote_image = artwork(self.settings.remote());
-            self.runtime.reconnect(&self.settings);
-            theme(&self.settings, cx);
-            self.navigate(Page::Settings, window, cx);
-            self.status = "配置已替换，请确认按键与音频设置后再开启映射。".into();
+        match self.settings.commit_import(&self.path, &preview) {
+            Err(e) => {
+                self.pending = Some(preview);
+                self.status = format!("替换失败 · {e}");
+            }
+            Ok(next) => {
+                self.settings = next;
+                self.runtime.front.clear();
+                self.undo = Default::default();
+                self.remote_image = artwork(self.settings.remote());
+                self.runtime.reconnect(&self.settings, self.guide.as_ref());
+                theme(&self.settings, cx);
+                self.navigate(Page::Settings, window, cx);
+                self.status = "配置已替换，请确认按键与音频设置后再开启映射。".into();
+            }
         }
         cx.notify();
     }
 
-    fn remote_picker(&self, cx: &Context<Self>) -> AnyElement {
-        library::picker(
-            "remote",
-            self.settings.remote().short_name.clone(),
-            remotes()
-                .iter()
-                .map(|r| (r.short_name.clone(), r.id.clone()))
-                .collect(),
-            cx,
-            |this, id, w, cx| {
-                if id == this.settings.selected_remote {
-                    return;
-                }
-                this.cancel();
-                this.settings.selected_remote = id;
-                if !this.runtime.front.is_empty() {
-                    this.settings.activate_app(&this.runtime.front);
-                }
-                this.remote_image = artwork(this.settings.remote());
-                this.runtime.reconnect(&this.settings);
-                this.navigate(this.page, w, cx);
-                this.save(cx);
-            },
-        )
-    }
-
-    fn check_updates(&mut self, cx: &mut Context<Self>) {
-        if self.update_pending {
+    fn select_remote(&mut self, id: String, w: &mut Window, cx: &mut Context<Self>) {
+        if id == self.settings.selected_remote || self.feedback_busy(cx) {
             return;
         }
-        self.status = "正在检查 Windows 预览版…".into();
-        self.update_pending = true;
-        cx.notify();
-        let task = cx
-            .background_executor()
-            .spawn(async { platform::updates::check() });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.update_pending = false;
-                this.status = match result {
-                    Ok(Some(tag)) => {
-                        cx.open_url(&format!(
-                            "https://github.com/tokenzz-vip/RcHarness/releases/tag/{tag}"
-                        ));
-                        format!("发现 {tag}，已打开下载页")
-                    }
-                    Ok(None) => "当前已是最新 Windows 预览版".into(),
-                    Err(e) => format!("检查更新失败 · {e}"),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
+        self.cancel();
+        self.settings.selected_remote = id;
+        if !self.runtime.front.is_empty() {
+            self.settings.activate_app(&self.runtime.front);
+        }
+        self.remote_image = artwork(self.settings.remote());
+        if let Some(g) = &mut self.guide {
+            g.input_lost();
+            self.save_bookmark();
+        }
+        self.runtime.reconnect(&self.settings, self.guide.as_ref());
+        self.navigate(self.page, w, cx);
+        self.save(cx);
     }
 }
 
@@ -458,168 +438,42 @@ fn row() -> Div {
 fn column() -> Div {
     div().flex().flex_col().gap_3().w_full().flex_shrink_0()
 }
+fn panel(cx: &App) -> Div {
+    column()
+        .gap(px(16.))
+        .rounded(px(10.))
+        .border_1()
+        .border_color(cx.theme().border)
+        .bg(panel_bg(cx))
+        // SettingsPanel draws its stroke inside the 16 pt padding.
+        .p(px(PANEL_INSET - 1.))
+        .text_size(px(BODY_SIZE))
+        .line_height(px(16.))
+}
+
 fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
     div()
-        .text_sm()
+        .text_size(px(CAPTION_SIZE))
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
 }
 
-impl Render for Dashboard {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let page = match self.page {
-            Page::Apps | Page::Profiles | Page::Phrases | Page::Macros => {
-                self.library_page(window, cx)
-            }
-            Page::Mapping => self.mapping(cx),
-            Page::Connection => self.connection(cx),
-            Page::Settings => self.preferences(window, cx),
-            Page::Statistics => self.statistics(cx),
-            Page::Preview => div()
-                .w_full()
-                .h(px(442.))
-                .child(self.preview.clone())
-                .into_any_element(),
-        };
-        let t = cx.theme();
-        let all = PAGES.into_iter().enumerate().map(|(i, (id, name, icon))| {
-            let label = if id == Page::Connection && !self.settings.remote().has_voice() {
-                "连接与按键"
-            } else {
-                name
-            };
-            row()
-                .id(("nav", i))
-                .h_10()
-                .px_3()
-                .rounded_lg()
-                .cursor_pointer()
-                .gap_3()
-                .hover(|s| s.bg(t.muted))
-                .when(self.page == id, |s| {
-                    s.bg(t.primary.opacity(0.11))
-                        .shadow_sm()
-                        .font_weight(FontWeight::SEMIBOLD)
-                })
-                .on_click(cx.listener(move |this, _, w, cx| this.navigate(id, w, cx)))
-                .child(icon)
-                .child(label)
-                .test_support()
-        });
-        let enabled = self.settings.mapping_enabled && self.settings.setup_done;
-        let side = div()
-            .w(px(186.))
-            .flex_shrink_0()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .p_3()
-            .bg(t.muted.opacity(0.62))
-            .border_r_1()
-            .border_color(t.border)
-            .child(
-                row()
-                    .px_2()
-                    .h_16()
-                    .gap_2()
-                    .child(img(self.logo.clone()).size_9())
-                    .child(
-                        div()
-                            .text_lg()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("RcHarness"),
-                    ),
-            )
-            .children(all)
-            .child(div().flex_1())
-            .child(
-                Button::new("quit")
-                    .ghost()
-                    .label("退出 RcHarness")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.shutdown();
-                        cx.quit();
-                    })),
-            );
-        let top = row()
-            .flex_shrink_0()
-            .h(px(60.))
-            .border_b_1()
-            .border_color(t.border)
-            .px_6()
-            .child(div().size_2().rounded_full().bg(if self.runtime.connected {
-                rgb(0x18a971)
-            } else {
-                rgb(0xc68a34)
-            }))
-            .child(
-                caption(self.runtime.input_status.clone(), cx)
-                    .max_w(px(258.))
-                    .truncate(),
-            )
-            .when_some(self.runtime.battery, |el, v| {
-                el.child(caption(format!("· 电量 {v}%"), cx))
-            })
-            .child(div().flex_1())
-            .child(
-                Button::new("mapping-state")
-                    .small()
-                    .when(enabled, |b| b.primary())
-                    .label(if enabled { "映射中" } else { "启用映射" })
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        if this.settings.setup_done {
-                            this.toggle_mapping(cx);
-                        } else {
-                            this.navigate(Page::Connection, w, cx);
-                        }
-                    })),
-            )
-            .child(self.remote_picker(cx));
-        let status = if self.status.is_empty() {
-            if cfg!(windows) {
-                "就绪"
-            } else {
-                "本机预览 · 系统输入仅在 Windows 上可用"
-            }
-        } else {
-            &self.status
-        };
-        let footer = row()
-            .h_10()
-            .flex_shrink_0()
-            .px_6()
-            .border_t_1()
-            .border_color(t.border)
-            .child(caption(status.to_owned(), cx).flex_1().truncate())
-            .when(self.runtime.engine.mouse_mode(), |el| el.child("鼠标模式"))
-            .when(self.runtime.engine.voice_active(), |el| {
-                el.child(IconName::Mic).child("语音输入中")
-            });
-        div()
-            .size_full()
-            .track_focus(&self.focus)
-            .flex()
-            .bg(t.background)
-            .text_color(t.foreground)
-            .capture_key_down(cx.listener(|this, event, w, cx| this.record_key(event, w, cx)))
-            .child(side)
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.))
-                    .flex()
-                    .flex_col()
-                    .child(top)
-                    .child(
-                        div()
-                            .id(("panel", self.page as usize))
-                            .flex_1()
-                            .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .p_6()
-                            .child(page),
-                    )
-                    .child(footer),
-            )
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn control_text_overrides_the_inherited_button_style() {
+        for (size, expected, weight) in [
+            (BODY_SIZE, 13., FontWeight::NORMAL),
+            (BODY_SIZE, 13., FontWeight::MEDIUM),
+            (CAPTION_SIZE, 12., FontWeight::NORMAL),
+            (11., 11., FontWeight::NORMAL),
+        ] {
+            let mut label = control_label("设置".into(), size, weight);
+            let text = label.text_style();
+            assert_eq!(text.font_size, Some(px(expected).into()));
+            assert_eq!(text.font_weight, Some(weight));
+        }
     }
 }

@@ -230,3 +230,90 @@ fn restoring_a_deleted_profile_respects_a_later_selection_of_a_new_default() {
     undo.undo(&mut s, "", |_| Ok(())).unwrap();
     assert_eq!(s.current().active_profile, new_default);
 }
+
+#[test]
+fn deletion_traces_both_phrase_contents_nested_callers_and_inactive_mappings() {
+    let mut s = example();
+    let phrase = s.phrases[0].id.clone();
+    let target = Action::Phrase(phrase.clone());
+    s.phrase_pad.clear();
+    for key in &PAD_KEYS[0..2] {
+        s.phrase_pad.insert((*key).into(), phrase.clone());
+    }
+    let leaf = s.macros.last_mut().unwrap();
+    leaf.steps[0].action = Action::PhraseEnglish(phrase.clone());
+    let call = Action::Macro(leaf.id.clone());
+    s.macros.push(Macro {
+        id: "parent".into(),
+        name: "外层".into(),
+        tags: vec![],
+        steps: vec![
+            Step {
+                action: call.clone(),
+                delay_ms: 0
+            };
+            2
+        ],
+    });
+    let remote = remotes().last().unwrap();
+    let config = s.remotes.get_mut(&remote.id).unwrap();
+    config.globals.get_mut("home").unwrap().long = Action::Macro("parent".into());
+    let hidden = config
+        .profiles
+        .last_mut()
+        .unwrap()
+        .bindings
+        .get_mut("home")
+        .unwrap();
+    hidden.single = target.clone();
+    hidden.double = call.clone();
+    s.validate().unwrap();
+    let impact = s.library_impact(&target);
+    assert!(impact.requires_unbinding());
+    assert_eq!(impact.slots, &PAD_KEYS[0..2]);
+    assert_eq!(
+        impact
+            .macros
+            .iter()
+            .map(|m| (m.item.id.as_str(), m.direct))
+            .collect::<Vec<_>>(),
+        [("test", true), ("parent", false)]
+    );
+    assert_eq!(impact.mappings.len(), 2);
+    assert_eq!(impact.mappings[0].remote, remote.short_name);
+    assert_eq!(impact.mappings[0].profile, None);
+    assert_eq!(
+        impact.mappings[0].gestures,
+        [None, None, Some(Reference::Indirect)]
+    );
+    assert!(impact.mappings[1].profile.is_some());
+    assert_eq!(impact.mappings[1].key, "home");
+    assert_eq!(
+        impact.mappings[1].gestures,
+        [Some(Reference::Direct), Some(Reference::Indirect), None]
+    );
+    assert_eq!(s.library_impact(&call).macros.len(), 1);
+    let before = s.clone();
+    let mut undo = UndoHistory::default();
+    assert!(
+        undo.delete(&mut s, LibraryItem::Phrase(0), "", |_| panic!())
+            .is_err()
+    );
+    assert_eq!(s, before);
+    assert!(undo.last_name().is_none());
+}
+
+#[test]
+fn renamed_and_unbound_builtin_profile_is_still_protected() {
+    let mut s = example();
+    s.apps[0].profiles.remove(&s.selected_remote);
+    s.current_mut().profiles[1].name = "已改名".into();
+    assert!(s.current().profiles[1].is_builtin());
+    let before = s.clone();
+    let mut undo = UndoHistory::default();
+    assert!(
+        undo.delete(&mut s, LibraryItem::Profile(1), "", |_| panic!())
+            .is_err()
+    );
+    assert_eq!(s, before);
+}

@@ -1,0 +1,323 @@
+//! Keyboard geometry and selection are independent of the field being edited.
+use super::valid_shortcut;
+
+pub(super) const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Win"];
+// Keep the rows and key widths in sync with StandardShortcutKeyboard on macOS.
+pub(super) const MAIN: &[&str] = &[
+    "Esc F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12",
+    "` 1 2 3 4 5 6 7 8 9 0 - = Backspace",
+    "Tab Q W E R T Y U I O P [ ] \\",
+    "CapsLock A S D F G H J K L ; ' Enter",
+    "Z X C V B N M , . / Space",
+];
+pub(super) const NAVIGATION: &[&str] =
+    &["Help Home PageUp Delete End PageDown", "Left Up Down Right"];
+pub(super) const EXTENDED: &[&str] = &["F13 F14 F15 F16 F17 F18 F19 F20"];
+pub(super) const KEYPAD: &[&str] = &[
+    "NumClear NumEquals NumDivide NumMultiply",
+    "Num7 Num8 Num9 NumSubtract",
+    "Num4 Num5 Num6 NumAdd",
+    "Num1 Num2 Num3 NumEnter",
+    "Num0 NumDecimal",
+];
+pub(super) const SINGLE: &str = "LWin RWin LAlt RAlt LShift RShift LCtrl RCtrl SingleFn";
+
+pub(super) fn printable() -> impl Iterator<Item = &'static str> {
+    MAIN.iter()
+        .flat_map(|row| row.split_whitespace())
+        .filter(|token| token.len() == 1)
+}
+
+pub(super) fn width(token: &str) -> f32 {
+    match token {
+        "Esc" => 44.,
+        "Backspace" => 54.,
+        "Tab" => 53.,
+        "CapsLock" => 60.,
+        "Enter" => 62.,
+        "Space" => 162.,
+        "Help" => 42.,
+        "Home" => 46.,
+        "PageUp" => 53.,
+        "End" => 36.,
+        "PageDown" => 65.,
+        "NumClear" | "NumMultiply" | "Num7" | "Num4" | "Num1" | "NumSubtract" | "NumAdd"
+        | "NumEnter" => 42.,
+        "Num0" => 75.,
+        _ if MODIFIERS.contains(&token) || token == "Fn" => 88.,
+        _ if single(token) => 52.,
+        _ => 30.,
+    }
+}
+
+pub(super) fn title(token: &str) -> &str {
+    match token {
+        "Backspace" => "⌫",
+        "CapsLock" => "Caps Lock",
+        "Enter" => "Return",
+        "Delete" => "⌦",
+        "PageUp" => "Page Up",
+        "PageDown" => "Page Down",
+        "Left" => "←",
+        "Up" => "↑",
+        "Down" => "↓",
+        "Right" => "→",
+        "NumClear" => "Clear",
+        "NumEquals" => "=",
+        "NumDivide" => "/",
+        "NumMultiply" => "×",
+        "NumSubtract" => "-",
+        "NumAdd" => "+",
+        "NumEnter" => "Enter",
+        "NumDecimal" => ".",
+        "SingleFn" => "Fn",
+        "LWin" => "左 Win",
+        "RWin" => "右 Win",
+        "LAlt" => "左 Alt",
+        "RAlt" => "右 Alt",
+        "LShift" => "左 Shift",
+        "RShift" => "右 Shift",
+        "LCtrl" => "左 Ctrl",
+        "RCtrl" => "右 Ctrl",
+        _ => token.strip_prefix("Num").unwrap_or(token),
+    }
+}
+
+pub(super) fn name(token: &str, label: &str) -> String {
+    match token {
+        "Esc" => "Escape".into(),
+        "Backspace" => "Backspace".into(),
+        "Delete" => "Forward Delete".into(),
+        "Left" => "左方向键".into(),
+        "Up" => "上方向键".into(),
+        "Down" => "下方向键".into(),
+        "Right" => "右方向键".into(),
+        "Fn" | "SingleFn" => "Windows 不支持模拟 Fn 键".into(),
+        _ if token.starts_with("Num") => format!("数字键盘 {label}"),
+        _ if single(token) => label.replace(' ', "侧 "),
+        _ => label.to_owned(),
+    }
+}
+
+fn single(token: &str) -> bool {
+    SINGLE
+        .split_whitespace()
+        .any(|key| key.eq_ignore_ascii_case(token))
+}
+
+fn canonical(key: &str) -> &str {
+    match key.to_ascii_lowercase().as_str() {
+        "control" => "Ctrl",
+        "meta" | "windows" => "Win",
+        "escape" => "Esc",
+        "return" => "Enter",
+        "del" => "Delete",
+        _ => MODIFIERS
+            .into_iter()
+            .chain(
+                MAIN.iter()
+                    .chain(NAVIGATION)
+                    .chain(EXTENDED)
+                    .chain(KEYPAD)
+                    .copied()
+                    .chain([SINGLE])
+                    .flat_map(str::split_whitespace),
+            )
+            .find(|k| k.eq_ignore_ascii_case(key))
+            .unwrap_or(key),
+    }
+}
+
+pub(super) fn preview(value: &str, layout: &super::keyboard_layout::Keycaps) -> String {
+    value
+        .split('+')
+        .map(str::trim)
+        .map(canonical)
+        .map(|token| {
+            if let Some((_, label)) = layout
+                .values()
+                .find(|(key, _)| key.eq_ignore_ascii_case(token))
+            {
+                return label.clone();
+            }
+            if token.starts_with("Num") || single(token) {
+                return name(token, title(token));
+            }
+            title(token).to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join("+")
+}
+
+#[derive(Default)]
+pub(super) struct Selection {
+    original: Option<String>,
+    modifiers: [bool; MODIFIERS.len()],
+    main: Option<String>,
+}
+
+impl Selection {
+    pub(super) fn new(value: &str) -> Self {
+        let mut draft = Self::default();
+        if valid_shortcut(value) {
+            draft.original = Some(value.to_owned());
+            for token in value.split('+').map(str::trim).map(canonical) {
+                if let Some(i) = MODIFIERS.iter().position(|m| m.eq_ignore_ascii_case(token)) {
+                    draft.modifiers[i] = true;
+                } else {
+                    draft.main = Some(token.to_owned());
+                }
+            }
+            // A legacy modifier-only binding has no main key to edit.
+            if draft.main.is_none() {
+                draft.modifiers.fill(false);
+            }
+        }
+        draft
+    }
+
+    pub(super) fn selected(&self, token: &str) -> bool {
+        if let Some(i) = MODIFIERS.iter().position(|&m| m == token) {
+            self.modifiers[i]
+        } else {
+            self.main
+                .as_ref()
+                .is_some_and(|key| key.eq_ignore_ascii_case(token))
+        }
+    }
+
+    pub(super) fn choose(&mut self, token: &str) {
+        if let Some(i) = MODIFIERS.iter().position(|&m| m == token) {
+            if self.main.as_deref().is_some_and(single) {
+                self.main = None;
+            }
+            self.modifiers[i] = !self.modifiers[i];
+        } else {
+            if self.selected(token) {
+                return;
+            }
+            if single(token) {
+                self.modifiers.fill(false);
+            }
+            self.main = Some(token.to_owned());
+        }
+        self.original = None;
+    }
+
+    // Preserve even legacy modifier-only chords until the user changes a key.
+    // New chords need a main key, or one explicit left/right modifier.
+    pub(super) fn shortcut(&self) -> Option<String> {
+        if let Some(original) = &self.original {
+            return Some(original.clone());
+        }
+        let main = self.main.as_deref()?;
+        let mut keys = MODIFIERS
+            .into_iter()
+            .zip(self.modifiers)
+            .filter_map(|(key, active)| active.then_some(key))
+            .collect::<Vec<_>>();
+        keys.push(main);
+        Some(keys.join("+"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reselecting_the_main_key_preserves_the_original_until_an_edit() {
+        let original = "control + Meta + escape";
+        let mut draft = Selection::new(original);
+        assert!(draft.selected("Ctrl") && draft.selected("Win") && draft.selected("Esc"));
+        draft.choose("Esc");
+        assert_eq!(draft.shortcut().as_deref(), Some(original));
+        draft.choose("F20");
+        assert_eq!(draft.shortcut().as_deref(), Some("Ctrl+Win+F20"));
+        draft.choose("Ctrl");
+        assert_eq!(draft.shortcut().as_deref(), Some("Win+F20"));
+        for existing in [
+            "Ctrl+Alt",
+            "Ctrl+F24",
+            "Insert",
+            "BrowserBack",
+            "Alt+return",
+            "RShift",
+            "NumEnter",
+        ] {
+            assert_eq!(
+                Selection::new(existing).shortcut().as_deref(),
+                Some(existing)
+            );
+        }
+    }
+
+    #[test]
+    fn standalone_keys_clear_chords_and_cannot_be_combined() {
+        let mut draft = Selection::new("Ctrl+");
+        assert_eq!(draft.shortcut(), None);
+        draft.choose("Alt");
+        assert_eq!(draft.shortcut(), None);
+        draft.choose("Num1");
+        assert_eq!(draft.shortcut().as_deref(), Some("Alt+Num1"));
+        assert!(!draft.selected("1"));
+        draft.choose("RCtrl");
+        assert_eq!(draft.shortcut().as_deref(), Some("RCtrl"));
+        assert!(!draft.selected("Alt") && !draft.selected("Ctrl"));
+        draft.choose("Shift");
+        assert!(!draft.selected("RCtrl"));
+        assert_eq!(draft.shortcut(), None);
+        draft.choose("K");
+        assert_eq!(draft.shortcut().as_deref(), Some("Shift+K"));
+    }
+
+    #[test]
+    fn legacy_modifier_chords_stay_intact_until_the_first_choice() {
+        let mut draft = Selection::new("Ctrl+Alt");
+        assert!(!draft.selected("Ctrl") && !draft.selected("Alt"));
+        assert_eq!(draft.shortcut().as_deref(), Some("Ctrl+Alt"));
+        draft.choose("K");
+        assert_eq!(draft.shortcut().as_deref(), Some("K"));
+    }
+
+    #[test]
+    fn preview_uses_the_keycaps_and_distinguishes_keypad_tokens() {
+        let layout = [("Y", ("Z", "Ž".to_owned()))].into();
+        assert_eq!(preview("ctrl+LEFT", &layout), "Ctrl+←");
+        assert_eq!(preview("ALT+BACKSPACE", &layout), "Alt+⌫");
+        assert_eq!(preview("control+z", &layout), "Ctrl+Ž");
+        assert_eq!(preview("1", &layout), "1");
+        assert_eq!(preview("num1", &layout), "数字键盘 1");
+        assert_eq!(preview("rshift", &layout), "右侧 Shift");
+    }
+
+    #[test]
+    fn rows_fit_without_wrapping_and_each_key_can_be_saved() {
+        let mut tokens = std::collections::BTreeSet::new();
+        for (rows, limit) in [
+            (MAIN, 506.),
+            (NAVIGATION, 329.),
+            (EXTENDED, 329.),
+            (KEYPAD, 153.),
+            (&[SINGLE][..], 506.),
+        ] {
+            for row in rows {
+                let mut total = -3.;
+                for key in row.split_whitespace() {
+                    total += width(key) + 3.;
+                    if key == "SingleFn" {
+                        continue;
+                    }
+                    assert!(tokens.insert(key), "{key}");
+                    let mut draft = Selection::default();
+                    draft.choose("Ctrl");
+                    draft.choose(key);
+                    assert!(valid_shortcut(&draft.shortcut().unwrap()), "{key}");
+                }
+                assert!(total <= limit, "{row}: {total}");
+            }
+        }
+        assert_eq!(printable().count(), 47);
+        assert_eq!(tokens.len(), 109);
+    }
+}

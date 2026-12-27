@@ -40,10 +40,7 @@ fn every_remote_has_six_distinct_profiles_with_tagged_desktop_shortcuts() {
             );
             for (key, binding) in &s.profile().bindings {
                 assert_ne!(key, "options");
-                if remote.single_only(key) {
-                    assert_eq!(binding.double, Action::Disabled);
-                    assert_eq!(binding.long, Action::Disabled);
-                }
+                assert!(remote.supports(key));
                 for action in [&binding.single, &binding.double, &binding.long] {
                     if let Action::Macro(id) = action {
                         let item = s.macros.iter().find(|item| &item.id == id).unwrap();

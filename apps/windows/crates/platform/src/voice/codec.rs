@@ -81,6 +81,7 @@ struct NativePress {
 pub struct Capture {
     google: bool,
     toggle: bool,
+    host_tap: bool,
     audio: bool,
     frame: usize,
     decoder: Decoder,
@@ -90,6 +91,7 @@ pub struct Capture {
     pressed_at: Option<u64>,
     native: Option<NativePress>,
     last_search: Option<u64>,
+    last_hid: Option<u64>,
     last_native: Option<u64>,
     session: Option<u8>,
     opened: Option<u64>,
@@ -107,6 +109,7 @@ impl Capture {
             google,
             audio,
             toggle: google && audio && toggle,
+            host_tap: google && !audio && toggle,
             ..Self::default()
         }
     }
@@ -146,7 +149,7 @@ impl Capture {
         Signal::Write([0x0c, 0])
     }
 
-    pub fn open(&mut self, now: u64) -> Result<Vec<Signal>, &'static str> {
+    pub fn open(&mut self, now: u64, hid_tap: bool) -> Result<Vec<Signal>, &'static str> {
         if !self.ready() {
             return Err("语音设备尚未完成协商");
         }
@@ -162,6 +165,7 @@ impl Capture {
         }
         self.closing_until = None;
         self.opened = Some(now);
+        self.last_hid = (self.toggle && hid_tap).then_some(now);
         self.last_pcm = now;
         if self.session.is_some() {
             // The native stream is already delivering frames. Opening again
@@ -221,6 +225,7 @@ impl Capture {
     fn reset(&mut self) {
         self.session = None;
         self.opened = None;
+        self.last_hid = None;
         self.native = None;
         self.early = None;
         self.first_frame_due = None;
@@ -245,15 +250,22 @@ impl Capture {
         vec![Signal::Button(true)]
     }
 
+    fn recent_hid(&self, now: u64) -> bool {
+        self.last_hid.is_some_and(|t| now.saturating_sub(t) < 250)
+    }
+
     fn start(&mut self, now: u64, reason: u8, id: u8) -> Result<Vec<Signal>, &'static str> {
         if self.session == Some(id) && !(self.toggle && reason == 3 && self.native.is_none()) {
             return Ok(vec![]);
         }
-        let same_search = self
-            .last_search
-            .is_some_and(|t| now.saturating_sub(t) < 250);
+        // The UI may already have accepted the HID fallback. A late native
+        // START belongs to that click even if MIC_OPEN was acknowledged.
+        let same_click = self.recent_hid(now)
+            || self
+                .last_search
+                .is_some_and(|t| now.saturating_sub(t) < 250);
         let stopping = self.toggle
-            && !same_search
+            && !same_click
             && self.opened.is_some()
             && (self.session.is_some() || self.first_frame_due.is_some());
         if reason == 0
@@ -289,7 +301,7 @@ impl Capture {
             });
             self.last_native = Some(now);
             self.first_frame_due = None;
-            if same_search {
+            if same_click {
                 return Ok(vec![]);
             }
         }
@@ -335,6 +347,17 @@ impl Capture {
         if !self.ready() {
             return Ok(vec![]);
         }
+        // With a host microphone there is no audio session to provide a
+        // matching STOP. Only native button STARTs represent clicks.
+        if self.host_tap {
+            if matches!(data, [4, 3, 2, _, ..])
+                && self.last_native.is_none_or(|t| now.saturating_sub(t) >= 50)
+            {
+                self.last_native = Some(now);
+                return Ok(vec![Signal::Button(true), Signal::Button(false)]);
+            }
+            return Ok(vec![]);
+        }
         match data {
             [8, ..] if self.drain.is_some() => Ok(vec![]),
             [4, _, 2, id, ..] if self.drain.is_some() => {
@@ -349,6 +372,7 @@ impl Capture {
             }
             [8, ..] => {
                 if self.native.is_some()
+                    || self.recent_hid(now)
                     || self
                         .last_native
                         .is_some_and(|t| now.saturating_sub(t) < 250)
@@ -460,12 +484,141 @@ mod tests {
         capture
     }
 
+    // GoogleVoiceTapTests uses two native STARTs without an intervening STOP
+    // when the dictation tool is using the computer's own microphone.
+    #[test]
+    fn host_microphone_taps_pair_both_shortcuts_without_remote_audio_or_stop() {
+        use rcharness_core::{
+            engine::{Effect, Engine, TapEdge},
+            gestures::Input,
+            model::Settings,
+        };
+        let mut settings = Settings {
+            selected_remote: "google-g9n9n".into(),
+            ..Settings::default()
+        };
+        let mut engine = Engine::default();
+        let mut c = Capture::new(true, false, true);
+        assert_eq!(c.capabilities(), [10, 1, 0, 0, 2, 2]);
+        c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+        let mut keys = vec![];
+        for (now, session) in [(0, 1), (300, 2)] {
+            let edges = c.control(now, &[4, 3, 2, session]).unwrap();
+            assert_eq!(edges, [Button(true), Button(false)]);
+            let mut effects = vec![];
+            for edge in edges {
+                let input = if edge == Button(true) {
+                    Input::Down
+                } else {
+                    Input::Up
+                };
+                effects.extend(engine.handle(&mut settings, now, "options", input));
+            }
+            assert_eq!(engine.voice_active(), session == 1);
+            for packet in [&[4, 3, 2, session][..], &[8], &[4, 0, 2, session], &[12, 1]] {
+                assert!(c.control(now + 20, packet).unwrap().is_empty());
+            }
+            assert!(c.open(now + 30, false).unwrap().is_empty());
+            assert!(c.pcm(now + 40, &[0x71, 0x80], 0).is_empty());
+            effects.extend(engine.advance(&mut settings, now + 120));
+            for effect in effects {
+                if let Effect::VoiceTap(_, edge) = effect {
+                    keys.push(edge);
+                }
+            }
+        }
+        assert_eq!(
+            keys,
+            [
+                TapEdge::Start,
+                TapEdge::Release,
+                TapEdge::Stop,
+                TapEdge::Release
+            ]
+        );
+        assert!(c.control(500, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.close(510), None);
+    }
+
+    #[test]
+    fn late_native_report_after_hid_fallback_does_not_end_the_first_tap() {
+        for acknowledged in [false, true] {
+            let mut c = tap();
+            assert_eq!(c.open(50, true).unwrap(), [Write([12, 0])]);
+            if acknowledged {
+                assert!(c.control(60, &[4, 0, 2, 1]).unwrap().is_empty());
+            }
+            assert!(c.control(80, &[4, 3, 2, 2]).unwrap().is_empty());
+            assert!(c.control(90, &[8]).unwrap().is_empty());
+            assert_eq!(c.control(150, &[0, 2]).unwrap(), [Write([12, 0])]);
+            assert!(c.control(160, &[4, 0, 2, 3]).unwrap().is_empty());
+            assert_eq!(c.pcm(200, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+            assert_eq!(
+                c.control(400, &[4, 3, 2, 4]).unwrap(),
+                [Button(true), Button(false)]
+            );
+            assert_eq!(c.finish(410, 1), Some([13, 4]));
+            assert!(c.control(450, &[0, 2]).unwrap().is_empty());
+            assert_eq!(c.drained(460, true), Some(1));
+        }
+    }
+
+    #[test]
+    fn duplicate_search_is_ignored_but_a_quick_second_click_can_stop_startup() {
+        let mut c = tap();
+        assert_eq!(c.control(0, &[8]).unwrap(), [Button(true), Button(false)]);
+        assert_eq!(c.open(1, false).unwrap(), [Write([12, 0])]);
+        assert!(c.control(49, &[8]).unwrap().is_empty());
+        assert_eq!(c.control(100, &[8]).unwrap(), [Button(true), Button(false)]);
+        assert_eq!(c.finish(101, 7), Some([13, 0]));
+        assert!(c.control(180, &[8]).unwrap().is_empty());
+        assert_eq!(c.control(210, &[4, 3, 2, 6]).unwrap(), [Write([13, 6])]);
+        assert!(c.control(250, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.drained(260, false), None);
+        assert_eq!(c.drained(280, true), Some(7));
+        assert_eq!(c.tick(1001), Ok(None));
+    }
+
+    #[test]
+    fn repeated_native_start_preserves_the_550_ms_boundary() {
+        for duration in [150, 549, 550, 900] {
+            let mut c = tap();
+            assert_eq!(
+                c.control(0, &[4, 3, 2, 9]).unwrap(),
+                [Button(true), Button(false)]
+            );
+            assert!(c.open(10, false).unwrap().is_empty());
+            assert!(c.control(duration / 2, &[4, 3, 2, 9]).unwrap().is_empty());
+            let expected = if duration < 550 { Write([12, 0]) } else { End };
+            assert_eq!(c.control(duration, &[0, 2]).unwrap(), [expected]);
+            assert!(c.control(duration + 1, &[0, 2]).unwrap().is_empty());
+        }
+    }
+
+    #[test]
+    fn unsolicited_audio_and_cancelled_native_press_cannot_start_capture() {
+        let mut c = tap();
+        assert!(c.pcm(0, &[0x71, 0x80], 0).is_empty());
+        assert_eq!(c.control(10, &[4, 0, 2, 5]).unwrap(), [Write([13, 5])]);
+        assert!(c.control(20, &[0, 2]).unwrap().is_empty());
+        assert_eq!(
+            c.control(100, &[4, 3, 2, 6]).unwrap(),
+            [Button(true), Button(false)]
+        );
+        assert!(c.pcm(110, &[0x71, 0x80], 0).is_empty());
+        assert_eq!(c.close(120), Some([13, 6]));
+        assert!(c.control(150, &[0, 2]).unwrap().is_empty());
+        assert_eq!(c.control(160, &[4, 0, 2, 7]).unwrap(), [Write([13, 7])]);
+        assert!(c.take_early().is_empty());
+        assert_eq!(c.tick(5000), Ok(None));
+    }
+
     #[test]
     fn capability_queries_and_responses_depend_on_interaction_mode() {
         let mut c = Capture::new(true, true, true);
         assert_eq!(c.capabilities(), [10, 1, 0, 0, 2, 3]);
         assert!(c.control(1, &[4, 3, 2, 1]).unwrap().is_empty());
-        assert!(c.open(2).is_err());
+        assert!(c.open(2, false).is_err());
         assert!(c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).is_err());
         assert!(c.negotiate(&[11, 1, 0, 2, 4, 0, 2]).is_err());
         assert!(!c.ready());
@@ -493,7 +646,7 @@ mod tests {
             [Button(true), Button(false)]
         );
         assert!(c.control(1, &[8]).unwrap().is_empty());
-        assert!(c.open(5).unwrap().is_empty());
+        assert!(c.open(5, false).unwrap().is_empty());
         assert_eq!(c.pcm(10, &[0x71, 0x80], 0), [11, 17, 16, 17]);
         assert_eq!(c.control(150, &[0, 2]).unwrap(), [Write([12, 0])]);
         assert!(c.control(170, &[8]).unwrap().is_empty());
@@ -518,13 +671,13 @@ mod tests {
     fn duplicate_start_does_not_restart_hold_clock_and_close_blocks_stale_ack() {
         let mut c = tap();
         c.control(0, &[4, 3, 2, 4]).unwrap();
-        c.open(10).unwrap();
+        c.open(10, false).unwrap();
         assert!(c.control(300, &[4, 3, 2, 4]).unwrap().is_empty());
         assert_eq!(c.control(550, &[0, 2]).unwrap(), [End]);
         assert_eq!(c.control(610, &[4, 0, 2, 9]).unwrap(), [Write([13, 9])]);
         assert!(c.pcm(620, &[0, 0], 0).is_empty());
         c.control(700, &[4, 3, 2, 5]).unwrap();
-        c.open(750).unwrap();
+        c.open(750, false).unwrap();
         assert_eq!(c.close(760), Some([13, 5]));
         assert!(c.control(790, &[0, 2]).unwrap().is_empty());
     }
@@ -533,7 +686,7 @@ mod tests {
     fn tap_requires_one_complete_frame_before_deadline() {
         let mut c = tap();
         assert_eq!(c.control(0, &[8]).unwrap(), [Button(true), Button(false)]);
-        assert_eq!(c.open(10).unwrap(), [Write([12, 0])]);
+        assert_eq!(c.open(10, false).unwrap(), [Write([12, 0])]);
         c.control(50, &[4, 0, 2, 0]).unwrap();
         assert!(c.pcm(75, &[0x71], 0).is_empty());
         c.control(500, &[0, 2]).unwrap();
@@ -546,7 +699,7 @@ mod tests {
     #[test]
     fn keepalive_uses_active_session_and_cannot_defeat_idle_or_duration_limit() {
         let mut c = tap();
-        c.open(0).unwrap();
+        c.open(0, false).unwrap();
         c.control(10, &[4, 0, 2, 8]).unwrap();
         for now in (50..120_000).step_by(1000) {
             c.pcm(now, &[1, 2], 0);
@@ -559,7 +712,7 @@ mod tests {
         assert!(c.tick(120_000).is_err());
         c.close(120_001);
         assert_eq!(c.tick(125_050), Ok(None));
-        c.open(126_000).unwrap();
+        c.open(126_000, false).unwrap();
         c.control(126_001, &[4, 0, 2, 5]).unwrap();
         c.pcm(126_010, &[1, 2], 0);
         assert!(c.tick(128_010).is_err());
@@ -571,7 +724,7 @@ mod tests {
         c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
         assert!(c.control(0, &[8]).unwrap().is_empty());
         assert!(c.control(5, &[4, 3, 2, 27]).unwrap().is_empty());
-        assert!(c.open(6).unwrap().is_empty());
+        assert!(c.open(6, false).unwrap().is_empty());
         assert!(c.pcm(7, &[0xf1], 0).is_empty());
         assert!(
             c.control(10, &[10, 0, 0, 0, 0xff, 0xff, 0])
@@ -590,7 +743,7 @@ mod tests {
         let mut c = Capture::new(true, false, false);
         c.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
         assert_eq!(c.control(0, &[4, 3, 2, 7]).unwrap(), [Button(true)]);
-        assert!(c.open(3).unwrap().is_empty());
+        assert!(c.open(3, false).unwrap().is_empty());
         assert!(c.control(10, &[8]).unwrap().is_empty());
         assert!(c.pcm(100, &[1, 2], 0).is_empty());
         assert_eq!(c.control(200, &[0, 2]).unwrap(), [Button(false)]);
@@ -605,7 +758,7 @@ mod tests {
         assert!(c.pcm(10, &[0x71, 0x80], 0).is_empty());
         assert!(c.pcm(11, &[0x71], 0).is_empty());
         assert!(c.take_early().is_empty());
-        c.open(50).unwrap();
+        c.open(50, false).unwrap();
         assert_eq!(c.take_early(), [11, 17, 16, 17]);
         assert!(c.take_early().is_empty());
         assert_eq!(c.pcm(55, &[0x80], 0).len(), 4);
@@ -621,12 +774,12 @@ mod tests {
         let mut c = Capture::new(true, true, false);
         c.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
         assert_eq!(c.control(0, &[8]).unwrap(), [Button(true)]);
-        assert_eq!(c.open(1).unwrap(), [Write([12, 0])]);
+        assert_eq!(c.open(1, false).unwrap(), [Write([12, 0])]);
         assert_eq!(c.close(12), Some([13, 0]));
         assert_eq!(c.control(50, &[4, 0, 2, 3]).unwrap(), [Write([13, 3])]);
         assert!(c.control(60, &[0, 2]).unwrap().is_empty());
         assert_eq!(c.control(700, &[4, 3, 2, 20]).unwrap(), [Button(true)]);
-        c.open(725).unwrap();
+        c.open(725, false).unwrap();
         assert_eq!(c.control(800, &[0, 2]).unwrap(), [Button(false)]);
         assert_eq!(c.close(810), None);
     }
@@ -634,7 +787,7 @@ mod tests {
     #[test]
     fn close_accepts_tail_until_stop_then_waits_for_output_completion() {
         let mut c = tap();
-        c.open(10).unwrap();
+        c.open(10, false).unwrap();
         c.control(20, &[4, 0, 2, 7]).unwrap();
         assert_eq!(c.finish(200, 3), Some([13, 7]));
         assert_eq!(c.drained(201, true), None);
@@ -649,14 +802,14 @@ mod tests {
     #[test]
     fn missing_stop_has_a_deadline_and_cancellation_suppresses_drain_reply() {
         let mut c = tap();
-        c.open(0).unwrap();
+        c.open(0, false).unwrap();
         assert_eq!(c.finish(100, 4), Some([13, 0]));
         assert_eq!(c.control(125, &[4, 0, 2, 9]).unwrap(), [Write([13, 9])]);
         assert_eq!(c.drained(599, true), None);
         assert_eq!(c.drained(600, false), None);
         assert!(c.pcm(601, &[1, 2], 0).is_empty());
         assert_eq!(c.drained(610, true), Some(4));
-        c.open(700).unwrap();
+        c.open(700, false).unwrap();
         c.finish(725, 5);
         c.close(730);
         assert_eq!(c.drained(2000, true), None);
@@ -667,7 +820,7 @@ mod tests {
         let mut c = Capture::new(false, true, false);
         c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
         c.control(5, &[4, 3, 2, 2]).unwrap();
-        c.open(10).unwrap();
+        c.open(10, false).unwrap();
         c.control(300, &[0, 2]).unwrap();
         assert_eq!(c.finish(310, 6), None);
         assert_eq!(c.drained(311, false), None);

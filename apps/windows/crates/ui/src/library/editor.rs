@@ -1,25 +1,18 @@
 use super::*;
+use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
 
 pub(super) struct Editor {
-    index: Option<usize>,
+    pub(super) index: Option<usize>,
     name: Entity<InputState>,
     pub(super) tags: Vec<String>,
     draft: Draft,
+    pub(super) error: Option<String>,
+    scroll: gpui_kit::ScrollHandle,
 }
 
 enum Draft {
-    Profile {
-        copy: Option<usize>,
-    },
-    App {
-        exe: Entity<InputState>,
-        running: Vec<String>,
-    },
-    Phrase {
-        text: Entity<TextareaState>,
-        title2: Entity<InputState>,
-        text2: Entity<TextareaState>,
-    },
+    Profile { copy: Option<usize> },
+    App { exe: Entity<InputState> },
     Macro(Vec<StepFields>),
 }
 
@@ -54,35 +47,6 @@ fn field(label: &'static str, value: impl IntoElement, cx: &App) -> Div {
         .min_w(px(0.))
         .child(caption(label, cx))
         .child(value)
-}
-
-fn phrase_content(
-    label: &'static str,
-    text: &Entity<TextareaState>,
-    cx: &Context<Dashboard>,
-) -> Div {
-    let source = text.clone();
-    column()
-        .gap_1()
-        .child(
-            row().justify_between().child(caption(label, cx)).child(
-                Button::new(label)
-                    .small()
-                    .ghost()
-                    .label("复制")
-                    .on_click(cx.listener(move |this, _, _, cx| {
-                        let value = source.read(cx).value().to_string();
-                        if value.is_empty() {
-                            this.status = "没有可复制的内容".into();
-                        } else {
-                            cx.write_to_clipboard(ClipboardItem::new_string(value));
-                            this.status = "已复制常用语内容".into();
-                        }
-                        cx.notify();
-                    })),
-            ),
-        )
-        .child(Textarea::new(text).aria_label(label).h(px(90.)))
 }
 
 pub(super) fn fresh_id<'a>(
@@ -122,24 +86,7 @@ impl Dashboard {
             }
             Page::Apps => Draft::App {
                 exe: input("", "例如 Code.exe", w, cx),
-                running: self.running_apps(),
             },
-            Page::Phrases => {
-                let phrase = index.map(|i| &settings.phrases[i]);
-                if let Some(phrase) = phrase {
-                    name = phrase.title.clone();
-                }
-                Draft::Phrase {
-                    text: textarea(phrase.map_or("", |p| p.text.as_str()), w, cx),
-                    title2: input(
-                        phrase.map_or("", |p| p.english_title.as_str()),
-                        "可选",
-                        w,
-                        cx,
-                    ),
-                    text2: textarea(phrase.map_or("", |p| p.english_text.as_str()), w, cx),
-                }
-            }
             Page::Macros => {
                 let steps = if let Some(i) = index {
                     let item = &settings.macros[i];
@@ -150,6 +97,7 @@ impl Dashboard {
                         .map(|s| StepFields::new(s.action.clone(), s.delay_ms, w, cx))
                         .collect()
                 } else {
+                    name = fresh_macro_name(&settings.macros);
                     tags = if self.library.tag_filter.is_empty() {
                         general_tags()
                     } else {
@@ -163,32 +111,117 @@ impl Dashboard {
         };
         self.library.deleting = None;
         self.library.assigning = None;
+        self.library.expanded_tags = false;
+        let name = input(&name, "输入名称", w, cx);
+        if self.page == Page::Macros {
+            cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify())
+                .detach();
+        }
         self.library.editor = Some(Editor {
             index: index.filter(|_| !copy),
-            name: input(&name, "输入名称", w, cx),
+            name,
+            error: None,
             tags,
             draft,
+            scroll: Default::default(),
         });
         cx.notify();
     }
 
+    fn pick_exe_name(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(Editor {
+            draft: Draft::App { exe },
+            ..
+        }) = &self.library.editor
+        else {
+            return;
+        };
+        let target = exe.downgrade();
+        let dialog = cx.prompt_for_paths(PathPromptOptions {
+            files: true,
+            directories: false,
+            multiple: false,
+            prompt: Some("选择 Windows 应用程序 (.exe)".into()),
+        });
+        self.backup_task = Some(cx.spawn_in(w, async move |view, cx| {
+            let name = match dialog.await {
+                Ok(Ok(Some(files))) => files
+                    .first()
+                    .and_then(|p| p.file_name())
+                    .and_then(|file| file.to_str())
+                    .filter(|name| valid_exe(name))
+                    .map(str::to_owned),
+                Ok(Ok(None)) => return,
+                _ => None,
+            };
+            let _ = view.update_in(cx, |this, w, cx| {
+                let Some(exe) = target.upgrade() else { return };
+                if let Some(name) = name {
+                    exe.update(cx, |field, cx| field.set_value(name, w, cx));
+                } else {
+                    this.status = "请选择有效的 .exe 应用程序文件".into();
+                }
+                cx.notify();
+            });
+        }));
+    }
+
     fn apply_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.tools = Default::default();
         let Some(editor) = &self.library.editor else {
             return;
         };
         let mut next = self.settings.clone();
-        if let Err(message) = editor.apply(&mut next, &self.undo, cx) {
+        if let Err(message) = editor.apply(&mut next, &self.undo, true, cx) {
             self.status = message;
             cx.notify();
             return;
         }
-        let added = editor.index.is_none();
+        let index = editor.index;
         self.save_library(next, cx);
-        if added && self.library.editor.is_none() {
+        if self.library.editor.is_some() {
+            return;
+        }
+        if index.is_none() {
             self.library
                 .search
                 .update(cx, |field, cx| field.set_value("", w, cx));
         }
+        if self.page == Page::Profiles {
+            self.library.profile_preview =
+                Some(index.unwrap_or(self.settings.current().profiles.len() - 1));
+        } else if self.page == Page::Macros {
+            self.edit_item(Some(index.unwrap_or(0)), false, w, cx);
+        }
+    }
+
+    // A macro name is a separate draft. Step and tag changes commit as soon
+    // as all fields are valid, leaving the last runnable version intact.
+    pub(super) fn store_macro(&mut self, cx: &mut Context<Self>) {
+        let Some(editor) = self.library.editor.as_mut() else {
+            return;
+        };
+        if !matches!(editor.draft, Draft::Macro(_)) {
+            return;
+        }
+        let mut next = self.settings.clone();
+        if let Err(error) = editor
+            .apply(&mut next, &self.undo, false, cx)
+            .and_then(|_| next.validate())
+        {
+            editor.error = Some(error);
+        } else {
+            if editor.index.is_none() {
+                editor.index = Some(0);
+                self.library.list.scroll_to_top_of_item(0);
+            }
+            editor.error = None;
+            if next.macros != self.settings.macros {
+                self.settings = next;
+                self.runtime.dirty.get_or_insert_with(Instant::now);
+            }
+        }
+        cx.notify();
     }
 
     fn change_steps(
@@ -201,15 +234,39 @@ impl Dashboard {
             ..
         }) = &mut self.library.editor
         {
+            self.tools = Default::default();
             change(steps, cx);
-            cx.notify();
+            self.store_macro(cx);
         }
+    }
+
+    pub(super) fn change_step_filter(
+        &mut self,
+        i: usize,
+        change: impl FnOnce(&mut Vec<String>),
+        cx: &mut Context<Self>,
+    ) {
+        self.change_steps(cx, |steps, _| {
+            if let Some(step) = steps.get_mut(i) {
+                change(&mut step.filter);
+            }
+        });
     }
 }
 
 impl Editor {
-    fn apply(&self, settings: &mut Settings, undo: &UndoHistory, cx: &App) -> Result<(), String> {
-        let name = self.name.read(cx).value().trim().to_owned();
+    fn apply(
+        &self,
+        settings: &mut Settings,
+        undo: &UndoHistory,
+        commit_name: bool,
+        cx: &App,
+    ) -> Result<(), String> {
+        let name = if !commit_name && let Some(i) = self.index {
+            settings.macros[i].name.clone()
+        } else {
+            self.name.read(cx).value().trim().to_owned()
+        };
         if name.is_empty() && !matches!(self.draft, Draft::App { .. }) {
             return Err("请填写名称".into());
         }
@@ -255,32 +312,6 @@ impl Editor {
                     });
                 }
             }
-            Draft::Phrase {
-                text,
-                title2,
-                text2,
-            } => {
-                let id = match self.index {
-                    Some(i) => settings.phrases[i].id.clone(),
-                    None => fresh_id(
-                        "phrase",
-                        settings.phrases.iter().map(|p| p.id.as_str()),
-                        undo,
-                    ),
-                };
-                let phrase = Phrase {
-                    id,
-                    title: name,
-                    text: text.read(cx).value().to_string(),
-                    english_title: title2.read(cx).value().trim().to_owned(),
-                    english_text: text2.read(cx).value().to_string(),
-                };
-                if let Some(i) = self.index {
-                    settings.phrases[i] = phrase;
-                } else {
-                    settings.phrases.insert(0, phrase);
-                }
-            }
             Draft::Macro(fields) => {
                 if settings.macros.iter().enumerate().any(|(i, m)| {
                     Some(i) != self.index && m.name.trim().to_lowercase() == name.to_lowercase()
@@ -318,12 +349,8 @@ impl Editor {
     }
 
     pub(super) fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        let mut form = column()
-            .p_4()
-            .border_1()
-            .border_color(cx.theme().border)
-            .rounded_lg();
-        let name = Input::new(&self.name).aria_label("名称");
+        let mut form = column().gap_4();
+        let name = title_input(&self.name, "名称");
         match &self.draft {
             Draft::Profile { copy } => {
                 let label = if copy.is_some() {
@@ -331,10 +358,17 @@ impl Editor {
                 } else {
                     "方案名称"
                 };
-                form = form.child(field(label, name, cx));
+                form = form
+                    .child(heading(label).text_size(px(17.)).line_height(px(21.)))
+                    .child(name.min_h(px(32.)).max_h(px(32.)));
             }
-            Draft::App { exe, running } => {
-                let choices = running.iter().map(|s| (s.clone(), s.clone())).collect();
+            Draft::App { exe } => {
+                let choices = dashboard
+                    .runtime
+                    .running
+                    .iter()
+                    .map(|s| (s.clone(), s.clone()))
+                    .collect();
                 let select = picker(
                     "running-apps",
                     "从运行中选择",
@@ -355,92 +389,156 @@ impl Editor {
                     .child(caption("进程名", cx))
                     .child(
                         row()
-                            .child(div().flex_1().child(Input::new(exe).aria_label("进程名")))
-                            .child(select),
+                            .child(div().flex_1().min_w(px(0.)).child(title_input(exe, "进程名")))
+                            .child(select)
+                            .child(Button::new("exe-name").small().body_label("从文件选择")
+                                .on_click(cx.listener(|this, _, w, cx| this.pick_exe_name(w, cx)))),
                     )
                     .child(caption(
-                        "添加后可选择该应用的键位方案。重复添加会重新启用原有应用。",
+                        "仅按文件名匹配，不保存路径。要允许启动程序，请在添加后选择启动文件。重复添加会保留绑定并重新启用。",
                         cx,
                     ));
             }
-            Draft::Phrase {
-                text,
-                title2,
-                text2,
-            } => {
-                form = form
-                    .child(field("标题", name, cx))
-                    .child(phrase_content("内容 1", text, cx))
-                    .child(field(
-                        "第二组标题",
-                        Input::new(title2).aria_label("第二组标题"),
-                        cx,
-                    ))
-                    .child(phrase_content("内容 2（可选）", text2, cx));
-            }
             Draft::Macro(steps) => {
-                let mut choices = step_choices(&dashboard.settings);
-                if let Some(i) = self.index {
-                    let own = &dashboard.settings.macros[i].id;
-                    choices.retain(|(_, action)| !matches!(action,Action::Macro(id) if id==own));
-                }
-                let choices: Rc<[_]> = choices.into();
+                let choices: Rc<[_]> = step_choices(&dashboard.settings, self.index).into();
                 form = form
-                    .child(field("组合动作名称", name, cx))
-                    .child(dashboard.tag_buttons(Some(&self.tags), cx))
-                    .child(caption(
-                        format!(
-                            "每步等待 0–60,000 毫秒。嵌套组合动作展开后最多 {MAX_MACRO_STEPS} 步。"
-                        ),
-                        cx,
+                    .child(row().child(div().flex_1().min_w(px(0.)).child(name)).when(
+                        self.index.is_some_and(|i| {
+                            dashboard.settings.macros[i].name != self.name.read(cx).value().trim()
+                        }),
+                        |d| {
+                            d.child(
+                                action_button("save-name", "保存名称").on_click(
+                                    cx.listener(|this, _, w, cx| this.apply_editor(w, cx)),
+                                ),
+                            )
+                        },
                     ))
-                    .children(
-                        steps
-                            .iter()
-                            .enumerate()
-                            .map(|(i, row)| row.render(i, steps.len(), choices.clone(), cx)),
-                    )
                     .child(
-                        row().child(
-                            Button::new("add-step")
-                                .label("添加步骤")
-                                .disabled(steps.len() >= MAX_MACRO_STEPS)
-                                .on_click(cx.listener(|this, _, w, cx| {
-                                    this.change_steps(cx, |steps, cx| {
-                                        steps.push(StepFields::blank(w, cx))
-                                    });
-                                })),
-                        ),
+                        row()
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child("标签"))
+                            .child(
+                                Button::new("macro-tags")
+                                    .small()
+                                    .flex_1()
+                                    .h(px(28.))
+                                    .dropdown_caret(true)
+                                    .body_label(if self.tags.is_empty() {
+                                        "无标签".to_owned()
+                                    } else {
+                                        dashboard
+                                            .settings
+                                            .tags()
+                                            .filter(|t| self.tags.contains(&t.id))
+                                            .map(|t| t.name.as_str())
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                            .chars()
+                                            .take(28)
+                                            .collect()
+                                    })
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.library.expanded_tags = !this.library.expanded_tags;
+                                        cx.notify();
+                                    })),
+                            ),
+                    )
+                    .when(dashboard.library.expanded_tags, |d| {
+                        d.child(
+                            div()
+                                .id("editor-tags")
+                                .max_h(px(120.))
+                                .overflow_y_scrollbar()
+                                .child(dashboard.tag_buttons(Some(&self.tags), cx)),
+                        )
+                    })
+                    .when_some(self.error.clone(), |d, error| {
+                        d.child(
+                            caption(format!("暂未保存 · {error}"), cx)
+                                .text_color(cx.theme().danger),
+                        )
+                    })
+                    .child(
+                        column()
+                            .pt_4()
+                            .border_t_1()
+                            .border_color(cx.theme().border)
+                            .id("macro-steps")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .children(steps.iter().enumerate().map(|(i, row)| {
+                                row.render(i, steps.len(), choices.clone(), dashboard, cx)
+                            }))
+                            .child(
+                                row().child(
+                                    Button::new("add-step")
+                                        .icon(Icon::new(Symbol::Plus))
+                                        .small()
+                                        .h(px(22.))
+                                        .body_label("添加步骤")
+                                        .disabled(steps.len() >= MAX_MACRO_STEPS)
+                                        .on_click(cx.listener(|this, _, w, cx| {
+                                            this.change_steps(cx, |steps, cx| {
+                                                steps.push(StepFields::blank(w, cx))
+                                            });
+                                            if let Some(editor) = &this.library.editor {
+                                                editor.scroll.scroll_to_bottom();
+                                            }
+                                        })),
+                                ),
+                            )
+                            .vertical_scrollbar(&self.scroll),
                     );
             }
+        }
+        if matches!(self.draft, Draft::Macro(_)) && self.index.is_some() {
+            return form;
         }
         form.child(
             row()
                 .justify_end()
-                .child(Button::new("discard").label("取消").on_click(cx.listener(
-                    |this, _, _, cx| {
+                .child(
+                    action_button("discard", "取消").on_click(cx.listener(|this, _, _, cx| {
+                        this.tools = Default::default();
                         this.library.editor = None;
                         cx.notify();
-                    },
-                )))
+                    })),
+                )
                 .child(
-                    Button::new("commit")
+                    action_button("commit", "保存")
                         .primary()
-                        .label("保存")
                         .on_click(cx.listener(|this, _, w, cx| this.apply_editor(w, cx))),
                 ),
         )
     }
 }
 
-fn step_choices(settings: &Settings) -> Vec<(String, Action)> {
+fn fresh_macro_name(macros: &[Macro]) -> String {
+    let used: std::collections::HashSet<_> = macros.iter().map(|m| m.name.trim()).collect();
+    (1..)
+        .map(|n| format!("组合动作 {n}"))
+        .find(|name| !used.contains(name.as_str()))
+        .unwrap()
+}
+
+fn step_choices(settings: &Settings, editing: Option<usize>) -> Vec<(String, Action)> {
     let mut choices = vec![
-        ("快捷键".into(), Action::Shortcut(String::new())),
+        (
+            shortcut::ACTION_NAME.into(),
+            Action::Shortcut(String::new()),
+        ),
         ("输入文字".into(), Action::Text(String::new())),
     ];
     choices.extend(action_choices(settings).into_iter().filter(|(_, action)| {
         action.can_be_step() && !matches!(action, Action::Text(_) | Action::Shortcut(_))
     }));
+    if let Some(i) = editing {
+        let own = &settings.macros[i].id;
+        let callers = settings.macro_callers(&Action::Macro(own.clone()));
+        choices.retain(|(_, action)| !matches!(action, Action::Macro(id) if id == own || callers.contains(id.as_str())));
+    }
     choices
 }
 
@@ -453,8 +551,30 @@ enum StepInput {
 impl StepInput {
     fn new(action: Action, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
         match action {
-            Action::Shortcut(keys) => Self::Shortcut(input(&keys, "例如 Ctrl+C", w, cx)),
-            Action::Text(text) => Self::Text(textarea(&text, w, cx)),
+            Action::Shortcut(keys) => {
+                let keys = input(&keys, shortcut::EMPTY, w, cx);
+                // The shortcut recorder writes with set_value, which suppresses InputEvent.
+                let mut previous = keys.read(cx).value();
+                cx.observe(&keys, move |this, field, cx| {
+                    let next = field.read(cx).value();
+                    if previous != next {
+                        previous = next;
+                        this.store_macro(cx);
+                    }
+                })
+                .detach();
+                Self::Shortcut(keys)
+            }
+            Action::Text(text) => {
+                let text = textarea(&text, w, cx);
+                cx.subscribe(&text, |this, _, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        this.store_macro(cx);
+                    }
+                })
+                .detach();
+                Self::Text(text)
+            }
             other => Self::Other(other),
         }
     }
@@ -463,6 +583,10 @@ impl StepInput {
 struct StepFields {
     input: StepInput,
     delay: Entity<InputState>,
+    slider: Entity<SliderState>,
+    precise: bool,
+    filter: Vec<String>,
+    filtering: bool,
 }
 
 impl StepFields {
@@ -471,9 +595,46 @@ impl StepFields {
     }
 
     fn new(action: Action, delay: u64, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
+        let slider = cx.new(|_| {
+            SliderState::new()
+                .min(0.)
+                .max(3000.)
+                .step(100.)
+                .default_value(delay.min(3000) as f32)
+        });
+        let delay = input(&delay.to_string(), "毫秒", w, cx);
+        let target = delay.downgrade();
+        cx.subscribe_in(&slider, w, move |this, _, event: &SliderEvent, w, cx| {
+            if let SliderEvent::Release(SliderValue::Single(ms)) = event
+                && let Some(field) = target.upgrade()
+            {
+                field.update(cx, |field, cx| {
+                    field.set_value(ms.round().to_string(), w, cx)
+                });
+                this.store_macro(cx);
+            }
+            cx.notify();
+        })
+        .detach();
+        let target = slider.downgrade();
+        cx.subscribe_in(&delay, w, move |this, field, event: &InputEvent, w, cx| {
+            if matches!(event, InputEvent::Change) {
+                if let Ok(ms) = field.read(cx).value().trim().parse::<u64>()
+                    && let Some(slider) = target.upgrade()
+                {
+                    slider.update(cx, |s, cx| s.set_value(ms.min(3000) as f32, w, cx));
+                }
+                this.store_macro(cx);
+            }
+        })
+        .detach();
         Self {
             input: StepInput::new(action, w, cx),
-            delay: input(&delay.to_string(), "毫秒", w, cx),
+            delay,
+            slider,
+            precise: false,
+            filter: vec![],
+            filtering: false,
         }
     }
 
@@ -507,15 +668,87 @@ impl StepFields {
         Ok(Step { action, delay_ms })
     }
 
+    // Keep the button builders out of the shortcut editor's stack frame.
+    fn step_header(i: usize, count: usize, cx: &Context<Dashboard>) -> Div {
+        let button = |id: &'static str, glyph, label: &'static str| {
+            Button::new((id, i))
+                .xsmall()
+                .ghost()
+                .icon(Icon::new(glyph))
+                .accessibility_label(label)
+                .tooltip(label)
+        };
+        row()
+            .child(
+                div()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(format!("步骤 {}", i + 1)),
+            )
+            .child(div().flex_1())
+            .child(
+                button("step-up", Symbol::ArrowUp, "上移")
+                    .disabled(i == 0)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_steps(cx, |steps, _| steps.swap(i, i - 1))
+                    })),
+            )
+            .child(
+                button("step-down", Symbol::ArrowDown, "下移")
+                    .disabled(i + 1 == count)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_steps(cx, |steps, _| steps.swap(i, i + 1))
+                    })),
+            )
+            .child(
+                button("step-delete", Symbol::CircleMinus, "移除")
+                    .disabled(count == 1)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        this.change_steps(cx, |steps, _| {
+                            steps.remove(i);
+                        })
+                    })),
+            )
+    }
+
     fn render(
         &self,
         i: usize,
         count: usize,
-        choices: Rc<[(String, Action)]>,
+        mut choices: Rc<[(String, Action)]>,
+        dashboard: &Dashboard,
         cx: &Context<Dashboard>,
     ) -> Div {
+        let mut excluded = false;
+        let mut matches = false;
+        if !self.filter.is_empty() {
+            let eligible: std::collections::HashSet<_> = dashboard
+                .settings
+                .macros
+                .iter()
+                .filter(|m| m.matches_tags(&self.filter))
+                .map(|m| &m.id)
+                .collect();
+            choices = choices
+                .iter()
+                .filter(|(_, action)| {
+                    let Action::Macro(id) = action else {
+                        return true;
+                    };
+                    if eligible.contains(id) {
+                        matches = true;
+                        return true;
+                    }
+                    if matches!(&self.input, StepInput::Other(current) if current == action) {
+                        excluded = true;
+                        return true;
+                    }
+                    false
+                })
+                .cloned()
+                .collect();
+        }
         let label = match &self.input {
-            StepInput::Shortcut(_) => "快捷键".to_owned(),
+            StepInput::Shortcut(_) => shortcut::ACTION_NAME.to_owned(),
             StepInput::Text(_) => "输入文字".to_owned(),
             StepInput::Other(action) => choices
                 .iter()
@@ -524,7 +757,7 @@ impl StepFields {
                 .unwrap_or_else(|| action.label()),
         };
         let select = shared_picker(
-            ("step", i),
+            Button::new(("step", i)).flex_1().h(px(28.)),
             label,
             choices,
             cx,
@@ -541,61 +774,132 @@ impl StepFields {
                 });
             },
         );
-        let group = column().p_3().rounded_md().bg(cx.theme().muted).child(
+        let group = column()
+            .p_3()
+            .gap_2()
+            .rounded_md()
+            .bg(cx.theme().muted)
+            .child(Self::step_header(i, count, cx))
+            .child(
+                row()
+                    .child(div().w(px(52.)).child("执行动作"))
+                    .child(select)
+                    .child(
+                        Button::new(("filter-step", i))
+                            .small()
+                            .h(px(28.))
+                            .body_label(if self.filtering { "收起" } else { "筛选" })
+                            .tooltip("筛选嵌套组合动作")
+                            .when(!self.filter.is_empty(), |b| b.primary())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.change_steps(cx, |steps, _| {
+                                    steps[i].filtering = !steps[i].filtering
+                                })
+                            })),
+                    ),
+            )
+            .when(self.filtering, |el| {
+                el.child(dashboard.tag_selection(Some(&self.filter), Some(i), cx))
+            })
+            .when(!self.filter.is_empty() && !matches, |el| {
+                el.child(caption("没有匹配的组合动作，请切换标签。", cx))
+            })
+            .when(excluded, |el| {
+                el.child(caption("已选动作不在筛选结果中，当前步骤保持不变。", cx))
+            });
+        let group = match &self.input {
+            StepInput::Shortcut(keys) => group.child(dashboard.shortcut_binding(keys, i, cx)),
+            StepInput::Text(text) => group.child(
+                Textarea::new(text)
+                    .aria_label("输入文字")
+                    .text_size(px(BODY_SIZE))
+                    .h(px(84.)),
+            ),
+            StepInput::Other(_) => group,
+        };
+        let ms = self
+            .delay
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u64>()
+            .unwrap_or_default();
+        let seconds = if ms.is_multiple_of(100) {
+            format!("{:.1} 秒", ms as f64 / 1000.)
+        } else {
+            format!("{} 秒", ms as f64 / 1000.)
+        };
+        group.child(
             row()
-                .child(caption(format!("{:02}", i + 1), cx))
-                .child(select)
-                .child(div().flex_1())
-                .child(caption("等待", cx))
+                .child(caption("执行后等待", cx))
                 .child(
                     div()
-                        .w(px(80.))
-                        .child(Input::new(&self.delay).small().aria_label("等待毫秒数")),
+                        .flex_1()
+                        .child(Slider::new(&self.slider).accessibility_label("执行后等待（毫秒）")),
                 )
-                .child(caption("毫秒", cx))
+                .when(self.precise, |r| {
+                    r.child(
+                        div().w(px(70.)).child(
+                            Input::new(&self.delay)
+                                .small()
+                                .text_size(px(BODY_SIZE))
+                                .aria_label("等待毫秒数"),
+                        ),
+                    )
+                    .child(caption("毫秒", cx))
+                })
                 .child(
-                    Button::new(("step-up", i))
-                        .small()
+                    Button::new(("precise-delay", i))
+                        .xsmall()
                         .ghost()
-                        .label("上移")
-                        .disabled(i == 0)
+                        .min_w(px(45.))
+                        .px_0()
+                        .map(|button| {
+                            if self.precise {
+                                button.body_label("完成")
+                            } else {
+                                button.sized_label(seconds, CAPTION_SIZE)
+                            }
+                        })
+                        .tooltip("精确设置等待毫秒数（0–60,000）")
                         .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_steps(cx, |steps, _| steps.swap(i, i - 1))
-                        })),
-                )
-                .child(
-                    Button::new(("step-down", i))
-                        .small()
-                        .ghost()
-                        .label("下移")
-                        .disabled(i + 1 == count)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_steps(cx, |steps, _| steps.swap(i, i + 1))
-                        })),
-                )
-                .child(
-                    Button::new(("step-delete", i))
-                        .small()
-                        .ghost()
-                        .label("移除")
-                        .disabled(count == 1)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.change_steps(cx, |steps, _| {
-                                steps.remove(i);
-                            })
+                            this.change_steps(cx, |steps, _| steps[i].precise = !steps[i].precise)
                         })),
                 ),
-        );
-        match &self.input {
-            StepInput::Shortcut(keys) => group.child(
-                row()
-                    .child(caption("快捷键", cx))
-                    .child(div().flex_1().child(Input::new(keys).aria_label("快捷键"))),
-            ),
-            StepInput::Text(text) => {
-                group.child(Textarea::new(text).aria_label("输入文字").h(px(84.)))
-            }
-            StepInput::Other(_) => group,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nested_choices_exclude_all_paths_to_the_current_macro_but_allow_its_children() {
+        let mut s = Settings::default();
+        let first = s.macros.len();
+        for n in 0..4 {
+            let action = if n == 0 {
+                Action::Shortcut("Enter".into())
+            } else {
+                Action::Macro(format!("local-{}", n - 1))
+            };
+            s.macros.push(Macro {
+                id: format!("local-{n}"),
+                name: fresh_macro_name(&s.macros),
+                tags: general_tags(),
+                steps: vec![Step {
+                    action,
+                    delay_ms: 0,
+                }],
+            });
         }
+        s.validate().unwrap();
+        let choices = step_choices(&s, Some(first + 1));
+        for n in 0..4 {
+            let action = Action::Macro(format!("local-{n}"));
+            assert_eq!(choices.iter().any(|(_, a)| a == &action), n == 0);
+        }
+        assert_eq!(fresh_macro_name(&s.macros), "组合动作 5");
     }
 }

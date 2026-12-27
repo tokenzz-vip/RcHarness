@@ -10,7 +10,7 @@ RcHarness 让你通过蓝牙遥控器操作 ChatGPT、Claude、Cursor、DeepSeek
 
 **macOS 正式版**支持 Intel 和 Apple Silicon，要求 macOS 14 或更高版本，提供简体中文界面。下文的遥控器接入、语音和设置说明适用于 macOS 菜单栏应用。
 
-**[Windows x64 开发预览](apps/windows/README.md)** 已接入蓝牙遥控器按键、应用绑定、常用语和组合动作。启用映射会向前台应用发送真实输入，Windows 仍可能执行原生按键动作。四款遥控器和蓝牙收音尚待实机验证，预览包不含虚拟麦克风驱动。查看[功能支持矩阵](docs/feature-matrix.md)。
+**[Windows x64 开发预览](apps/windows/README.md)** 提供分步设置、按键图示、应用绑定、常用语、组合动作和使用统计。Windows 暂不支持 G10S PRO BT 和 Apple Siri Remote。启用映射会向前台应用发送真实输入，Windows 仍可能执行原生按键动作。已在一台 Chromecast G9N9N 上验证点按收音并通过微信输入法出字。预览包不含虚拟麦克风驱动。其他待测项目见[功能支持矩阵](docs/feature-matrix.md)。
 
 [下载 macOS 正式版](https://github.com/tokenzz-vip/RcHarness/releases/latest) · [快速开始](#快速开始) · [反馈问题](https://github.com/tokenzz-vip/RcHarness/issues)
 

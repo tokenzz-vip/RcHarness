@@ -1,230 +1,401 @@
 use super::*;
-use gpui_kit::component::Disableable;
-use library::picker;
+use gpui_kit::component::{
+    Disableable, Icon,
+    checkbox::Checkbox,
+    menu::DropdownMenu,
+    scroll::ScrollableElement,
+    slider::{Slider, SliderEvent, SliderState, SliderValue},
+};
+use guide::divider;
+use library::shared_picker;
+mod diagnostics;
+pub(super) use diagnostics::AudioState;
+mod globals;
+mod symbols;
+pub(super) use symbols::Symbol;
 
-fn card(title: &'static str, cx: &App) -> Div {
-    column()
-        .rounded_xl()
-        .border_1()
-        .border_color(cx.theme().border)
-        .p_4()
+const REMOTE_PANEL_WIDTH: f32 = 224.;
+const SCROLLBAR_WIDTH: f32 = 15.;
+
+fn heading(symbol: Symbol, name: &'static str, cx: &App) -> Div {
+    row().gap(px(8.)).child(symbol.icon(cx)).child(
+        div()
+            .text_size(px(15.))
+            .line_height(px(19.))
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(name),
+    )
+}
+
+pub(super) fn card(symbol: Symbol, name: &'static str, cx: &App) -> Div {
+    panel(cx).child(heading(symbol, name, cx))
+}
+
+pub(super) fn error_color(cx: &App) -> gpui_kit::Hsla {
+    rgb(if cx.theme().is_dark() {
+        0xff9697
+    } else {
+        0xae3040
+    })
+    .into()
+}
+
+pub(super) fn badge(title: impl Into<SharedString>, good: bool, cx: &App) -> Div {
+    let color: gpui_kit::Hsla = if good {
+        rgb(0x35c759).into()
+    } else {
+        rgb(if cx.theme().is_dark() {
+            0xffbe72
+        } else {
+            0x8b4a08
+        })
+        .into()
+    };
+    div()
+        .rounded_full()
+        .px(px(9.))
+        .py(px(5.))
+        .text_size(px(CAPTION_SIZE))
+        .line_height(px(15.))
+        .flex_shrink_0()
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(color)
+        .bg(color.opacity(0.11))
+        .child(title.into())
+}
+
+pub(super) fn form_caption(text: impl Into<SharedString>, cx: &App) -> Div {
+    caption(text, cx).line_height(px(15.))
+}
+
+pub(super) fn form_checkbox(id: &'static str, label: &'static str) -> Checkbox {
+    Checkbox::new(id)
+        .small()
+        .gap(px(5.))
+        .text_size(px(BODY_SIZE))
+        .label(label)
+}
+
+fn select_button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Button {
+    let label = label.into();
+    Button::new(id)
+        .small()
+        .h(px(21.))
+        .pl(px(7.))
+        .pr(px(2.))
+        .min_w(px(0.))
+        .accessibility_label(label.clone())
         .child(
-            div()
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_lg()
-                .child(title),
+            row()
+                .w_full()
+                .text_size(px(BODY_SIZE))
+                .line_height(px(16.))
+                .child(div().flex_1().truncate().child(label))
+                .child(Icon::new(IconName::ChevronsUpDown).size(px(16.))),
         )
 }
-fn field(name: &'static str, value: impl IntoElement) -> Div {
-    row().child(div().flex_1().child(name)).child(value)
+
+// Use the fitted image bounds for both the artwork and live button markers.
+fn artwork_size(ratio: f32, max_width: f32, max_height: f32) -> (f32, f32) {
+    let height = max_height.min(max_width / ratio);
+    (ratio * height, height)
 }
 
 impl Dashboard {
-    fn tone(&mut self, cx: &mut Context<Self>) {
-        let output = self.settings.current().audio_device.clone();
-        self.status = format!("正在向 {output} 播放测试音");
-        let task = cx
-            .background_executor()
-            .spawn(async move { platform::voice::test_tone(&output) });
-        cx.spawn(async move |this, cx| {
-            let result = task.await;
-            let _ = this.update(cx, |this, cx| {
-                this.status = match result {
-                    Ok(()) => "测试音已播放，请检查目标应用的输入电平".into(),
-                    Err(e) => format!("测试音失败 · {e}"),
-                };
-                cx.notify();
-            });
-        })
-        .detach();
-        cx.notify();
+    // The setup flow uses regular controls. ConnectionPage uses the smaller
+    // control size for its status and audio actions.
+    pub(super) fn form_button(&self, id: impl Into<ElementId>, label: &'static str) -> Button {
+        let button = Button::new(id).small();
+        if self.guide.is_some() {
+            button.h(px(20.)).px(px(7.)).body_label(label)
+        } else {
+            button.h(px(17.)).px(px(6.)).sized_label(label, 11.)
+        }
     }
 
-    fn audio(&self, cx: &Context<Self>) -> Div {
-        let r = self.settings.current();
-        let available = self.devices.contains(&r.audio_device);
-        let mic = r.remote_mic;
-        let toggle_allowed = !mic || self.settings.remote().supports_mic_toggle();
-        let label = if r.audio_device.is_empty() {
-            "选择播放端点"
-        } else {
-            &r.audio_device
-        };
-        let choices = self
-            .devices
-            .iter()
-            .map(|d| (d.clone(), d.clone()))
-            .collect();
-        let mut voice = card("遥控器语音", cx)
-            .child(caption(self.runtime.voice_status.clone(), cx))
-            .when(mic, |el| {
-                el.child(caption(
-                    if self.runtime.pcm_received {
-                        "已收到遥控器音频并写入所选设备，请在听写工具中核对文字。"
-                    } else if self.runtime.engine.voice_active() {
-                        "语音快捷键已触发，正在等待遥控器音频。"
-                    } else {
-                        "请在目标应用试说一句话。测试音只能检查输出设备。"
-                    },
-                    cx,
-                ))
-            })
-            .child(field(
-                "语音快捷键",
-                Button::new("shortcut")
-                    .small()
-                    .label(r.voice_shortcut.clone())
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.start_edit("options".into(), 0, false, w, cx)
-                    })),
-            ))
-            .children(self.editing(cx))
-            .child(field(
-                "触发方式",
-                picker(
-                    "trigger",
-                    if r.voice_toggle {
-                        "点按切换"
-                    } else {
-                        "按住说话"
-                    },
-                    if toggle_allowed {
-                        vec![("按住说话".into(), false), ("点按切换".into(), true)]
-                    } else {
-                        vec![("按住说话".into(), false)]
-                    },
-                    cx,
-                    |this, toggle, _, cx| {
-                        this.settings.current_mut().voice_toggle = toggle;
-                        this.restart(cx);
-                    },
-                ),
-            ))
-            .child(caption(
-                "将快捷键设为目标应用的语音热键。若使用电脑麦克风，请保持下方遥控器麦克风关闭。",
-                cx,
-            ))
+    pub(super) fn sound_settings(&self, label: &'static str) -> Button {
+        self.form_button("sound", label)
+            .on_click(|_, _, cx| cx.open_url("ms-settings:sound"))
+    }
+
+    pub(super) fn bluetooth(&self) -> Button {
+        self.form_button("bluetooth", "打开蓝牙设置")
+            .on_click(|_, _, cx| cx.open_url("ms-settings:bluetooth"))
+    }
+
+    pub(super) fn remote_art(&self, max_width: f32, max_height: f32) -> Div {
+        let (ratio, markers) = mapping::layout(&self.settings.remote().artwork);
+        let (width, height) = artwork_size(ratio, max_width, max_height);
+        let last = self.runtime.last_key.map(|(key, _)| key);
+        div()
+            .relative()
+            .w(px(width))
+            .h(px(height))
+            .flex_shrink_0()
             .child(
-                div()
-                    .border_t_1()
-                    .border_color(cx.theme().border)
-                    .pt_3()
-                    .child("音频输出"),
+                img(self.remote_image.clone())
+                    .size_full()
+                    .object_fit(ObjectFit::Contain),
             )
-            .child(caption(
-                "请选虚拟音频设备的播放端，在目标应用选对应的录音端。选择扬声器会外放声音。",
+            .children(
+                markers
+                    .iter()
+                    .filter(|&&(key, _, _)| last == Some(key) || self.runtime.held.contains(key))
+                    .map(|&(_, x, y)| {
+                        div()
+                            .absolute()
+                            .left(px(x * width - 5.))
+                            .top(px(y * height - 5.))
+                            .size(px(10.))
+                            .rounded_full()
+                            .border_1()
+                            .border_color(rgb(0xffffff))
+                            .bg(rgb(0x35c759))
+                    }),
+            )
+    }
+
+    pub(super) fn remote_microphone(&self, cx: &Context<Self>) -> Checkbox {
+        let r = self.settings.current();
+        form_checkbox("microphone", "使用遥控器麦克风")
+            .checked(r.remote_mic)
+            .disabled(self.tone_pending() || !r.remote_mic && !self.readiness().output_ready)
+            .on_change(cx.listener(|this, checked, _, cx| {
+                if *checked {
+                    let Some(device) = this.selected_output() else {
+                        this.status = "请先选择可用的接收设备。".into();
+                        cx.notify();
+                        return;
+                    };
+                    this.settings.current_mut().audio_device = device.key.clone();
+                }
+                let supports = this.settings.remote().supports_mic_toggle();
+                let r = this.settings.current_mut();
+                r.remote_mic = *checked;
+                if *checked && !supports {
+                    r.set_voice_toggle(false);
+                }
+                if this.guide.is_some() {
+                    this.tools = Default::default();
+                    this.edit = None;
+                }
+                this.restart(cx);
+            }))
+    }
+
+    pub(super) fn voice_shortcut(&self, cx: &Context<Self>) -> Div {
+        let r = self.settings.current();
+        let toggle_allowed = !r.remote_mic || self.settings.remote().supports_mic_toggle();
+        let mode = if r.voice_toggle {
+            "点按开始 / 结束"
+        } else {
+            "按住说话"
+        };
+        card(Symbol::Keyboard, "语音触发方式", cx)
+            .child(self.remote_microphone(cx))
+            .child(form_caption(
+                if r.remote_mic {
+                    "使用遥控器麦克风，并在语音工具中选择对应的回环录音端。"
+                } else if !self.readiness().output_ready {
+                    if self.guide.is_some() {
+                        "使用其他麦克风。若要使用遥控器麦克风，请返回上一步选择接收设备。"
+                    } else {
+                        "使用其他麦克风。若要使用遥控器麦克风，请先在「连接与语音」中选择接收设备。"
+                    }
+                } else {
+                    "关闭后使用其他麦克风，需在语音工具内做调整。"
+                },
                 cx,
             ))
+            .when(toggle_allowed, |d| {
+                d.child(
+                    row().gap(px(12.)).child("触发方式").child(
+                        row()
+                            .flex_1()
+                            .gap_0()
+                            .rounded(px(6.))
+                            .p(px(2.))
+                            .bg(cx.theme().muted)
+                            .children(
+                                [(false, "按住说话"), (true, "点按开始 / 结束")]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(|(index, (toggle, title))| {
+                                        self.form_button(("trigger", index), title)
+                                            .h(px(18.))
+                                            .flex_1()
+                                            .when(toggle != r.voice_toggle, |button| button.ghost())
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                if this.settings.current().voice_toggle != toggle {
+                                                    this.settings
+                                                        .current_mut()
+                                                        .set_voice_toggle(toggle);
+                                                    if this.guide.is_some() {
+                                                        this.tools = Default::default();
+                                                        this.edit = None;
+                                                    }
+                                                    this.restart(cx);
+                                                }
+                                            }))
+                                    }),
+                            ),
+                    ),
+                )
+            })
             .child(
                 row()
-                    .child(picker(
-                        "output",
-                        label.to_string(),
-                        choices,
-                        cx,
-                        |this, device, _, cx| {
-                            let current = this.settings.current_mut();
-                            if device != current.audio_device {
-                                current.remote_mic = false;
-                                current.audio_device = device;
-                                this.restart(cx);
-                            }
-                        },
-                    ))
+                    .gap(px(12.))
                     .child(
-                        Button::new("refresh")
-                            .small()
-                            .label("刷新设备")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.devices = platform::voice::devices();
-                                cx.notify();
-                            })),
+                        div()
+                            .text_color(cx.theme().muted_foreground)
+                            .child("快捷键"),
                     )
                     .child(
-                        Button::new("tone")
-                            .small()
-                            .label("测试音")
-                            .disabled(!available || self.runtime.engine.voice_active())
-                            .on_click(cx.listener(|this, _, _, cx| this.tone(cx))),
+                        Button::new("voice-shortcut")
+                            .flex_1()
+                            .h(px(36.))
+                            .px(px(11.))
+                            .accessibility_label("快捷键")
+                            .child(
+                                row()
+                                    .w_full()
+                                    .justify_between()
+                                    .child(
+                                        div()
+                                            .rounded(px(4.))
+                                            .px(px(6.))
+                                            .py(px(3.))
+                                            .text_size(px(CAPTION_SIZE))
+                                            .line_height(px(15.))
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .bg(cx.theme().muted)
+                                            .child(r.voice_shortcut.clone()),
+                                    )
+                                    .child(
+                                        Icon::new(IconName::ChevronDown)
+                                            .size(px(14.))
+                                            .text_color(cx.theme().muted_foreground),
+                                    ),
+                            )
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.start_edit("options".into(), 0, false, w, cx)
+                            })),
                     ),
             )
-            .child(field(
-                "使用遥控器麦克风",
-                Button::new("mic")
-                    .small()
-                    .when(mic, |b| b.primary())
-                    .label(if mic { "已开启" } else { "开启" })
-                    .disabled(!mic && !available)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let supports = this.settings.remote().supports_mic_toggle();
-                        let r = this.settings.current_mut();
-                        r.remote_mic = !r.remote_mic;
-                        if r.remote_mic && !supports {
-                            r.voice_toggle = false;
-                        }
-                        this.restart(cx);
-                    })),
+            .when(self.guide.is_some(), |d| d.children(self.editing(cx)))
+            .child(format!("在语音工具中，把“{mode}”快捷键设为上方按键。"))
+            .child(form_caption(
+                if !r.remote_mic {
+                    "目标工具使用其他麦克风，请在语音工具内做调整。"
+                } else if toggle_allowed {
+                    "点按模式会让遥控器麦克风持续收音，第二次按键结束。"
+                } else {
+                    "此型号使用遥控器麦克风时仅支持按住说话。"
+                },
+                cx,
             ))
-            .child(field(
-                "麦克风增益",
-                picker(
-                    "gain",
-                    format!("+{} dB", r.gain_db),
-                    (0..=24).map(|v| (format!("+{v} dB"), v)).collect(),
-                    cx,
-                    |this, gain, _, cx| {
-                        this.settings.current_mut().gain_db = gain;
-                        this.restart(cx);
-                    },
-                ),
-            ));
-        if !available && !r.audio_device.is_empty() {
-            voice = voice.child(caption("所选设备不可用，请刷新设备或重新选择。", cx));
-        }
-        if !toggle_allowed {
-            voice = voice.child(caption("此型号使用遥控器麦克风时仅支持按住说话。", cx));
-        }
-        voice
     }
 
-    fn mouse(&self, cx: &Context<Self>) -> Div {
+    fn slider(&self, gain: bool, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let id = self.settings.selected_remote.clone();
+        let owner = cx.weak_entity();
         let r = self.settings.current();
-        let active = self.runtime.engine.mouse_mode();
-        let mut panel = card("鼠标模式", cx)
-            .child(field(
-                "方向键控制指针",
-                Button::new("mouse")
-                    .small()
-                    .when(active, |b| b.primary())
-                    .label(if active {
-                        "退出鼠标模式"
+        let (name, start, min, max) = if gain {
+            ("增益", r.gain_db as f32, 0., 24.)
+        } else {
+            ("指针速度", r.mouse_speed as f32, 1., 40.)
+        };
+        let slider =
+            window.use_keyed_state(SharedString::from(format!("{id}-{name}")), cx, |_, cx| {
+                cx.subscribe_self(move |_, event: &SliderEvent, cx| {
+                    if let SliderEvent::Change(_) = event {
+                        let _ = owner.update(cx, |_, cx| cx.notify());
+                    } else if let SliderEvent::Release(SliderValue::Single(value)) = event {
+                        let _ = owner.update(cx, |this, cx| {
+                            if this.settings.selected_remote != id {
+                                return;
+                            }
+                            if gain {
+                                let value = *value as u8;
+                                if value != this.settings.current().gain_db {
+                                    this.settings.current_mut().gain_db = value;
+                                    this.restart(cx);
+                                }
+                            } else {
+                                this.settings.current_mut().mouse_speed = *value as i32;
+                                this.save(cx);
+                            }
+                        });
+                    }
+                })
+                .detach();
+                SliderState::new()
+                    .min(min)
+                    .max(max)
+                    .step(1.)
+                    .default_value(start)
+            });
+        let value = slider.read(cx).value();
+        row()
+            .gap(px(12.))
+            .h(px(21.))
+            .child(name)
+            .child(
+                div()
+                    .flex_1()
+                    .when(gain, |d| d.max_w(px(400.)))
+                    .px(px(5.))
+                    .child(Slider::new(&slider).accessibility_label(name)),
+            )
+            .child(
+                div()
+                    .text_right()
+                    .font_family("Consolas")
+                    .w(px(if gain { 48. } else { 26. }))
+                    .when(gain, |d| d.text_size(px(CAPTION_SIZE)))
+                    .child(if gain {
+                        format!("{value} dB")
                     } else {
-                        "进入鼠标模式"
-                    })
-                    .disabled(!self.settings.setup_done || !self.settings.mapping_enabled)
-                    .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx))),
+                        value.to_string()
+                    }),
+            )
+    }
+
+    fn audio(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        card(Symbol::Wave, "遥控器语音", cx)
+            .gap(px(12.))
+            .child(self.receiver(cx))
+            .child(
+                row()
+                    .justify_between()
+                    .child(self.remote_microphone(cx))
+                    .child(self.voice_badge(cx)),
+            )
+            .child(self.slider(true, window, cx))
+            .child(form_caption(
+                "0 dB 不额外放大。增益会放大环境噪声，可从 6–12 dB 开始。",
+                cx,
             ))
-            .child(field(
-                "指针速度",
-                picker(
-                    "speed",
-                    r.mouse_speed.to_string(),
-                    (1..=40).map(|i| (i.to_string(), i)).collect(),
-                    cx,
-                    |this, speed, _, cx| {
-                        this.settings.current_mut().mouse_speed = speed;
-                        this.save(cx);
-                    },
-                ),
-            ));
+            .child(divider(cx))
+            .child(self.test_controls(cx))
+    }
+
+    fn mouse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
+        let r = self.settings.current();
+        let action = if self.runtime.engine.mouse_mode() {
+            "退出鼠标模式"
+        } else {
+            "进入鼠标模式"
+        };
+        let mut clicks = row().gap_4();
         for (i, (title, key, other)) in [
-            ("左键", &r.mouse_left, &r.mouse_right),
-            ("右键", &r.mouse_right, &r.mouse_left),
+            ("鼠标左键", &r.mouse_left, &r.mouse_right),
+            ("鼠标右键", &r.mouse_right, &r.mouse_left),
         ]
         .into_iter()
         .enumerate()
         {
-            let mut choices = vec![("未分配".to_owned(), String::new())];
+            let mut choices = vec![("未设置".to_owned(), String::new())];
             choices.extend(
                 self.settings
                     .remote()
@@ -238,190 +409,219 @@ impl Dashboard {
                     })
                     .map(|k| (key_name(k).to_owned(), k.clone())),
             );
-            panel = panel.child(field(
-                title,
-                picker(
-                    ("click", i),
-                    if key.is_empty() {
-                        "未分配"
-                    } else {
-                        key_name(key)
-                    }
-                    .to_owned(),
-                    choices,
-                    cx,
-                    move |this, key, _, cx| {
-                        let r = this.settings.current_mut();
-                        if i == 0 {
-                            r.mouse_left = key;
+            let remote = self.settings.selected_remote.clone();
+            clicks = clicks.child(
+                row()
+                    .gap(px(12.))
+                    .flex_1()
+                    .child(title)
+                    .child(shared_picker(
+                        Button::new(("click", i)).flex_1().h(px(21.)),
+                        if key.is_empty() {
+                            "未设置"
                         } else {
-                            r.mouse_right = key;
+                            key_name(key)
                         }
-                        this.save(cx);
-                    },
-                ),
-            ));
-        }
-        panel
-    }
-
-    fn global_keys(&self, cx: &Context<Self>) -> Div {
-        let s = &self.settings;
-        let mut panel = card("全局按键", cx).child(caption(
-            "选择空闲按键可转移整组动作。原按键恢复为方案设置，冲突的鼠标点击绑定将解除。",
-            cx,
-        ));
-        if s.current().globals.is_empty() {
-            return panel.child(caption("请先在按键映射中将按键设为全局。", cx));
-        }
-        for (index, (source, binding)) in s.current().globals.iter().enumerate() {
-            let choices = s
-                .remote()
-                .inputs
-                .iter()
-                .filter(|k| k.as_str() != "options" && !s.current().globals.contains_key(*k))
-                .map(|k| (key_name(k).to_owned(), k.clone()))
-                .collect();
-            let id = source.clone();
-            let summary = format!(
-                "{}   ·   {}",
-                key_name(source),
-                s.action_label(&binding.single)
-            );
-            panel = panel.child(row().child(div().flex_1().truncate().child(summary)).child(
-                picker(
-                    ("global-target", index),
-                    "移至按键",
-                    choices,
-                    cx,
-                    move |this, target, _, cx| {
-                        if this.settings.move_global(&id, &target) {
+                        .to_owned(),
+                        choices.into(),
+                        cx,
+                        move |this, key, _, cx| {
+                            let current = this.settings.current();
+                            let other = if i == 0 {
+                                &current.mouse_right
+                            } else {
+                                &current.mouse_left
+                            };
+                            if this.settings.selected_remote != remote
+                                || !key.is_empty()
+                                    && (other == &key || current.globals.contains_key(&key))
+                            {
+                                return;
+                            }
+                            let r = this.settings.current_mut();
+                            if i == 0 {
+                                r.mouse_left = key;
+                            } else {
+                                r.mouse_right = key;
+                            }
                             this.save(cx);
-                        }
-                    },
-                ),
-            ));
+                        },
+                    )),
+            );
         }
-        panel
+        card(Symbol::Mouse, "鼠标模式设置", cx)
+            .child(clicks)
+            .child(div().text_color(cx.theme().muted_foreground).child(
+                "按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。",
+            ))
+            .child(self.slider(false, window, cx))
+            .child(
+                row().justify_end().child(
+                    Button::new("mouse")
+                        .small()
+                        .h(px(20.))
+                        .body_label(action)
+                        .disabled(!self.settings.mapping_enabled)
+                        .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx))),
+                ),
+            )
     }
 
-    pub(super) fn connection(&self, cx: &Context<Self>) -> AnyElement {
-        let remote = self.settings.remote();
-        let ready = self.settings.setup_done;
-        let how = match remote.id.as_str() {
-            "g10s-pro-bt" => {
-                "同时长按 OK 和返回，指示灯闪烁后连接 G10_REMOTE。关闭飞鼠再测试按键。"
-            }
-            "google-g9n9n" => {
-                "同时长按返回和主页，待指示灯闪烁后，在蓝牙设置中选择 Chromecast 遥控器。"
-            }
-            _ => "同时长按主页和菜单，待遥控器出现在蓝牙列表后松开，再选择对应设备。",
-        };
-        let title = if !ready {
-            "连接你的遥控器"
-        } else if remote.has_voice() {
-            "连接与语音"
-        } else {
-            "连接与按键"
-        };
-        let mut steps = card(
-            if ready {
-                "蓝牙连接"
-            } else {
-                "先在 Windows 中配对"
-            },
-            cx,
-        )
-        .child(caption(how, cx))
-        .child(
-            row()
+    fn connection_info(&self, cx: &Context<Self>) -> Div {
+        let battery = self.runtime.battery;
+        let info = |name: &'static str, connected: bool, hint: &String| {
+            column()
+                .flex_1()
+                .gap_1()
+                .child(form_caption(name, cx))
                 .child(
-                    Button::new("pair")
-                        .small()
-                        .label("打开蓝牙设置")
-                        .on_click(cx.listener(|_, _, _, cx| cx.open_url("ms-settings:bluetooth"))),
+                    row()
+                        .gap(px(5.))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(dashboard::connection_dot(connected))
+                        .child(if connected {
+                            "已连接"
+                        } else {
+                            "等待连接"
+                        }),
                 )
-                .when(ready, |el| {
-                    el.child(
-                        Button::new("retry")
-                            .small()
-                            .label("重新连接")
+                .id(name)
+                .tooltip({
+                    let text = hint.clone();
+                    move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(text.clone()).build(w, cx)
+                    }
+                })
+        };
+        panel(cx)
+            .child(
+                row()
+                    .min_h(px(21.))
+                    .gap(px(12.))
+                    .child(heading(Symbol::Radio, "连接信息", cx))
+                    .child(div().flex_1())
+                    .child(
+                        self.form_button("retry", "立即重新连接")
                             .disabled(!self.settings.mapping_enabled)
                             .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                     )
-                }),
-        )
-        .child(caption(
-            "映射仅针对所选型号。Windows 可能同时执行原按键的系统操作。",
-            cx,
-        ));
-        if ready {
-            steps = steps
-                .child(caption(self.runtime.input_status.clone(), cx))
-                .when_some(self.runtime.last_key, |el, (key, _)| {
-                    el.child(format!("刚刚按下了{}", key_name(key)))
-                });
-        } else {
-            steps = steps.child(
-                Button::new("setup")
-                    .primary()
-                    .label("启用映射并查看按键")
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.settings.setup_done = true;
-                        this.settings.mapping_enabled = true;
-                        this.restart(cx);
-                        this.navigate(Page::Mapping, w, cx);
-                    })),
-            );
-        }
-        let left = div()
-            .flex_shrink_0()
-            .w(px(210.))
-            .flex()
-            .flex_col()
-            .gap_3()
-            .items_center()
-            .rounded_xl()
-            .bg(cx.theme().muted.opacity(0.64))
-            .p_4()
-            .child(
-                img(self.remote_image.clone())
-                    .w(px(150.))
-                    .h(px(294.))
-                    .object_fit(ObjectFit::Contain),
-            )
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(remote.short_name.clone()),
-            )
-            .child(caption(remote.model.clone(), cx))
-            .child(caption("在右上角切换型号", cx));
-        let mut right = div()
-            .flex_1()
-            .min_w(px(0.))
-            .flex()
-            .flex_col()
-            .gap_4()
-            .child(steps);
-        if remote.has_voice() {
-            right = right.child(self.audio(cx));
-        }
-        column()
-            .gap_4()
-            .child(
-                div()
-                    .text_2xl()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
+                    .child(self.bluetooth()),
             )
             .child(
                 row()
+                    .gap(px(16.))
                     .items_start()
-                    .gap_4()
-                    .child(left)
-                    .child(right.child(self.global_keys(cx)).child(self.mouse(cx))),
+                    .child(info(
+                        "按键连接",
+                        self.runtime.connected,
+                        &self.runtime.input_status,
+                    ))
+                    .child(info(
+                        "语音连接",
+                        self.runtime.voice_ready,
+                        &self.runtime.voice_status,
+                    ))
+                    .child(
+                        column()
+                            .w(px(62.))
+                            .gap_1()
+                            .child(form_caption("电量", cx))
+                            .child(
+                                row()
+                                    .gap(px(8.))
+                                    .font_weight(FontWeight::MEDIUM)
+                                    .text_color(cx.theme().muted_foreground)
+                                    .child(
+                                        Icon::new(match battery {
+                                            Some(75..) => IconName::BatteryFull,
+                                            Some(35..) => IconName::BatteryMedium,
+                                            Some(_) => IconName::BatteryLow,
+                                            None => IconName::Battery,
+                                        })
+                                        .size(px(16.)),
+                                    )
+                                    .child(
+                                        battery.map_or_else(|| "未知".into(), |v| format!("{v}%")),
+                                    ),
+                            ),
+                    ),
             )
+    }
+
+    pub(super) fn connection(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let remote = self.settings.remote();
+        let left = panel(cx)
+            .w(px(REMOTE_PANEL_WIDTH))
+            .mt(px(PAGE_PADDING))
+            .ml(px(PAGE_PADDING))
+            .items_center()
+            .child(
+                column()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .line_height(px(17.))
+                            .text_center()
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(remote.short_name.clone()),
+                    )
+                    .child(
+                        caption(remote.model.clone(), cx)
+                            .text_size(px(11.))
+                            .line_height(px(14.))
+                            .font_family("Consolas"),
+                    ),
+            )
+            .child(self.remote_art(REMOTE_PANEL_WIDTH - 2. * PANEL_INSET, 400.))
+            .child(div().w_full().h(px(36.)).child(self.remote_picker(cx)));
+        let right = div()
+            .overflow_y_scrollbar()
+            .id("connection-scroll")
+            .flex_1()
+            .min_w(px(0.))
+            .h_full()
+            .child(
+                column()
+                    .gap(px(16.))
+                    .py(px(PAGE_PADDING))
+                    .pr(px(PAGE_PADDING + SCROLLBAR_WIDTH))
+                    .child(self.connection_info(cx))
+                    .child(self.audio(window, cx))
+                    .child(self.microphone_panel(cx))
+                    .child(self.global_keys(cx))
+                    .child(self.mouse(window, cx)),
+            );
+        row()
+            .size_full()
+            .items_start()
+            .gap(px(16.))
+            .child(left)
+            .child(right)
             .into_any_element()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_remote_fits_both_frames_without_distorting_the_markers() {
+        for remote in remotes() {
+            let (ratio, markers) = mapping::layout(&remote.artwork);
+            for (max_w, max_h) in [(90., 356.), (REMOTE_PANEL_WIDTH - 2. * PANEL_INSET, 400.)] {
+                let (width, height) = artwork_size(ratio, max_w, max_h);
+                assert!(width > 0. && height > 0.);
+                assert!(width <= max_w + 0.001 && height <= max_h + 0.001);
+                assert!((width - max_w).abs() < 0.001 || (height - max_h).abs() < 0.001);
+                assert!((width / height - ratio).abs() < 0.001);
+                for &(_, x, y) in markers {
+                    assert!((0. ..=width).contains(&(x * width)));
+                    assert!((0. ..=height).contains(&(y * height)));
+                }
+            }
+        }
     }
 }

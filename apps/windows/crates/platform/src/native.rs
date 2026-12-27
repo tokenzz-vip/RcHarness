@@ -1,6 +1,4 @@
-#[cfg(not(test))]
 use crate::desktop::{Event, Key};
-#[cfg(not(test))]
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::{
     Win32::{
@@ -8,16 +6,15 @@ use windows::{
         System::{Registry::*, Threading::*},
         UI::WindowsAndMessaging::*,
     },
-    core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
+    core::{BOOL, PCWSTR, PWSTR, w},
 };
 
-#[cfg(not(test))]
 fn keyboard(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS, down: bool) -> INPUT {
     let mut flags = flags;
     if !down {
         flags |= KEYEVENTF_KEYUP;
     }
-    if matches!(vk,0x21..=0x28|0x2d|0x2e|0x5b|0xa6..=0xb3) {
+    if matches!(vk, 0x21..=0x28 | 0x2d | 0x2e | 0x5b..=0x5c | 0x6f | 0xa3 | 0xa5..=0xb3) {
         flags |= KEYEVENTF_EXTENDEDKEY;
     }
     INPUT {
@@ -32,7 +29,6 @@ fn keyboard(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS, down: bool) -> INPUT {
         },
     }
 }
-#[cfg(not(test))]
 fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     INPUT {
         r#type: INPUT_MOUSE,
@@ -48,34 +44,47 @@ fn mouse(dx: i32, dy: i32, data: i32, flags: MOUSE_EVENT_FLAGS) -> INPUT {
     }
 }
 
+fn native_input(event: &Event) -> INPUT {
+    match *event {
+        Event::Key(Key::NumEnter, down) => keyboard(VK_RETURN.0, 0x1c, KEYEVENTF_EXTENDEDKEY, down),
+        Event::Key(Key::Virtual(code), down) => {
+            // Right Shift has its own scan code, not an E0 prefix.
+            let (vk, scan) = match VIRTUAL_KEY(code) {
+                VK_CONTROL => (VK_LCONTROL, 0),
+                VK_MENU => (VK_LMENU, 0),
+                VK_SHIFT => (VK_LSHIFT, 0),
+                VK_RSHIFT => (VK_RSHIFT, 0x36),
+                vk => (vk, 0),
+            };
+            keyboard(vk.0, scan, KEYBD_EVENT_FLAGS(0), down)
+        }
+        Event::Unicode(unit, down) => keyboard(0, unit, KEYEVENTF_UNICODE, down),
+        Event::Move(x, y) => mouse(x, y, 0, MOUSEEVENTF_MOVE),
+        Event::Scroll(d) => mouse(0, 0, d * 120, MOUSEEVENTF_WHEEL),
+        Event::Key(Key::Mouse(right), down) => mouse(
+            0,
+            0,
+            0,
+            match (right, down) {
+                (false, true) => MOUSEEVENTF_LEFTDOWN,
+                (false, false) => MOUSEEVENTF_LEFTUP,
+                (true, true) => MOUSEEVENTF_RIGHTDOWN,
+                (true, false) => MOUSEEVENTF_RIGHTUP,
+            },
+        ),
+    }
+}
+
 #[cfg(not(test))]
-pub(super) fn post(events: &[Event]) -> Result<(), String> {
+pub(super) fn post(events: &[Event]) -> Result<(), usize> {
+    let mut sent = 0;
     for batch in events.chunks(128) {
-        let input = batch
-            .iter()
-            .map(|event| match *event {
-                Event::Key(Key::Virtual(code), down) => {
-                    keyboard(code, 0, KEYBD_EVENT_FLAGS(0), down)
-                }
-                Event::Unicode(unit, down) => keyboard(0, unit, KEYEVENTF_UNICODE, down),
-                Event::Move(x, y) => mouse(x, y, 0, MOUSEEVENTF_MOVE),
-                Event::Scroll(d) => mouse(0, 0, d * 120, MOUSEEVENTF_WHEEL),
-                Event::Key(Key::Mouse(right), down) => mouse(
-                    0,
-                    0,
-                    0,
-                    match (right, down) {
-                        (false, true) => MOUSEEVENTF_LEFTDOWN,
-                        (false, false) => MOUSEEVENTF_LEFTUP,
-                        (true, true) => MOUSEEVENTF_RIGHTDOWN,
-                        (true, false) => MOUSEEVENTF_RIGHTUP,
-                    },
-                ),
-            })
-            .collect::<Vec<_>>();
+        let input = batch.iter().map(native_input).collect::<Vec<_>>();
         // INPUT objects, including all union members, live through this synchronous call.
-        if unsafe { SendInput(&input, size_of::<INPUT>() as i32) } != input.len() as u32 {
-            return Err("Windows 拒绝了部分输入，请检查前台应用权限。".into());
+        let accepted = unsafe { SendInput(&input, size_of::<INPUT>() as i32) } as usize;
+        sent += accepted;
+        if accepted != input.len() {
+            return Err(sent);
         }
     }
     Ok(())
@@ -106,7 +115,7 @@ fn process_name(hwnd: HWND) -> Option<String> {
 pub fn foreground() -> Option<String> {
     process_name(unsafe { GetForegroundWindow() })
 }
-fn windows() -> Vec<(String, HWND)> {
+pub(super) fn windows() -> Vec<(String, HWND)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // EnumWindows invokes callbacks synchronously on the calling thread.
         if unsafe { IsWindowVisible(hwnd).as_bool() }
@@ -210,59 +219,49 @@ pub fn set_startup(enable: bool) -> Result<(), String> {
     result.ok().map_err(|e| e.to_string())
 }
 
-// A non-activating native popup keeps the target editor focused during remote selection.
-#[derive(Default)]
-pub struct Popup(Option<HWND>);
-impl Popup {
-    pub fn show(&mut self, text: &str) {
-        unsafe {
-            if self.0.is_none() {
-                self.0 = CreateWindowExW(
-                    WS_EX_NOACTIVATE | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_STATICEDGE,
-                    w!("STATIC"),
-                    None,
-                    WS_POPUP | WS_BORDER | WINDOW_STYLE(0x80),
-                    0,
-                    0,
-                    0,
-                    0,
-                    None,
-                    None,
-                    None,
-                    None,
-                )
-                .ok();
-            }
-            let Some(hwnd) = self.0 else { return };
-            let height = 32 + 24 * text.lines().count() as i32;
-            let width = 580;
-            let x = (GetSystemMetrics(SM_CXSCREEN) - width) / 2;
-            let y = (GetSystemMetrics(SM_CYSCREEN) - height) / 2;
-            let _ = SetWindowTextW(hwnd, &HSTRING::from(text));
-            let _ = SetWindowPos(
-                hwnd,
-                Some(HWND_TOPMOST),
-                x,
-                y,
-                width,
-                height,
-                SWP_NOACTIVATE | SWP_SHOWWINDOW,
-            );
-        }
-    }
-    pub fn hide(&mut self) {
-        if let Some(hwnd) = self.0 {
-            unsafe {
-                let _ = ShowWindow(hwnd, SW_HIDE);
-            }
-        }
-    }
-}
-impl Drop for Popup {
-    fn drop(&mut self) {
-        if let Some(hwnd) = self.0.take() {
-            unsafe {
-                let _ = DestroyWindow(hwnd);
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_events_encode_both_edges_without_sending_input() {
+        for (token, vk, extended) in [
+            ("CapsLock", VK_CAPITAL, false),
+            ("Help", VK_HELP, false),
+            ("NumClear", VK_CLEAR, false),
+            ("NumEquals", VK_OEM_NEC_EQUAL, false),
+            ("NumDivide", VK_DIVIDE, true),
+            ("NumMultiply", VK_MULTIPLY, false),
+            ("NumSubtract", VK_SUBTRACT, false),
+            ("NumAdd", VK_ADD, false),
+            ("NumDecimal", VK_DECIMAL, false),
+            ("NumEnter", VK_RETURN, true),
+            ("Enter", VK_RETURN, false),
+            ("LCtrl", VK_LCONTROL, false),
+            ("RCtrl", VK_RCONTROL, true),
+            ("LAlt", VK_LMENU, false),
+            ("RAlt", VK_RMENU, true),
+            ("LShift", VK_LSHIFT, false),
+            ("RShift", VK_RSHIFT, false),
+            ("LWin", VK_LWIN, true),
+            ("RWin", VK_RWIN, true),
+        ] {
+            let key = Key::from_token(token).unwrap();
+            for down in [true, false] {
+                let event = native_input(&Event::Key(key, down));
+                assert_eq!(event.r#type, INPUT_KEYBOARD);
+                // The keyboard branch above initialized the ki union member.
+                let keyboard = unsafe { event.Anonymous.ki };
+                assert_eq!(keyboard.wVk, vk, "{token}");
+                assert_eq!(
+                    keyboard.dwFlags.contains(KEYEVENTF_EXTENDEDKEY),
+                    extended,
+                    "{token}"
+                );
+                assert_eq!(keyboard.dwFlags.contains(KEYEVENTF_KEYUP), !down, "{token}");
+                if vk == VK_RSHIFT {
+                    assert_eq!(keyboard.wScan, 0x36);
+                }
             }
         }
     }

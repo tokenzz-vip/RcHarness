@@ -62,19 +62,32 @@ impl Dashboard {
     // Selection in the editor belongs to its draft. Filtering the library never
     // mutates an action or causes an application switch.
     pub(crate) fn tag_buttons(&self, draft: Option<&[String]>, cx: &Context<Self>) -> Div {
-        let selected = draft.unwrap_or(&self.library.tag_filter);
-        let assigning = draft.is_some();
+        self.tag_selection(draft, None, cx)
+    }
+
+    pub(super) fn tag_selection(
+        &self,
+        values: Option<&[String]>,
+        step: Option<usize>,
+        cx: &Context<Self>,
+    ) -> Div {
+        let selected = values.unwrap_or(&self.library.tag_filter);
+        let assigning = values.is_some() && step.is_none();
         let mut buttons = row().flex_wrap();
         if assigning {
             buttons = buttons.child(caption("标签（可多选）", cx));
         } else {
             buttons = buttons.child(
-                Button::new("all-tags")
+                Button::new(("all-tags", step.unwrap_or(MAX_MACRO_STEPS)))
                     .small()
-                    .label("全部标签")
+                    .body_label("全部标签")
                     .when(selected.is_empty(), |b| b.primary())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.library.tag_filter.clear();
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(i) = step {
+                            this.change_step_filter(i, Vec::clear, cx);
+                        } else {
+                            this.library.tag_filter.clear();
+                        }
                         this.library.deleting = None;
                         cx.notify();
                     })),
@@ -89,21 +102,26 @@ impl Dashboard {
                 tag.name.clone()
             };
             Button::new((
-                if assigning {
+                if step.is_some() {
+                    "step-filter"
+                } else if assigning {
                     "tag-assign"
                 } else {
                     "tag-filter"
                 },
-                i,
+                i * MAX_MACRO_STEPS + step.unwrap_or(0),
             ))
             .small()
-            .label(name)
+            .body_label(name)
             .tooltip(tag.name.clone())
             .when(selected, |b| b.primary())
             .on_click(cx.listener(move |this, _, _, cx| {
-                if assigning {
+                if let Some(i) = step {
+                    this.change_step_filter(i, |tags| toggle(tags, &id), cx);
+                } else if assigning {
                     if let Some(editor) = &mut this.library.editor {
                         toggle(&mut editor.tags, &id);
+                        this.store_macro(cx);
                     }
                 } else {
                     toggle(&mut this.library.tag_filter, &id);
@@ -122,62 +140,60 @@ impl Manager {
             .child(
                 div()
                     .flex_1()
-                    .child(Input::new(&self.name).aria_label("标签名称")),
+                    .min_w(px(0.))
+                    .child(title_input(&self.name, "标签名称")),
             )
             .when(self.editing.is_some(), |bar| {
                 bar.child(
-                    Button::new("cancel-tag-edit")
-                        .label("取消")
+                    action_button("cancel-tag-edit", "取消")
                         .on_click(cx.listener(|this, _, w, cx| this.manage_tags(w, cx))),
                 )
             })
             .child(
-                Button::new("save-tag")
-                    .label(if self.editing.is_some() {
+                action_button(
+                    "save-tag",
+                    if self.editing.is_some() {
                         "保存名称"
                     } else {
                         "新建标签"
-                    })
-                    .primary()
-                    .on_click(cx.listener(|this, _, w, cx| this.commit_tag(w, cx))),
+                    },
+                )
+                .primary()
+                .on_click(cx.listener(|this, _, w, cx| this.commit_tag(w, cx))),
             );
         let builtins = BUILTIN_TAGS
             .iter()
             .map(|tag| tag.name.as_str())
             .collect::<Vec<_>>()
             .join("、");
-        let mut page = column()
-            .child(
-                row()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child("管理标签"),
-                    )
-                    .child(Button::new("close-manager").label("返回组合动作").on_click(
-                        cx.listener(|this, _, _, cx| {
-                            this.library.manager = None;
-                            this.library.deleting = None;
-                            cx.notify();
-                        }),
-                    )),
-            )
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("内置标签 · 只读"),
-            )
-            .child(caption(builtins, cx))
-            .child(
-                div()
-                    .text_base()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child("自定义标签"),
-            )
-            .child(buttons);
+        let mut page =
+            column()
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(18.))
+                                .line_height(px(22.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child("管理标签"),
+                        )
+                        .child(action_button("close-manager", "返回组合动作").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.library.manager = None;
+                                this.library.deleting = None;
+                                cx.notify();
+                            }),
+                        )),
+                )
+                .child(
+                    row()
+                        .child(heading("内置标签"))
+                        .child(caption("· 只读", cx)),
+                )
+                .child(div().text_size(px(BODY_SIZE)).child(builtins))
+                .child(heading("自定义标签"))
+                .child(buttons);
         if self.editing.is_none() {
             page = page.children(dashboard.undo_controls(cx));
         }
@@ -194,12 +210,14 @@ impl Manager {
             } else {
                 format!("{count} 个组合动作")
             };
-            let line = row().py_2().child(details(tag.name.clone(), detail, cx));
+            let line = row()
+                .py_2()
+                .child(details(tag.name.clone(), detail, cx).font_weight(FontWeight::NORMAL));
             if deleting {
                 line.child(
                     Button::new(("cancel-tag-delete", i))
                         .small()
-                        .label("取消")
+                        .body_label("取消")
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.library.deleting = None;
                             cx.notify();
@@ -209,7 +227,7 @@ impl Manager {
                     Button::new(("confirm-tag-delete", i))
                         .small()
                         .danger()
-                        .label("确认删除")
+                        .body_label("确认删除")
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.change_library(Some(LibraryItem::Tag(i)), cx)
                         })),
@@ -218,7 +236,7 @@ impl Manager {
                 line.child(
                     Button::new(("rename-tag", i))
                         .small()
-                        .label("改名")
+                        .sized_label("改名", 11.)
                         .disabled(self.editing.is_some())
                         .on_click(cx.listener(move |this, _, w, cx| this.edit_tag(i, w, cx))),
                 )
@@ -226,7 +244,7 @@ impl Manager {
                     Button::new(("remove-tag", i))
                         .small()
                         .ghost()
-                        .label("删除")
+                        .sized_label("删除", 11.)
                         .disabled(self.editing.is_some())
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.library.deleting = Some(i);

@@ -6,11 +6,17 @@ use rcharness_core::{
     gestures::Input,
 };
 mod panel;
+mod tap_sync;
+mod voice_key;
 use panel::{Panel, Response};
+use voice_key::{Source, VoiceKey};
 
 pub(super) struct Runtime {
     pub(super) engine: Engine,
     pub(super) connected: bool,
+    pub(super) voice_ready: bool,
+    audio_session: u64,
+    pub(super) held: std::collections::BTreeSet<&'static str>,
     pub(super) battery: Option<u8>,
     pub(super) pcm_received: bool,
     pub(super) voice_status: String,
@@ -18,25 +24,30 @@ pub(super) struct Runtime {
     pub(super) tray: Option<platform::Tray>,
     pub(super) dirty: Option<Instant>,
     pub(super) front: String,
+    pub(super) running: Vec<String>,
+    check_running: Instant,
     pub(super) last_key: Option<(&'static str, Instant)>,
     monitor: Option<input::Monitor>,
     voice: Option<voice::Voice>,
     sender: platform::desktop::Sender,
     popup: platform::Popup,
     panel: Option<Panel>,
-    opened: Instant,
     start: Instant,
     check_app: Instant,
-    voice_edge: Option<bool>,
-    last_release: Option<(bool, Instant)>,
+    voice_key: VoiceKey,
+    tap_sync: tap_sync::TapSync,
+    last_day: u32,
 }
 
 impl Runtime {
-    pub(super) fn new(s: &Settings) -> Self {
+    pub(super) fn new(s: &Settings, guide: Option<&Setup>) -> Self {
         let now = Instant::now();
         let mut runtime = Self {
             engine: Engine::default(),
             connected: false,
+            voice_ready: false,
+            audio_session: 0,
+            held: Default::default(),
             battery: None,
             pcm_received: false,
             voice_status: String::new(),
@@ -44,19 +55,21 @@ impl Runtime {
             tray: platform::Tray::start().ok(),
             dirty: None,
             front: String::new(),
+            running: Vec::new(),
+            check_running: now,
             last_key: None,
             monitor: None,
             voice: None,
             sender: Default::default(),
             popup: Default::default(),
             panel: None,
-            opened: now,
             start: now,
             check_app: now,
-            voice_edge: None,
-            last_release: None,
+            voice_key: VoiceKey::default(),
+            tap_sync: Default::default(),
+            last_day: platform::local_day(),
         };
-        runtime.reconnect(s);
+        runtime.reconnect(s, guide);
         runtime
     }
     fn elapsed(&self, at: Instant) -> u64 {
@@ -65,10 +78,17 @@ impl Runtime {
     fn now(&self) -> u64 {
         self.elapsed(Instant::now())
     }
-    pub(super) fn reconnect(&mut self, s: &Settings) {
+    pub(super) fn listening(&self) -> bool {
+        self.monitor.is_some()
+    }
+
+    pub(super) fn reconnect(&mut self, s: &Settings, guide: Option<&Setup>) {
         self.monitor.take();
         self.voice.take();
+        self.tap_sync = Default::default();
         self.connected = false;
+        self.held.clear();
+        self.voice_ready = false;
         self.battery = None;
         self.pcm_received = false;
         self.last_key = None;
@@ -79,7 +99,7 @@ impl Runtime {
             "等待设置"
         }
         .into();
-        if !s.setup_done || !s.mapping_enabled {
+        if guide.map_or(!s.mapping_enabled, |g| g.step == GuideStep::Welcome) {
             return;
         }
         self.input_status = "等待按键连接".into();
@@ -87,13 +107,26 @@ impl Runtime {
             Ok(monitor) => self.monitor = Some(monitor),
             Err(e) => self.input_status = e,
         }
+        self.connect_voice(s);
+    }
+    fn connect_voice(&mut self, s: &Settings) {
+        self.voice.take();
+        self.voice_ready = false;
+        self.battery = None;
+        self.pcm_received = false;
         let r = s.current();
+        self.tap_sync = if r.sync_wechat() {
+            tap_sync::TapSync::new(&r.audio_device)
+        } else {
+            Default::default()
+        };
         if s.remote().has_voice() {
             self.voice = voice::connect(
                 &s.selected_remote,
                 r.remote_mic.then(|| r.audio_device.clone()),
                 r.gain_db,
-                r.voice_toggle && r.remote_mic,
+                r.voice_toggle,
+                self.monitor.as_ref(),
             );
             self.voice_status = if self.voice.is_some() {
                 "正在连接蓝牙语音…"
@@ -109,7 +142,7 @@ impl Runtime {
     }
     fn refresh_panel(&mut self, s: &Settings) {
         if let Some(p) = &self.panel {
-            self.popup.show(&p.label(s));
+            self.popup.show(&p.content(s));
         }
     }
 }
@@ -119,14 +152,23 @@ impl Dashboard {
         platform::running()
     }
     pub(super) fn cancel(&mut self) {
+        self.stop_audio_test();
         let rt = &mut self.runtime;
         rt.close();
-        rt.voice_edge = None;
-        rt.last_release = None;
+        rt.voice_key = VoiceKey::default();
         if rt.engine.voice_active() {
-            rt.dirty = Some(Instant::now());
+            rt.dirty.get_or_insert_with(Instant::now);
         }
-        let releases = rt.engine.cancel(&mut self.settings, rt.now());
+        if let Some(g) = &mut self.guide
+            && g.step == GuideStep::Trial
+        {
+            g.reset_trial();
+        }
+        let releases = rt.engine.cancel(
+            self.trial.as_deref_mut().unwrap_or(&mut self.settings),
+            rt.now(),
+        );
+        self.trial = None;
         self.effects(releases);
         self.runtime.sender.release();
     }
@@ -146,17 +188,27 @@ impl Dashboard {
     }
     pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
         self.cancel();
-        self.runtime.reconnect(&self.settings);
+        if let Some(g) = &mut self.guide
+            && g.step >= GuideStep::Audio
+        {
+            g.configured = false;
+            self.runtime.connect_voice(&self.settings);
+        } else {
+            if let Some(g) = &mut self.guide {
+                g.input_lost();
+            }
+            self.runtime.reconnect(&self.settings, self.guide.as_ref());
+        }
         self.save(cx);
     }
     pub(super) fn toggle_mapping(&mut self, cx: &mut Context<Self>) {
-        if self.settings.setup_done {
+        if self.guide.is_none() {
             self.settings.mapping_enabled = !self.settings.mapping_enabled;
             self.restart(cx);
         }
     }
     pub(super) fn toggle_mouse(&mut self, cx: &mut Context<Self>) {
-        if !self.settings.setup_done || !self.settings.mapping_enabled {
+        if self.guide.is_some() || !self.settings.mapping_enabled {
             return;
         }
         let enabled = !self.runtime.engine.mouse_mode();
@@ -170,9 +222,14 @@ impl Dashboard {
     }
 
     fn show_panel(&mut self, p: Panel) {
+        let mouse = self.runtime.engine.mouse_mode();
         self.cancel();
+        if mouse {
+            let rt = &mut self.runtime;
+            let effects = rt.engine.set_mouse_mode(&mut self.settings, rt.now(), true);
+            self.effects(effects);
+        }
         self.runtime.panel = Some(p);
-        self.runtime.opened = Instant::now();
         self.runtime.refresh_panel(&self.settings);
     }
     fn respond(&mut self, response: Response) {
@@ -203,31 +260,81 @@ impl Dashboard {
 
     fn effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
+            let effect = if let Effect::VoiceTap(keys, edge) = effect {
+                let rt = &mut self.runtime;
+                let Some(shortcut) = rt.tap_sync.edge(rt.now(), keys, edge) else {
+                    continue;
+                };
+                shortcut
+            } else {
+                effect
+            };
             match effect {
                 Effect::DrainVoice(id) => {
-                    self.runtime.dirty = Some(Instant::now());
+                    self.runtime.voice_key.capture(false);
+                    if let Some(g) = &mut self.guide {
+                        g.draining(id);
+                    }
+                    self.runtime.dirty.get_or_insert_with(Instant::now);
                     if let Some(voice) = &self.runtime.voice {
                         voice.finish(id);
                     } else {
-                        let releases = self.runtime.engine.drained(id);
+                        // A lost adapter cannot acknowledge successful output.
+                        let rt = &mut self.runtime;
+                        let releases = rt.engine.handle(
+                            self.trial.as_deref_mut().unwrap_or(&mut self.settings),
+                            rt.now(),
+                            "options",
+                            Input::Cancel,
+                        );
+                        if let Some(g) = &mut self.guide {
+                            g.reset_trial();
+                        }
                         self.effects(releases);
                     }
                 }
-                Effect::Voice(on) => {
-                    if on {
-                        self.runtime.pcm_received = false;
+                Effect::VoiceStopped(ack) => {
+                    if let Some(g) = &mut self.guide {
+                        g.ended(ack, self.settings.current().remote_mic);
                     }
-                    self.runtime.dirty = Some(Instant::now());
+                }
+                Effect::Voice(on) => {
+                    self.runtime.voice_key.capture(on);
+                    if on {
+                        self.stop_audio_test();
+                        self.runtime.audio_session = self.runtime.audio_session.wrapping_add(1);
+                        self.runtime.pcm_received = false;
+                        if let Some(g) = &mut self.guide {
+                            g.started();
+                        }
+                    }
+                    self.runtime.dirty.get_or_insert_with(Instant::now);
                     if self.settings.current().remote_mic
                         && let Some(voice) = &self.runtime.voice
                     {
-                        voice.set_capture(on);
+                        if on {
+                            voice.open(
+                                self.runtime.audio_session,
+                                self.runtime.voice_key.via_hid_tap(),
+                            );
+                        } else {
+                            voice.cancel();
+                        }
                     }
                 }
-                Effect::Switcher => {
-                    if let Some(panel) =
-                        Panel::switcher(&self.settings, &self.running_apps(), &self.runtime.front)
-                    {
+                Effect::Switcher {
+                    trigger,
+                    held,
+                    at_ms,
+                } => {
+                    if let Some(panel) = Panel::switcher(
+                        &self.settings,
+                        &self.running_apps(),
+                        &self.runtime.front,
+                        trigger,
+                        held,
+                        at_ms,
+                    ) {
                         self.show_panel(panel);
                     } else {
                         self.status = "当前没有已启用且正在运行的应用".into();
@@ -244,57 +351,115 @@ impl Dashboard {
                         self.status = e;
                     }
                 }
-                Effect::Overview => self.show_panel(Panel::Overview),
+                Effect::Overview => self.show_panel(Panel::Overview {
+                    mouse: self.runtime.engine.mouse_mode(),
+                }),
                 Effect::PhrasePad => self.show_panel(Panel::phrases(&self.settings)),
                 _ => {
                     if let Err(e) = self.runtime.sender.send(&effect) {
+                        if let Some(g) = &mut self.guide {
+                            g.reset_trial();
+                        }
+                        // A rejected hotkey must not leave the microphone
+                        // recording or allow the rest of a macro to run.
+                        let rt = &mut self.runtime;
+                        rt.close();
+                        rt.voice_key = VoiceKey::default();
+                        rt.held.clear();
+                        let releases = rt.engine.cancel(
+                            self.trial.as_deref_mut().unwrap_or(&mut self.settings),
+                            rt.now(),
+                        );
+                        if releases.contains(&Effect::Voice(false))
+                            && self.settings.current().remote_mic
+                            && let Some(voice) = &rt.voice
+                        {
+                            voice.cancel();
+                        }
+                        rt.sender.release();
+                        rt.tap_sync.reset();
                         self.status = e;
+                        break;
                     }
                 }
             }
         }
     }
 
-    fn button(&mut self, key: &'static str, input: Input, at: Instant, ble: bool) {
+    fn button(&mut self, key: &'static str, input: Input, at: Instant, source: Source) {
+        if self.tools.recording().is_some() {
+            return;
+        }
+        let live = self.readiness();
         let rt = &mut self.runtime;
-        // Some remotes deliver the same voice edge over both HID and ATVV.
-        // Keep one owner for each press. Never pair an unrelated release with it.
         if key == "options" {
-            match input {
-                Input::Down
-                    if rt.voice_edge.is_some()
-                        || rt.last_release.is_some_and(|(source, when)| {
-                            source != ble
-                                && at.saturating_duration_since(when) < Duration::from_millis(150)
-                        }) =>
-                {
-                    return;
+            let tap = self.settings.current().voice_toggle
+                && self.settings.remote().supports_mic_toggle()
+                && !rt.engine.switching()
+                && rt.panel.is_none();
+            let stopping = rt.engine.voice_busy() && !rt.engine.voice_active();
+            if source == Source::HidTap && !tap {
+                return;
+            }
+            let can_start = !live.needs_audio
+                || live.voice_ready
+                || rt.engine.voice_active()
+                || rt.engine.switching()
+                || rt.panel.is_some();
+            if !rt
+                .voice_key
+                .accept(input, source, at, can_start && !(tap && stopping), tap)
+            {
+                if !can_start && input == Input::Down {
+                    self.status = "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。".into();
                 }
-                Input::Down => rt.voice_edge = Some(ble),
-                _ if rt.voice_edge != Some(ble) => return,
-                _ => {
-                    rt.voice_edge = None;
-                    rt.last_release = Some((ble, at));
-                }
+                return;
+            }
+        }
+        if input == Input::Down {
+            rt.held.insert(key);
+            rt.last_key = Some((key, Instant::now()));
+        } else {
+            rt.held.remove(key);
+        }
+        if let Some(g) = &mut self.guide {
+            if input == Input::Cancel && key == "options" {
+                g.reset_trial();
+            }
+            if !g.observe_key(key, input == Input::Down, live) || self.trial.is_none() {
+                return;
             }
         }
         rt.engine.set_day(platform::local_day());
         let ms = rt.elapsed(at);
-        if input == Input::Down {
-            rt.last_key = Some((key, Instant::now()));
-            rt.dirty = Some(Instant::now());
+        if input == Input::Down && self.guide.is_none() {
+            rt.dirty.get_or_insert_with(Instant::now);
         }
+        if rt.panel.is_none()
+            && input != Input::Cancel
+            && rt.engine.next_deadline_ms().is_some_and(|t| t <= ms)
+        {
+            let due = rt
+                .engine
+                .advance(self.trial.as_deref_mut().unwrap_or(&mut self.settings), ms);
+            self.effects(due);
+        }
+        let rt = &mut self.runtime;
         if let Some(p) = rt.panel.as_mut() {
-            rt.opened = Instant::now();
             let response = p.handle(key, input, ms);
             self.respond(response);
         } else {
-            let effects = rt.engine.handle(&mut self.settings, ms, key, input);
+            let effects = rt.engine.handle(
+                self.trial.as_deref_mut().unwrap_or(&mut self.settings),
+                ms,
+                key,
+                input,
+            );
             self.effects(effects);
         }
     }
 
-    fn poll_input(&mut self) -> bool {
+    pub(super) fn poll_input(&mut self) -> bool {
         let mut changed = false;
         while let Some(event) = self
             .runtime
@@ -312,9 +477,12 @@ impl Dashboard {
                 input::Event::Disconnected => {
                     self.runtime.connected = false;
                     self.runtime.input_status = "等待按键重连".into();
+                    self.runtime.held.clear();
+                    self.runtime.last_key = None;
+                    self.guide_input_lost();
                     self.cancel();
                 }
-                input::Event::Button { key, input, at } => self.button(key, input, at, false),
+                input::Event::Button { key, input, at } => self.button(key, input, at, Source::Hid),
             }
         }
         while let Some(event) = self
@@ -326,39 +494,66 @@ impl Dashboard {
             changed = true;
             match event {
                 voice::Event::Status(text) => self.runtime.voice_status = text,
+                voice::Event::Ready => {
+                    self.runtime.voice_ready = true;
+                    self.runtime.voice_status = "蓝牙语音已连接".into();
+                }
                 voice::Event::Battery(level) => self.runtime.battery = Some(level),
                 voice::Event::Button(down) => self.button(
                     "options",
                     if down { Input::Down } else { Input::Up },
                     Instant::now(),
-                    true,
+                    Source::Ble,
                 ),
-                voice::Event::AudioStarted => self.runtime.pcm_received = true,
+                voice::Event::AudioStarted(id) => {
+                    if id == self.runtime.audio_session {
+                        self.runtime.pcm_received = true;
+                        if let Some(g) = &mut self.guide {
+                            g.samples();
+                        }
+                    }
+                }
                 voice::Event::Drained(id) => {
-                    let releases = self.runtime.engine.drained(id);
+                    let rt = &mut self.runtime;
+                    let now = rt.now();
+                    if !rt.engine.waiting_for_drain(id) || rt.tap_sync.defer_drain(now, id) {
+                        continue;
+                    }
+                    let releases = rt.engine.drained(id, now);
                     self.effects(releases);
                 }
-                voice::Event::Ended => {
+                voice::Event::Ended(id) => {
                     let rt = &mut self.runtime;
-                    rt.voice_edge = None;
-                    let mut effects = rt.engine.finish_voice(&mut self.settings, rt.now());
-                    effects.extend(rt.engine.handle(
-                        &mut self.settings,
-                        rt.now(),
-                        "options",
-                        Input::Up,
-                    ));
+                    if id != rt.audio_session || !rt.engine.voice_active() {
+                        continue;
+                    }
+                    rt.voice_key = VoiceKey::default();
+                    rt.held.remove("options");
+                    let settings = self.trial.as_deref_mut().unwrap_or(&mut self.settings);
+                    let mut effects = rt.engine.finish_voice(settings, rt.now());
+                    effects.extend(rt.engine.handle(settings, rt.now(), "options", Input::Up));
                     self.effects(effects);
                 }
                 voice::Event::Cancel(text) => {
                     self.runtime.voice_status = text;
+                    self.runtime.voice_ready = false;
+
                     self.runtime.battery = None;
                     self.runtime.pcm_received = false;
-                    if self.runtime.voice_edge == Some(true) || self.settings.current().remote_mic {
+                    if self.runtime.voice_key.depends_on_ble() || self.settings.current().remote_mic
+                    {
+                        self.runtime.held.remove("options");
+                        if let Some(g) = &mut self.guide {
+                            g.reset_trial();
+                            if self.settings.current().remote_mic && g.step > GuideStep::Audio {
+                                self.guide_audio_lost();
+                                continue;
+                            }
+                        }
                         let rt = &mut self.runtime;
-                        rt.voice_edge = None;
+                        rt.voice_key = VoiceKey::default();
                         let releases = rt.engine.handle(
-                            &mut self.settings,
+                            self.trial.as_deref_mut().unwrap_or(&mut self.settings),
                             rt.now(),
                             "options",
                             Input::Cancel,
@@ -368,22 +563,64 @@ impl Dashboard {
                 }
             }
         }
+        // Process both queues first, even when a slow UI poll sees the
+        // native notification and the fallback deadline in the same frame.
+        let now = Instant::now();
+        while self.runtime.voice_key.take_hid_tap(now) {
+            self.button("options", Input::Down, now, Source::HidTap);
+            self.button("options", Input::Up, now, Source::HidTap);
+            changed = true;
+        }
+        // Give physical input priority over a racing manual IME close.
+        let rt = &mut self.runtime;
+        let now = rt.now();
+        if let Some(action) = rt.tap_sync.poll(now) {
+            let effects = match action {
+                tap_sync::Action::Drained(id) => rt.engine.drained(id, now),
+                tap_sync::Action::Closed | tap_sync::Action::NoResponse => {
+                    if action == tap_sync::Action::NoResponse {
+                        self.status =
+                            "未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。"
+                                .into();
+                        if let Some(guide) = &mut self.guide {
+                            guide.reset_trial();
+                        }
+                    }
+                    rt.engine
+                        .finish_voice(self.trial.as_deref_mut().unwrap_or(&mut self.settings), now)
+                }
+            };
+            self.effects(effects);
+            changed = true;
+        }
         changed
     }
 
     pub(super) fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) -> u64 {
+        if let Some(tray) = &self.runtime.tray {
+            tray.update(
+                &self.settings.remote().model,
+                self.settings.mapping_enabled,
+                self.runtime.engine.mouse_mode(),
+                self.guide.is_some(),
+            );
+        }
         while let Some(action) = self.runtime.tray.as_ref().and_then(|tray| tray.poll()) {
             match action {
                 TrayAction::Suspend => {
                     self.cancel();
                     self.runtime.monitor.take();
                     self.runtime.voice.take();
+                    self.runtime.tap_sync = Default::default();
                     self.runtime.connected = false;
+                    self.runtime.voice_ready = false;
+                    self.runtime.held.clear();
+                    self.guide_input_lost();
                     self.flush();
                 }
                 TrayAction::Resume => {
                     self.cancel();
-                    self.runtime.reconnect(&self.settings);
+                    self.runtime.reconnect(&self.settings, self.guide.as_ref());
                     cx.notify();
                 }
                 TrayAction::Exit => {
@@ -391,25 +628,39 @@ impl Dashboard {
                     cx.quit();
                     return 500;
                 }
-                TrayAction::Show => {
+                TrayAction::Repository => cx.open_url(updates::REPOSITORY),
+                TrayAction::Website => cx.open_url(updates::WEBSITE),
+                TrayAction::Show | TrayAction::Guide | TrayAction::Reset => {
                     if self.runtime.engine.switching() || self.runtime.panel.is_some() {
                         self.cancel();
                     }
                     cx.activate(true);
                     window.activate_window();
+                    if matches!(action, TrayAction::Show) {
+                        continue;
+                    }
+                    if matches!(action, TrayAction::Guide) {
+                        self.open_guide(window, cx);
+                    } else if self.guide.is_none() && !self.feedback_busy(cx) {
+                        self.navigate(Page::Mapping, window, cx);
+                        self.confirm_reset = true;
+                        cx.notify();
+                    }
                 }
-                TrayAction::Mapping if !self.settings.setup_done => {
+                _ if self.guide.is_some() => {
                     cx.activate(true);
                     window.activate_window();
-                    self.navigate(Page::Connection, window, cx);
                 }
                 TrayAction::Mapping => self.toggle_mapping(cx),
                 TrayAction::Mouse => self.toggle_mouse(cx),
+                TrayAction::Overview if !self.settings.mapping_enabled => continue,
                 TrayAction::Overview => {
                     if self.runtime.panel.is_some() {
                         self.runtime.close();
                     } else {
-                        self.show_panel(Panel::Overview);
+                        self.show_panel(Panel::Overview {
+                            mouse: self.runtime.engine.mouse_mode(),
+                        });
                     }
                 }
             }
@@ -417,7 +668,31 @@ impl Dashboard {
         let mut changed = false;
         if self.runtime.check_app.elapsed() >= Duration::from_millis(250) {
             self.runtime.check_app = Instant::now();
-            if self.edit.is_none()
+            self.poll_updates(cx);
+            if self.page == Page::Statistics {
+                let today = platform::local_day();
+                if today != self.runtime.last_day {
+                    self.runtime.last_day = today;
+                    changed = true;
+                }
+            }
+            if self.page == Page::Apps
+                && self.runtime.check_running.elapsed() >= Duration::from_secs(2)
+            {
+                self.runtime.check_running = Instant::now();
+                let running = self.running_apps();
+                if running != self.runtime.running {
+                    self.runtime.running = running;
+                    changed = true;
+                }
+            }
+            self.runtime.popup.set_dark(cx.theme().is_dark());
+            if let Some(panel @ Panel::Switcher { .. }) = self.runtime.panel.as_mut() {
+                let response = panel.refresh_apps(&self.settings, &platform::running());
+                self.respond(response);
+            }
+            if self.guide.is_none()
+                && self.edit.is_none()
                 && !self.confirm_reset
                 && let Some(exe) = platform::foreground()
                 && self.runtime.front != exe
@@ -431,7 +706,7 @@ impl Dashboard {
                 self.runtime.front = exe;
                 if self.settings.activate_app(&self.runtime.front) {
                     self.confirm_reset = false;
-                    self.runtime.dirty = Some(Instant::now());
+                    self.runtime.dirty.get_or_insert_with(Instant::now);
                     if self.runtime.panel.is_some() {
                         self.runtime.refresh_panel(&self.settings);
                     }
@@ -439,10 +714,22 @@ impl Dashboard {
                 changed = true;
             }
         }
-        if self.runtime.panel.is_some() && self.runtime.opened.elapsed() > Duration::from_secs(20) {
-            self.runtime.close();
+        if self.runtime.panel.is_some()
+            && let Some(action) = self.runtime.popup.poll()
+        {
+            match action {
+                platform::PopupAction::Close => self.runtime.close(),
+                platform::PopupAction::Phrase(index) => {
+                    let now = self.runtime.now();
+                    if let Some(panel @ Panel::Phrases { .. }) = self.runtime.panel.as_mut() {
+                        let response = panel.click(index, now);
+                        self.respond(response);
+                    }
+                }
+            }
+            changed = true;
         }
-        if self.settings.setup_done && self.settings.mapping_enabled {
+        if self.guide.is_some() || self.settings.mapping_enabled {
             changed |= self.poll_input();
             let rt = &mut self.runtime;
             let now = rt.now();
@@ -450,11 +737,13 @@ impl Dashboard {
                 let response = panel.advance(now);
                 self.respond(response);
             } else if rt.engine.next_deadline_ms().is_some_and(|ms| ms <= now) {
-                let effects = rt.engine.advance(&mut self.settings, now);
+                let effects = rt
+                    .engine
+                    .advance(self.trial.as_deref_mut().unwrap_or(&mut self.settings), now);
                 changed |= effects.iter().any(|e| !matches!(e, Effect::Move(..)));
                 self.effects(effects);
             }
-            if !self.settings.mapping_enabled {
+            if self.guide.is_none() && !self.settings.mapping_enabled {
                 self.restart(cx);
                 changed = true;
             }
@@ -480,7 +769,7 @@ impl Dashboard {
         }
         if self.runtime.connected
             || self.runtime.panel.is_some()
-            || self.runtime.engine.voice_active()
+            || self.runtime.engine.voice_busy()
         {
             12
         } else {

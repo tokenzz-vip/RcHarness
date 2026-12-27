@@ -13,11 +13,15 @@ serde_json.workspace = true
 [target.'cfg(windows)'.dependencies]
 windows = {version = "0.62.2", features = [
     "Devices_Bluetooth_GenericAttributeProfile", "Devices_Enumeration",
+    "Security_Authorization_AppCapabilityAccess", "System",
     "Foundation_Collections", "Storage_Streams", "Web_Http_Headers",
     "Win32_Devices_HumanInterfaceDevice", "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_FunctionDiscovery", "Win32_UI_Shell_PropertiesSystem",
+    "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_Variant",
+    "Win32_System_RemoteDesktop",
     "Win32_Storage_FileSystem", "Win32_Security", "Win32_Devices_Properties",
-    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio",
+    "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Media_Audio", "Win32_Networking_WinHttp",
     "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_Threading",
     "Win32_System_SystemInformation", "Win32_System_WinRT",
-    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_HiDpi", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
 ]}

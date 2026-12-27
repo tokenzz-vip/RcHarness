@@ -4,6 +4,7 @@ use super::{
     Event,
     decode::{Buttons, Family},
     device::{self, Collection},
+    google::{Readers, SAMPLE_READY, STALE},
 };
 use rcharness_core::{gestures::Input, model::Remote};
 use std::{
@@ -34,6 +35,7 @@ impl Worker {
         remote: &'static Remote,
         family: Family,
         send: Sender<Event>,
+        readers: Readers,
     ) -> Result<Self, String> {
         static OWNER: Mutex<()> = Mutex::new(());
         let (ready, wait) = mpsc::channel();
@@ -53,7 +55,7 @@ impl Worker {
                 };
                 let id = unsafe { GetCurrentThreadId() };
                 if ready.send(Ok(id)).is_ok() {
-                    Listener::new(remote, family, send).run(window.0, id);
+                    Listener::new(remote, family, send, readers).run(window.0, id);
                 }
             })
             .map_err(|e| e.to_string())?;
@@ -164,6 +166,8 @@ struct Listener {
     family: Family,
     send: Sender<Event>,
     active: HashMap<usize, Collection>,
+    readers: Readers,
+    sampled: HashMap<usize, Instant>,
     pending: HashMap<usize, (u64, u64, Collection)>,
     buttons: Buttons,
     generation: u64,
@@ -172,13 +176,15 @@ struct Listener {
 }
 
 impl Listener {
-    fn new(remote: &'static Remote, family: Family, send: Sender<Event>) -> Self {
+    fn new(remote: &'static Remote, family: Family, send: Sender<Event>, readers: Readers) -> Self {
         let (model_tx, model_rx) = mpsc::channel();
         Self {
             remote,
             family,
             send,
             active: HashMap::new(),
+            readers,
+            sampled: HashMap::new(),
             pending: HashMap::new(),
             buttons: Buttons::default(),
             generation: 0,
@@ -212,6 +218,8 @@ impl Listener {
                     }
                 }
                 MODEL_READY => self.confirm_models(),
+                SAMPLE_READY => self.sample(hwnd, msg.wParam.0),
+                WM_TIMER if msg.hwnd == hwnd => self.watchdog(hwnd, msg.wParam.0),
                 _ => {}
             }
             // The built-in window procedure provides the required WM_INPUT cleanup.
@@ -259,6 +267,10 @@ impl Listener {
             return;
         };
         let Some(address) = candidate.check_address else {
+            if let Some((address, path)) = candidate.google_reader {
+                self.readers
+                    .attach(id, thread_id, self.remote, address, path);
+            }
             self.activate(id, candidate.collection);
             return;
         };
@@ -299,7 +311,7 @@ impl Listener {
         while let Ok(result) = self.model_rx.try_recv() {
             let matches = self
                 .family
-                .matches(self.remote, true, &[], result.model.as_deref());
+                .matches(self.remote, true, result.model.as_deref());
             let handles: Vec<_> = self
                 .pending
                 .iter()
@@ -330,6 +342,8 @@ impl Listener {
 
     fn remove(&mut self, id: usize) {
         self.pending.remove(&id);
+        self.readers.remove(id);
+        self.sampled.remove(&id);
         if self.active.remove(&id).is_none() {
             return;
         }
@@ -347,6 +361,56 @@ impl Listener {
                 let _ = self.send.send(Event::Button { key, input, at });
             }
         }
+    }
+
+    // The HID read can block on a lost connection. Cancel on the message pump,
+    // independently of the worker, before the long-press deadline.
+    fn watchdog(&mut self, hwnd: HWND, id: usize) {
+        if let Some(last) = self.sampled.get(&id) {
+            if last.elapsed() < STALE {
+                return;
+            }
+            self.sampled.remove(&id);
+            let cancel = self.buttons.partial_report(id, 1, Default::default());
+            self.emit(cancel);
+        }
+        let _ = unsafe { KillTimer(Some(hwnd), id) };
+    }
+
+    fn sample(&mut self, hwnd: HWND, id: usize) {
+        let Some(report) = self.readers.take(id) else {
+            return;
+        };
+        let Some(collection) = self.active.get(&id) else {
+            return;
+        };
+        let keys = report.and_then(|r| {
+            let decoded = collection.decode(self.family, &r)?;
+            // A nonzero but unknown usage cannot establish a release. Voice
+            // continues to use its own verified source.
+            (!decoded.partial && !decoded.keys.contains("options")).then_some(decoded.keys)
+        });
+        let released = report == Some([1, 0, 0]) && keys.is_some();
+        let changes = if let Some(keys) = keys
+            && !keys.is_empty()
+        {
+            if !self.sampled.contains_key(&id) && unsafe { SetTimer(Some(hwnd), id, 60, None) } == 0
+            {
+                return;
+            }
+            self.sampled.insert(id, Instant::now());
+            self.buttons.report(id, 1, keys)
+        } else if self.sampled.remove(&id).is_some() {
+            let _ = unsafe { KillTimer(Some(hwnd), id) };
+            if released {
+                self.buttons.report(id, 1, Default::default())
+            } else {
+                self.buttons.partial_report(id, 1, Default::default())
+            }
+        } else {
+            return;
+        };
+        self.emit(changes);
     }
 
     fn input(&mut self, raw: HRAWINPUT) {
@@ -405,15 +469,35 @@ impl Listener {
                 let changes = self.buttons.report(id, event.VKey, keys);
                 self.emit(changes);
             }
-            (Collection::Hid(_), RIM_TYPEHID) => {
-                for report in super::decode::reports(data) {
-                    if let Some(keys) = collection.decode(self.family, report) {
-                        let changes = self.buttons.report(id, report[0] as u16, keys);
-                        self.emit(changes);
-                    }
-                }
-            }
+            (Collection::Hid(_) | Collection::GoogleIndexed(_), RIM_TYPEHID) => self.hid(id, data),
             _ => {}
+        }
+    }
+
+    fn hid(&mut self, id: usize, data: &[u8]) {
+        let Some(collection) = self.active.get(&id) else {
+            return;
+        };
+        for report in super::decode::reports(data) {
+            let Some(decoded) = collection.decode(self.family, report) else {
+                continue;
+            };
+            // Share ownership with the sampled report. Only a native down
+            // proves that this connection actually delivers the key index.
+            if matches!(collection, Collection::GoogleIndexed(_))
+                && report[0] == 1
+                && !decoded.keys.is_empty()
+            {
+                self.readers.remove(id);
+                self.sampled.remove(&id);
+            }
+            let changes = if decoded.partial {
+                self.buttons
+                    .partial_report(id, report[0] as u16, decoded.keys)
+            } else {
+                self.buttons.report(id, report[0] as u16, decoded.keys)
+            };
+            self.emit(changes);
         }
     }
 }
@@ -424,10 +508,102 @@ mod tests {
     use rcharness_core::model::remotes;
 
     #[test]
+    #[ignore = "read-only descriptor replay requires an indexed G9N9N on Windows"]
+    fn google_descriptor_replay() {
+        use rcharness_core::{
+            engine::{Effect, Engine},
+            model::Settings,
+        };
+        let remote = remotes().iter().find(|r| r.id == "google-g9n9n").unwrap();
+        let (send, events) = mpsc::channel();
+        let mut listener = Listener::new(remote, Family::Google, send, Readers::default());
+        // Enumerate descriptors only. Do not register for input or execute any effects.
+        listener.discover(unsafe { GetCurrentThreadId() });
+        let id = *listener
+            .active
+            .iter()
+            .find(|(_, c)| matches!(c, Collection::GoogleIndexed(_)))
+            .expect("missing indexed G9N9N")
+            .0;
+        assert!(matches!(events.try_recv(), Ok(Event::Connected)));
+        let mut replay = |report: &[u8]| {
+            let mut data = vec![report.len() as u8, 0, 0, 0, 1, 0, 0, 0];
+            data.extend_from_slice(report);
+            listener.hid(id, &data);
+            events
+                .try_iter()
+                .map(|event| match event {
+                    Event::Button { key, input, .. } => (key, input),
+                    unexpected => panic!("{unexpected:?}"),
+                })
+                .collect::<Vec<_>>()
+        };
+        for (code, expected) in [
+            (1, "power"),
+            (3, "dpadUp"),
+            (4, "dpadDown"),
+            (5, "dpadLeft"),
+            (6, "dpadRight"),
+            (7, "buttonA"),
+            (8, "mute"),
+            (10, "home"),
+            (11, "buttonB"),
+            (12, "rightShoulder"),
+            (13, "leftShoulder"),
+            (14, "youtube"),
+            (15, "netflix"),
+            (17, "inputSource"),
+        ] {
+            let down = [1, code, 0, 0, 0, 0, 0, 0, 0];
+            assert_eq!(replay(&down), [(expected, Input::Down)]);
+            assert!(replay(&[1, code, 0]).is_empty());
+            assert!(replay(&[1, code]).is_empty());
+            assert!(replay(&[1, 0xff, 0]).is_empty());
+            assert!(replay(&[1, 0, 0, 0, 0, 0, 0, 0, 1]).is_empty());
+            assert_eq!(
+                replay(&[1, 0, 0, 0, 0, 0, 0, 0, 0]),
+                [(expected, Input::Up)]
+            );
+            assert!(replay(&[1, 0]).is_empty());
+        }
+
+        assert_eq!(replay(&[1, 7]), [("buttonA", Input::Down)]);
+        assert_eq!(replay(&[1, 0]), [("buttonA", Input::Up)]);
+        assert_eq!(
+            replay(&[1, 7, 3]),
+            [("buttonA", Input::Down), ("dpadUp", Input::Down)]
+        );
+        assert_eq!(replay(&[1, 0, 3]), [("buttonA", Input::Up)]);
+        assert_eq!(replay(&[1, 0, 0]), [("dpadUp", Input::Up)]);
+        for unmapped in [2, 9, 16] {
+            assert_eq!(replay(&[1, 7, 0]), [("buttonA", Input::Down)]);
+            assert_eq!(replay(&[1, unmapped, 0]), [("buttonA", Input::Cancel)]);
+            assert!(replay(&[1, 0, 0]).is_empty());
+        }
+
+        let mut settings = Settings {
+            selected_remote: remote.id.clone(),
+            ..Settings::default()
+        };
+        let mut engine = Engine::default();
+        let [(key, down)] = replay(&[1, 7, 0, 0, 0, 0, 0, 0, 0])[..] else {
+            panic!("missing OK")
+        };
+        assert!(engine.handle(&mut settings, 0, key, down).is_empty());
+        assert!(engine.advance(&mut settings, 549).is_empty());
+        assert_eq!(engine.advance(&mut settings, 550), [Effect::PhrasePad]);
+        let [(key, up)] = replay(&[1, 0, 0])[..] else {
+            panic!("missing release")
+        };
+        assert!(engine.handle(&mut settings, 1000, key, up).is_empty());
+        assert!(engine.advance(&mut settings, 1500).is_empty());
+    }
+
+    #[test]
     fn late_model_response_cannot_authorize_a_reused_handle() {
         let remote = remotes().iter().find(|r| r.id == "xiaomi-rc001").unwrap();
         let (send, events) = mpsc::channel();
-        let mut listener = Listener::new(remote, Family::Xiaomi, send);
+        let mut listener = Listener::new(remote, Family::Xiaomi, send, Readers::default());
         listener.pending.insert(1, (10, 1, Collection::Keyboard));
         listener.remove(1);
         listener.pending.insert(1, (10, 2, Collection::Keyboard));

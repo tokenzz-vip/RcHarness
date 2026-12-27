@@ -1,9 +1,21 @@
-//! A local draft. Only the confirmation button can pass the preview to GitHub.
+//! The public submission action only sends the fields shown in the sheet.
 use super::*;
+use gpui_kit::Focusable;
 use gpui_kit::component::input::{Input, InputState, Textarea, TextareaState};
+use gpui_kit::component::{Disableable, checkbox::Checkbox, input::InputEvent};
+use platform::feedback::{SubmissionError, service_host, submit};
 use std::fmt::Write;
 
 pub(super) const ISSUE_URL: &str = "https://github.com/tokenzz-vip/RcHarness/issues/new";
+const ISSUES: &str = "https://github.com/tokenzz-vip/RcHarness/issues";
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Submission {
+    Ready,
+    Sending,
+    Failed(SubmissionError),
+    Published(u64),
+}
 
 struct Draft {
     title: String,
@@ -62,172 +74,277 @@ pub(super) struct Feedback {
     title: Entity<InputState>,
     body: Entity<TextareaState>,
     diagnostics: bool,
-    preview: Option<Draft>,
+    message: Option<String>,
+    submission: Submission,
 }
 
 impl Feedback {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
+        let title = cx.new(|cx| InputState::new(w, cx).placeholder("简要概括问题或建议"));
+        let body = cx.new(|cx| TextareaState::new(w, cx).rows(4));
+        cx.subscribe(&title, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        cx.subscribe(&body, |_, _, _: &InputEvent, cx| cx.notify())
+            .detach();
+        title.focus_handle(cx).focus(w, cx);
         Self {
-            title: cx.new(|cx| InputState::new(w, cx).placeholder("简述问题或建议")),
-            body: cx.new(|cx| TextareaState::new(w, cx).rows(6)),
+            title,
+            body,
             diagnostics: false,
-            preview: None,
+            message: None,
+            submission: Submission::Ready,
         }
     }
 
-    pub(super) fn render(&self, cx: &Context<Dashboard>) -> Div {
-        let heading = if self.preview.is_some() {
-            "预览公开反馈"
-        } else {
-            "撰写反馈"
+    pub(super) fn is_submitting(&self) -> bool {
+        self.submission == Submission::Sending
+    }
+
+    fn confirm(this: &mut Dashboard, draft: &Draft, cx: &mut Context<Dashboard>) {
+        let Some(form) = &mut this.feedback else {
+            return;
         };
-        let cancel = Button::new("cancel-feedback")
-            .label("取消")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.feedback = None;
-                this.status = "已关闭反馈草稿".into();
+        if form.is_submitting() || matches!(form.submission, Submission::Published(_)) {
+            return;
+        }
+        if service_host().is_none() {
+            if draft.paste_body {
+                cx.write_to_clipboard(ClipboardItem::new_string(draft.body.clone()));
+            }
+            cx.open_url(&draft.url);
+            form.message = Some(
+                if draft.paste_body {
+                    "已复制正文，请在 GitHub 粘贴并手动发布"
+                } else {
+                    "请在 GitHub 核对并手动发布"
+                }
+                .into(),
+            );
+            cx.notify();
+            return;
+        }
+        let (title, body) = (draft.title.clone(), draft.body.clone());
+        let form_id = form.title.entity_id();
+        form.submission = Submission::Sending;
+        form.message = None;
+        cx.notify();
+        cx.spawn(async move |view, cx| {
+            let result = cx
+                .background_spawn(async move { submit(&title, &body) })
+                .await;
+            let _ = view.update(cx, |this, cx| {
+                let Some(form) = &mut this.feedback else {
+                    return;
+                };
+                if form.title.entity_id() != form_id || !form.is_submitting() {
+                    return;
+                }
+                form.submission = match result {
+                    Ok(number) => Submission::Published(number),
+                    Err(error) => Submission::Failed(error),
+                };
                 cx.notify();
-            }));
-        let page = column()
+            });
+        })
+        .detach();
+    }
+
+    pub(super) fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
+        div()
+            .absolute()
+            .inset_0()
+            .occlude()
+            .flex()
+            .items_center()
+            .justify_center()
+            .bg(rgb(0).opacity(0.18))
             .child(
+                div()
+                    .id("feedback-form")
+                    .w(px(540.))
+                    .max_h(relative(0.95))
+                    .overflow_y_scroll()
+                    .rounded(px(16.))
+                    .border_1()
+                    .border_color(cx.theme().border)
+                    .bg(panel_bg(cx))
+                    .shadow_lg()
+                    .p(px(PAGE_PADDING - 1.))
+                    .child(self.form(dashboard, cx)),
+            )
+    }
+
+    fn form(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
+        let page = column().gap(px(16.)).child(
+            div()
+                .text_size(px(18.))
+                .line_height(px(22.))
+                .font_weight(FontWeight::SEMIBOLD)
+                .child("提交反馈"),
+        );
+        if let Submission::Published(number) = self.submission {
+            return page.child(format!("已创建 Issue #{number}")).child(
                 row()
                     .justify_between()
                     .child(
-                        div()
-                            .text_2xl()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(heading),
+                        Button::new("open-created-issue")
+                            .body_label("查看 GitHub Issue")
+                            .on_click(move |_, _, cx| cx.open_url(&format!("{ISSUES}/{number}"))),
                     )
-                    .child(cancel),
+                    .child(
+                        Button::new("finish-feedback")
+                            .primary()
+                            .body_label("完成")
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                this.feedback = None;
+                                cx.notify()
+                            })),
+                    ),
+            );
+        }
+        let diagnostics = self.diagnostics.then(|| {
+            preferences::diagnostic(
+                &dashboard.settings,
+                &dashboard.runtime.input_status,
+                &dashboard.runtime.voice_status,
+                dashboard.runtime.battery,
+            )
+        });
+        let title = self.title.read(cx).value();
+        let body = self.body.read(cx).value();
+        let draft = Draft::new(&title, &body, diagnostics.as_deref());
+        let disabled = self.is_submitting();
+        let submit = if service_host().is_some() {
+            "提交到 GitHub"
+        } else if draft.as_ref().is_ok_and(|d| d.paste_body) {
+            "复制正文并前往 GitHub"
+        } else {
+            "前往 GitHub"
+        };
+        let warning = if let Some(host) = service_host() {
+            format!("通过 {host} 提交的内容会公开显示在 GitHub Issues。")
+        } else {
+            "内容会在你到 GitHub 确认发布后公开。".into()
+        };
+        let error = match self.submission {
+            Submission::Failed(SubmissionError::RateLimited) => Some("提交过于频繁，请稍后重试。"),
+            Submission::Failed(SubmissionError::Unconfirmed) => {
+                Some("未能确认提交结果，请先查看 GitHub Issues。")
+            }
+            _ if !title.trim().is_empty() && !body.trim().is_empty() => {
+                draft.as_ref().err().copied()
+            }
+            _ => None,
+        };
+        let field = |label: &'static str| {
+            column().gap(px(8.)).child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(15.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(label),
+            )
+        };
+        let mut fields = column()
+            .gap(px(12.))
+            .child(
+                field("标题").child(
+                    Input::new(&self.title)
+                        .small()
+                        .h(px(24.))
+                        .text_size(px(13.))
+                        .aria_label("标题")
+                        .disabled(disabled),
+                ),
+            )
+            .child(
+                field("描述")
+                    .child(
+                        Textarea::new(&self.body)
+                            .aria_label("描述")
+                            .h(px(110.))
+                            .text_size(px(13.))
+                            .disabled(disabled),
+                    )
+                    .child(caption("报告问题时，请尽量附上复现步骤。", cx)),
             )
             .child(caption(
-                "反馈会发布在公开的 GitHub Issues。请勿填写账号、密钥或私人信息。",
+                format!("RcHarness {} · Windows", preferences::version()),
                 cx,
-            ));
-        if let Some(draft) = &self.preview {
-            let (hint, confirm) = if draft.paste_body {
-                (
-                    "正文较长，确认后会复制到剪贴板，仅发送标题给 GitHub。请在浏览器中粘贴正文并手动发布。",
-                    "复制正文并前往 GitHub",
-                )
-            } else {
-                (
-                    "确认后，标题和正文将通过浏览器网址发送给 GitHub，可能保留在浏览历史中。仍需在 GitHub 手动发布。",
-                    "确认并前往 GitHub",
-                )
-            };
-            return page
-                .child(
-                    div()
-                        .text_base()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(draft.title.clone()),
-                )
-                .child(
-                    div()
-                        .id("feedback-content")
-                        .max_h(px(300.))
-                        .overflow_y_scroll()
-                        .p_3()
-                        .bg(cx.theme().muted)
-                        .rounded_md()
-                        .child(draft.body.clone()),
-                )
-                .child(caption(hint, cx))
-                .child(
-                    row()
-                        .justify_end()
-                        .child(Button::new("feedback-back").label("继续编辑").on_click(
-                            cx.listener(|this, _, _, cx| {
-                                if let Some(form) = &mut this.feedback {
-                                    form.preview = None;
-                                }
-                                cx.notify();
-                            }),
-                        ))
-                        .child(
-                            Button::new("confirm-feedback")
-                                .primary()
-                                .label(confirm)
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    let Some(draft) =
-                                        this.feedback.as_ref().and_then(|f| f.preview.as_ref())
-                                    else {
-                                        return;
-                                    };
-                                    if draft.paste_body {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            draft.body.clone(),
-                                        ));
-                                    }
-                                    cx.open_url(&draft.url);
-                                    this.status = if draft.paste_body {
-                                        "已复制正文，请在 GitHub 粘贴并手动发布"
-                                    } else {
-                                        "请在 GitHub 核对并手动发布"
-                                    }
-                                    .into();
-                                    cx.notify();
-                                })),
-                        ),
-                );
+            ))
+            .child(
+                Checkbox::new("attach-diagnostics")
+                    .checked(self.diagnostics)
+                    .text_size(px(BODY_SIZE))
+                    .label("附上诊断信息")
+                    .disabled(disabled)
+                    .on_change(cx.listener(|this, checked, _, cx| {
+                        if let Some(form) = &mut this.feedback {
+                            form.diagnostics = *checked;
+                        }
+                        cx.notify();
+                    })),
+            );
+        if let Some(details) = diagnostics {
+            fields = fields.child(
+                div()
+                    .p(px(12.))
+                    .font_family("Consolas")
+                    .bg(cx.theme().muted)
+                    .rounded(px(6.))
+                    .text_size(px(12.))
+                    .line_height(px(18.))
+                    .child(details),
+            );
         }
-        page.child(caption("标题", cx))
-            .child(Input::new(&self.title).aria_label("反馈标题"))
-            .child(caption("问题描述 · 请说明复现步骤、预期和实际结果", cx))
-            .child(Textarea::new(&self.body).aria_label("问题描述").h(px(155.)))
+        page.child(fields)
+            .child(caption(warning, cx))
+            .when_some(error, |d, e| {
+                d.child(div().text_color(cx.theme().danger).child(e))
+            })
+            .when_some(self.message.clone(), |d, msg| d.child(caption(msg, cx)))
             .child(
                 row()
-                    .justify_between()
+                    .when(disabled, |d| d.child("正在提交"))
+                    .when(
+                        matches!(
+                            self.submission,
+                            Submission::Failed(SubmissionError::Unconfirmed)
+                        ),
+                        |d| {
+                            d.child(
+                                Button::new("issues")
+                                    .small()
+                                    .body_label("查看 GitHub Issues")
+                                    .on_click(|_, _, cx| cx.open_url(ISSUES)),
+                            )
+                        },
+                    )
+                    .child(div().flex_1())
                     .child(
-                        Button::new("attach-diagnostics")
-                            .label(if self.diagnostics {
-                                "取消附上诊断信息"
-                            } else {
-                                "附上诊断信息"
-                            })
+                        Button::new("cancel-feedback")
+                            .small()
+                            .disabled(disabled)
+                            .body_label("取消")
                             .on_click(cx.listener(|this, _, _, cx| {
-                                if let Some(form) = &mut this.feedback {
-                                    form.diagnostics = !form.diagnostics;
-                                }
-                                cx.notify();
+                                this.feedback = None;
+                                cx.notify()
                             })),
                     )
                     .child(
-                        Button::new("preview-feedback")
+                        Button::new("send-feedback")
+                            .small()
                             .primary()
-                            .label("预览反馈")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let Some(form) = &mut this.feedback else {
-                                    return;
-                                };
-                                let details = form.diagnostics.then(|| {
-                                    preferences::diagnostic(
-                                        &this.settings,
-                                        &this.runtime.input_status,
-                                        &this.runtime.voice_status,
-                                        this.runtime.battery,
-                                    )
-                                });
-                                match Draft::new(
-                                    &form.title.read(cx).value(),
-                                    &form.body.read(cx).value(),
-                                    details.as_deref(),
-                                ) {
-                                    Ok(draft) => {
-                                        form.preview = Some(draft);
-                                        this.status = "请核对公开内容，尚未发送".into();
-                                    }
-                                    Err(e) => this.status = e.into(),
+                            .body_label(submit)
+                            .loading(disabled)
+                            .disabled(disabled || draft.is_err())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Ok(data) = &draft {
+                                    Self::confirm(this, data, cx)
                                 }
-                                cx.notify();
                             })),
                     ),
             )
-            .child(caption(
-                "预览在本地生成。默认仅在描述末尾标注应用版本和 Windows 平台。",
-                cx,
-            ))
     }
 }
 

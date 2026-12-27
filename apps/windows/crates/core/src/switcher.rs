@@ -1,84 +1,145 @@
-//! Timed Windows application switching. All key effects go through the
-//! same sender as mappings, so a cancellation cannot leave Alt pressed.
+//! Both the Windows task switcher and RcHarness's running-app list give
+//! temporary ownership of a hardware key to the switcher.
 use crate::{engine::Effect, gestures::Input};
+use std::collections::BTreeSet;
 
-pub(crate) struct Switcher {
-    trigger: String,
-    repeating: Option<(String, u64)>,
-    idle_until: u64,
+const REPEAT_DELAY: u64 = 350;
+const REPEAT_INTERVAL: u64 = 120;
+const IDLE_TIMEOUT: u64 = 2_000;
+
+pub enum Selection {
+    Stay,
+    Previous,
+    Next,
+    Confirm,
+    Cancel,
 }
-impl Switcher {
-    pub fn begin(key: &str, held: bool, now: u64, out: &mut Vec<Effect>) -> Self {
-        out.push(Effect::Shortcut("Alt".into(), true));
-        tap("Tab", out);
+
+/// The original trigger (even OK, Back or a direction) always advances.
+/// Only the trigger repeats. Releasing an unrelated key must not disarm it.
+pub struct Navigation {
+    trigger: String,
+    held: BTreeSet<String>,
+    deadline: u64,
+    vertical: bool,
+}
+
+impl Navigation {
+    pub fn new(trigger: String, held: bool, now: u64) -> Self {
+        let mut keys = BTreeSet::new();
+        if held {
+            keys.insert(trigger.clone());
+        }
         Self {
-            trigger: key.into(),
-            repeating: held.then(|| (key.into(), now.saturating_add(350))),
-            idle_until: now.saturating_add(2000),
+            trigger,
+            held: keys,
+            deadline: now.saturating_add(if held { REPEAT_DELAY } else { IDLE_TIMEOUT }),
+            vertical: true,
         }
     }
-    pub fn deadline(&self) -> u64 {
-        self.repeating
-            .as_ref()
-            .map_or(self.idle_until, |(_, due)| *due)
+
+    pub fn trigger(&self) -> &str {
+        &self.trigger
     }
+
+    pub fn advance(&mut self, now: u64) -> Selection {
+        if now < self.deadline {
+            return Selection::Stay;
+        }
+        if !self.held.contains(&self.trigger) {
+            return Selection::Confirm;
+        }
+        // Never play back every missed tick after a stalled UI thread.
+        let Some(next) = now.checked_add(REPEAT_INTERVAL) else {
+            return Selection::Cancel;
+        };
+        self.deadline = next;
+        Selection::Next
+    }
+
+    pub fn handle(&mut self, key: &str, input: Input, now: u64) -> Selection {
+        if input != Input::Down {
+            if self.held.remove(key) && key == self.trigger {
+                self.deadline = now.saturating_add(IDLE_TIMEOUT);
+            }
+            return if input == Input::Cancel {
+                Selection::Cancel
+            } else {
+                Selection::Stay
+            };
+        }
+        if !self.held.insert(key.into()) {
+            return Selection::Stay;
+        }
+        if key == self.trigger {
+            self.deadline = now.saturating_add(REPEAT_DELAY);
+            return Selection::Next;
+        }
+        match key {
+            "dpadLeft" | "dpadRight" | "dpadUp" | "dpadDown"
+                if self.vertical || matches!(key, "dpadLeft" | "dpadRight") =>
+            {
+                if !self.held.contains(&self.trigger) {
+                    self.deadline = now.saturating_add(IDLE_TIMEOUT);
+                }
+                if matches!(key, "dpadLeft" | "dpadUp") {
+                    Selection::Previous
+                } else {
+                    Selection::Next
+                }
+            }
+            "buttonA" => Selection::Confirm,
+            "buttonB" | "home" | "menu" => Selection::Cancel,
+            _ => Selection::Stay,
+        }
+    }
+}
+
+// Native Alt+Tab effects always use the same sender as other mappings.
+pub(crate) struct Switcher(Navigation);
+
+impl Switcher {
+    pub fn begin(key: &str, held: BTreeSet<String>, now: u64, out: &mut Vec<Effect>) -> Self {
+        out.push(Effect::Shortcut("Alt".into(), true));
+        tap("Tab", out);
+        let mut navigation = Navigation::new(key.into(), held.contains(key), now);
+        navigation.held = held;
+        navigation.vertical = false;
+        Self(navigation)
+    }
+
+    pub fn deadline(&self) -> u64 {
+        self.0.deadline
+    }
+
+    pub fn into_held(self) -> BTreeSet<String> {
+        self.0.held
+    }
+
     pub fn end(cancel: bool, out: &mut Vec<Effect>) {
         if cancel {
             tap("Esc", out);
         }
         out.push(Effect::Shortcut("Alt".into(), false));
     }
+
     pub fn advance(&mut self, now: u64, out: &mut Vec<Effect>) -> bool {
-        if now < self.deadline() {
-            return true;
-        }
-        let Some((key, at)) = &mut self.repeating else {
-            Self::end(false, out);
-            return false;
-        };
-        tap(
-            if key == "dpadLeft" && *key != self.trigger {
-                "Shift+Tab"
-            } else {
-                "Tab"
-            },
-            out,
-        );
-        if let Some(next) = now.checked_add(120) {
-            *at = next;
-            true
-        } else {
-            Self::end(true, out);
-            false
-        }
+        Self::apply(self.0.advance(now), out)
     }
+
     pub fn handle(&mut self, key: &str, input: Input, now: u64, out: &mut Vec<Effect>) -> bool {
-        if input == Input::Cancel {
-            Self::end(true, out);
-            return false;
-        }
-        if input == Input::Up {
-            if self.repeating.as_ref().is_some_and(|(k, _)| k == key) {
-                self.repeating = None;
-                self.idle_until = now.saturating_add(2000);
+        Self::apply(self.0.handle(key, input, now), out)
+    }
+
+    fn apply(selection: Selection, out: &mut Vec<Effect>) -> bool {
+        match selection {
+            Selection::Stay => {}
+            Selection::Previous => tap("Shift+Tab", out),
+            Selection::Next => tap("Tab", out),
+            Selection::Confirm | Selection::Cancel => {
+                Self::end(matches!(selection, Selection::Cancel), out);
+                return false;
             }
-            return true;
-        }
-        if key == self.trigger || matches!(key, "dpadRight" | "dpadLeft") {
-            if !self.repeating.as_ref().is_some_and(|(k, _)| k == key) {
-                tap(
-                    if key == "dpadLeft" && key != self.trigger {
-                        "Shift+Tab"
-                    } else {
-                        "Tab"
-                    },
-                    out,
-                );
-                self.repeating = Some((key.into(), now.saturating_add(350)));
-            }
-        } else if matches!(key, "buttonA" | "buttonB" | "home" | "menu") {
-            Self::end(key != "buttonA", out);
-            return false;
         }
         true
     }

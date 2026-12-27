@@ -2,21 +2,77 @@
 //! desktop adapter. No timer, device, or foreground process is accessed here.
 use crate::gestures::{Gesture, GestureRecognizer, Input, Output};
 use crate::model::*;
+pub use crate::switcher::{Navigation, Selection};
 use std::collections::{BTreeSet, VecDeque};
+
+/// The same toggle shortcut has opposite effects at the two boundaries.
+/// Keep its pulses distinct from unrelated shortcuts with identical keys.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum TapEdge {
+    Start,
+    Stop,
+    Release,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Effect {
     Shortcut(String, bool),
+    VoiceTap(String, TapEdge),
     Text(String),
     Move(i32, i32),
     Click(bool, bool), // right button, pressed
     Scroll(i32),
-    Switcher,
+    Switcher {
+        trigger: String,
+        held: bool,
+        at_ms: u64,
+    },
     Overview,
     Voice(bool),
     DrainVoice(u64),
+    /// The last shortcut release succeeded if the adapter reaches this
+    /// marker. A start tap and an aborted drain must never finish the trial.
+    VoiceStopped(Option<u64>),
     OpenApp(String),
     PhrasePad,
+}
+
+impl Effect {
+    fn opens_panel(&self) -> bool {
+        matches!(
+            self,
+            Self::Switcher { .. } | Self::PhrasePad | Self::Overview
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MouseBinding {
+    Move,
+    Left,
+    Right,
+}
+
+/// The shortcut overview and input dispatch must agree on which keys are
+/// captured by mouse mode. Preserve access to a gesture that can exit it.
+pub fn mouse_binding(settings: &Settings, key: &str, binding: &Binding) -> Option<MouseBinding> {
+    let current = settings.current();
+    if current.globals.contains_key(key)
+        || binding.single == Action::MouseMode
+        || binding.double == Action::MouseMode
+        || binding.long == Action::MouseMode
+    {
+        return None;
+    }
+    if direction(key).is_some() {
+        Some(MouseBinding::Move)
+    } else if key == current.mouse_left {
+        Some(MouseBinding::Left)
+    } else if key == current.mouse_right {
+        Some(MouseBinding::Right)
+    } else {
+        None
+    }
 }
 
 struct Session {
@@ -43,7 +99,7 @@ impl Session {
         self.binding.double == Action::Disabled && self.binding.long == Action::Disabled
     }
 
-    fn resolve(&mut self, output: Output, held: bool) -> Action {
+    fn resolve(&mut self, output: Output, held: bool, now: u64) -> Action {
         let action = match output.gesture {
             Gesture::Single => &self.binding.single,
             Gesture::Double => &self.binding.double,
@@ -51,7 +107,7 @@ impl Session {
         };
         if held && output.pressed && *action == Action::RapidDelete {
             let delay = if self.immediate() { 350 } else { 60 };
-            self.repeat_at = output.at_ms.checked_add(delay);
+            self.repeat_at = now.checked_add(delay);
         }
         action.clone()
     }
@@ -68,6 +124,22 @@ struct Drain {
     id: u64,
     deadline: u64,
     shortcut: String,
+    toggle: bool,
+}
+
+const VOICE_TAP_MS: u64 = 120;
+
+enum TapPhase {
+    Start,
+    // A stop arrived before the start shortcut was released.
+    StopQueued(Option<u64>),
+    Stop(Option<u64>),
+}
+
+struct VoiceTap {
+    shortcut: String,
+    release_at: u64,
+    phase: TapPhase,
 }
 
 #[derive(Default)]
@@ -79,6 +151,7 @@ pub struct Engine {
     voice: Option<Voice>,
     switcher: Option<crate::switcher::Switcher>,
     drain: Option<Drain>,
+    voice_tap: Option<VoiceTap>,
     voice_id: u64,
     mouse: bool,
     moving: BTreeSet<String>,
@@ -100,12 +173,21 @@ impl Engine {
         self.voice.is_some()
     }
 
+    pub fn voice_busy(&self) -> bool {
+        self.voice_active() || self.drain.is_some() || self.voice_tap.is_some()
+    }
+
+    pub fn waiting_for_drain(&self, id: u64) -> bool {
+        self.drain.as_ref().is_some_and(|d| d.id == id)
+    }
+
     pub fn next_deadline_ms(&self) -> Option<u64> {
         self.sessions
             .values()
             .flat_map(|s| [s.gestures.next_deadline_ms(), s.repeat_at])
             .chain([self.switcher.as_ref().map(|s| s.deadline())])
             .chain([self.drain.as_ref().map(|drain| drain.deadline)])
+            .chain([self.voice_tap.as_ref().map(|tap| tap.release_at)])
             .chain([self.move_at, self.pending.front().map(|(at, _)| *at)])
             .flatten()
             .min()
@@ -146,21 +228,79 @@ impl Engine {
         out
     }
 
+    /// Only the short key pulses are held. Dictation itself stays latched
+    /// between them without altering the user's other keyboard input.
+    fn advance_voice_tap(&mut self, now: u64, out: &mut Vec<Effect>) {
+        let Some(tap) = self.voice_tap.take_if(|tap| tap.release_at <= now) else {
+            return;
+        };
+        out.push(Effect::VoiceTap(tap.shortcut.clone(), TapEdge::Release));
+        match tap.phase {
+            TapPhase::Start => {}
+            TapPhase::StopQueued(ack) => self.stop_tap(tap.shortcut, now, ack, out),
+            TapPhase::Stop(ack) => out.push(Effect::VoiceStopped(ack)),
+        }
+    }
+
+    fn stop_tap(&mut self, shortcut: String, now: u64, ack: Option<u64>, out: &mut Vec<Effect>) {
+        if let Some(mut start) = self.voice_tap.take() {
+            if start.release_at > now {
+                start.phase = TapPhase::StopQueued(ack);
+                self.voice_tap = Some(start);
+                return;
+            }
+            out.push(Effect::VoiceTap(start.shortcut, TapEdge::Release));
+        }
+        out.push(Effect::VoiceTap(shortcut.clone(), TapEdge::Stop));
+        self.voice_tap = Some(VoiceTap {
+            shortcut,
+            release_at: now.saturating_add(VOICE_TAP_MS),
+            phase: TapPhase::Stop(ack),
+        });
+    }
+
+    // On teardown no timer can be relied on. Finish the current pulse,
+    // then close a latched target exactly once, without a success marker.
+    fn cancel_target(&mut self, shortcut: String, toggle: bool, out: &mut Vec<Effect>) {
+        if toggle {
+            if let Some(tap) = self.voice_tap.take() {
+                out.push(Effect::VoiceTap(tap.shortcut, TapEdge::Release));
+            }
+            Self::cancel_tap(shortcut, out);
+        } else {
+            out.push(Effect::Shortcut(shortcut, false));
+        }
+    }
+
+    fn cancel_tap(shortcut: String, out: &mut Vec<Effect>) {
+        out.push(Effect::VoiceTap(shortcut.clone(), TapEdge::Stop));
+        out.push(Effect::VoiceTap(shortcut, TapEdge::Release));
+    }
+
     fn abort_drain(&mut self, out: &mut Vec<Effect>) {
         if let Some(drain) = self.drain.take() {
-            out.extend([
-                Effect::Voice(false),
-                Effect::Shortcut(drain.shortcut, false),
-            ]);
+            out.push(Effect::Voice(false));
+            self.cancel_target(drain.shortcut, drain.toggle, out);
         }
     }
 
     /// A late acknowledgement cannot release a newer shortcut.
-    pub fn drained(&mut self, id: u64) -> Vec<Effect> {
-        match self.drain.take_if(|drain| drain.id == id) {
-            Some(drain) => vec![Effect::Shortcut(drain.shortcut, false)],
-            None => vec![],
+    pub fn drained(&mut self, id: u64, now: u64) -> Vec<Effect> {
+        let mut out = vec![];
+        if let Some(drain) = self.drain.take_if(|drain| drain.id == id) {
+            // A stalled event loop may deliver the ACK before the timer
+            // callback even though the drain already expired.
+            if now >= drain.deadline {
+                out.push(Effect::Voice(false));
+                self.cancel_target(drain.shortcut, drain.toggle, &mut out);
+            } else if drain.toggle {
+                self.stop_tap(drain.shortcut, now, Some(id), &mut out);
+            } else {
+                out.push(Effect::Shortcut(drain.shortcut, false));
+                out.push(Effect::VoiceStopped(Some(id)));
+            }
         }
+        out
     }
 
     pub fn finish_voice(&mut self, settings: &mut Settings, now: u64) -> Vec<Effect> {
@@ -171,16 +311,21 @@ impl Engine {
             .stats
             .voice(self.day, now.saturating_sub(voice.started));
         if !voice.remote_mic {
-            return vec![
-                Effect::Voice(false),
-                Effect::Shortcut(voice.shortcut, false),
-            ];
+            let mut out = vec![Effect::Voice(false)];
+            if voice.toggle {
+                self.stop_tap(voice.shortcut, now, None, &mut out);
+            } else {
+                out.push(Effect::Shortcut(voice.shortcut, false));
+                out.push(Effect::VoiceStopped(None));
+            }
+            return out;
         }
         self.voice_id = self.voice_id.wrapping_add(1);
         self.drain = Some(Drain {
             id: self.voice_id,
             deadline: now.saturating_add(1200),
             shortcut: voice.shortcut,
+            toggle: voice.toggle,
         });
         vec![Effect::DrainVoice(self.voice_id)]
     }
@@ -191,10 +336,13 @@ impl Engine {
             settings
                 .stats
                 .voice(self.day, now.saturating_sub(voice.started));
-            out.extend([
-                Effect::Voice(false),
-                Effect::Shortcut(voice.shortcut, false),
-            ]);
+            out.push(Effect::Voice(false));
+            self.cancel_target(voice.shortcut, voice.toggle, out);
+        } else if let Some(tap) = self.voice_tap.take() {
+            out.push(Effect::VoiceTap(tap.shortcut.clone(), TapEdge::Release));
+            if matches!(tap.phase, TapPhase::StopQueued(_)) {
+                Self::cancel_tap(tap.shortcut, out);
+            }
         }
     }
 
@@ -207,17 +355,30 @@ impl Engine {
     ) {
         let current = settings.current();
         if input == Input::Down && self.voice.is_none() {
+            if self.voice_tap.is_some() || self.drain.as_ref().is_some_and(|drain| drain.toggle) {
+                return;
+            }
             self.abort_drain(out);
+            if current.voice_toggle {
+                self.voice_tap = Some(VoiceTap {
+                    shortcut: current.voice_shortcut.clone(),
+                    release_at: now.saturating_add(VOICE_TAP_MS),
+                    phase: TapPhase::Start,
+                });
+            }
             self.voice = Some(Voice {
                 started: now,
                 remote_mic: current.remote_mic,
                 toggle: current.voice_toggle,
                 shortcut: current.voice_shortcut.clone(),
             });
-            out.extend([
-                Effect::Voice(true),
-                Effect::Shortcut(current.voice_shortcut.clone(), true),
-            ]);
+            let shortcut = current.voice_shortcut.clone();
+            out.push(Effect::Voice(true));
+            out.push(if current.voice_toggle {
+                Effect::VoiceTap(shortcut, TapEdge::Start)
+            } else {
+                Effect::Shortcut(shortcut, true)
+            });
         } else if self.voice.as_ref().is_some_and(|v| !v.toggle) {
             out.extend(self.finish_voice(settings, now));
         }
@@ -245,10 +406,13 @@ impl Engine {
         // should select the next window. Resolve it before routing the key.
         if input != Input::Cancel {
             out.extend(self.advance(settings, at_ms));
+            if out.last().is_some_and(Effect::opens_panel) {
+                return out;
+            }
         }
         if let Some(switcher) = &mut self.switcher {
             if !switcher.handle(key, input, at_ms, &mut out) {
-                self.switcher = None;
+                self.held = self.switcher.take().unwrap().into_held();
             }
             return out;
         }
@@ -262,9 +426,7 @@ impl Engine {
             {
                 release(&session.binding.single, &mut out);
             }
-            if self.moving.remove(key) {
-                self.update_motion(settings, at_ms, &mut out);
-            }
+            self.release_direction(key);
             return out;
         }
 
@@ -286,38 +448,33 @@ impl Engine {
 
         if key == "options" {
             self.voice_event(settings, at_ms, input, &mut out);
-        } else if self.moving.remove(key) {
-            self.update_motion(settings, at_ms, &mut out);
-        } else {
+        } else if input == Input::Down || !self.release_direction(key) {
             if input == Input::Down && !self.sessions.contains_key(key) {
                 let mut binding = settings.effective_binding(key);
-                let current = settings.current();
-                // An existing switch gesture must be able to exit mouse mode.
-                let switches_mode = binding.single == Action::MouseMode
-                    || binding.double == Action::MouseMode
-                    || binding.long == Action::MouseMode;
-                if self.mouse && !current.globals.contains_key(key) && !switches_mode {
-                    if direction(key).is_some() {
+                if self.mouse
+                    && let Some(button) = mouse_binding(settings, key, &binding)
+                {
+                    if button == MouseBinding::Move {
                         self.moving.insert(key.to_owned());
-                        self.update_motion(settings, at_ms, &mut out);
+                        if self.move_at.is_none() {
+                            self.update_motion(settings, at_ms, &mut out);
+                        }
                         return out;
                     }
-                    if key == current.mouse_left || key == current.mouse_right {
-                        binding = Binding {
-                            single: if key == current.mouse_left {
-                                Action::LeftClick
-                            } else {
-                                Action::RightClick
-                            },
-                            ..Binding::default()
-                        };
-                    }
+                    binding = Binding {
+                        single: if button == MouseBinding::Left {
+                            Action::LeftClick
+                        } else {
+                            Action::RightClick
+                        },
+                        ..Binding::default()
+                    };
                 }
                 self.sessions.insert(key.to_string(), Session::new(binding));
             }
             if let Some(session) = self.sessions.get_mut(key) {
                 let outputs = session.gestures.handle(at_ms, input);
-                self.dispatch(settings, key, outputs, &mut out);
+                self.dispatch(settings, key, at_ms, outputs, &mut out);
             }
         }
         out
@@ -327,6 +484,7 @@ impl Engine {
         &mut self,
         settings: &mut Settings,
         key: &str,
+        now: u64,
         outputs: Vec<Output>,
         out: &mut Vec<Effect>,
     ) {
@@ -335,16 +493,35 @@ impl Engine {
             let Some(session) = self.sessions.get_mut(key) else {
                 break;
             };
-            let action = session.resolve(output, held);
+            let action = session.resolve(output, held, now);
             if output.pressed {
-                if action == Action::SwitchApp {
+                if matches!(
+                    action,
+                    Action::SwitchApp | Action::Switcher | Action::PhrasePad | Action::Overview
+                ) {
+                    // Clear all timers *before* producing the panel effect. A
+                    // stalled poll must not replay later actions into the panel.
+                    let held_keys = std::mem::take(&mut self.held);
+                    let mouse = self.mouse;
                     out.extend(self.cancel(settings, output.at_ms));
-                    self.switcher = Some(crate::switcher::Switcher::begin(
-                        key,
-                        held,
-                        output.at_ms,
-                        out,
-                    ));
+                    self.mouse = mouse;
+                    match action {
+                        Action::SwitchApp => {
+                            self.switcher = Some(crate::switcher::Switcher::begin(
+                                key,
+                                held_keys,
+                                output.at_ms,
+                                out,
+                            ));
+                        }
+                        Action::Switcher => out.push(Effect::Switcher {
+                            trigger: key.into(),
+                            held,
+                            at_ms: output.at_ms,
+                        }),
+                        Action::PhrasePad => out.push(Effect::PhrasePad),
+                        _ => out.push(Effect::Overview),
+                    }
                     return;
                 }
                 self.press(settings, output.at_ms, action, out);
@@ -371,10 +548,17 @@ impl Engine {
             if let Some(switcher) = &mut self.switcher
                 && !switcher.advance(now, &mut out)
             {
-                self.switcher = None;
+                self.held = self.switcher.take().unwrap().into_held();
             }
             if self.drain.as_ref().is_some_and(|d| d.deadline == deadline) {
                 self.abort_drain(&mut out);
+            }
+            if self
+                .voice_tap
+                .as_ref()
+                .is_some_and(|tap| tap.release_at == deadline)
+            {
+                self.advance_voice_tap(now, &mut out);
             }
             let due: Vec<_> = self
                 .sessions
@@ -392,7 +576,7 @@ impl Engine {
                         session.repeat_at = now.checked_add(60);
                     }
                     let outputs = session.gestures.advance(deadline);
-                    self.dispatch(settings, &key, outputs, &mut out);
+                    self.dispatch(settings, &key, now, outputs, &mut out);
                 }
             }
             if self.move_at == Some(deadline) {
@@ -406,27 +590,43 @@ impl Engine {
         out
     }
 
+    fn release_direction(&mut self, key: &str) -> bool {
+        let released = self.moving.remove(key);
+        if self.moving.is_empty() {
+            self.move_at = None;
+        }
+        released
+    }
+
     fn update_motion(&mut self, settings: &Settings, now: u64, out: &mut Vec<Effect>) {
         let (dx, dy) = self
             .moving
             .iter()
             .filter_map(|key| direction(key))
             .fold((0, 0), |(x, y), (a, b)| (x + a, y + b));
-        if dx == 0 && dy == 0 {
-            self.move_at = None;
-        } else {
-            out.push(Effect::Move(
-                dx * settings.current().mouse_speed,
-                dy * settings.current().mouse_speed,
-            ));
-            self.move_at = now.checked_add(16);
+        if dx != 0 || dy != 0 {
+            let speed = settings.current().mouse_speed;
+            let step = if dx != 0 && dy != 0 {
+                (f64::from(speed) / std::f64::consts::SQRT_2).round() as i32
+            } else {
+                speed
+            };
+            out.push(Effect::Move(dx * step, dy * step));
         }
+        // Opposing directions can cancel each other. Resume on the next
+        // regular tick when one is released, without an extra movement.
+        self.move_at = now.checked_add(16);
     }
 
     /// Tap an action from a palette or editor without fabricating a hardware event.
     pub fn run(&mut self, settings: &mut Settings, now: u64, action: Action) -> Vec<Effect> {
         let mut out = self.advance(settings, now);
-        self.tap(settings, now, action, &mut out);
+        if settings.mapping_enabled
+            && !self.switching()
+            && !out.last().is_some_and(Effect::opens_panel)
+        {
+            self.tap(settings, now, action, &mut out);
+        }
         out
     }
 
@@ -453,6 +653,7 @@ impl Engine {
                 }
             }
             Action::Macro(id) => {
+                self.pending.clear();
                 if let Ok(plan) = settings.macro_plan(&id, now) {
                     self.pending = plan.into();
                     while self.pending.front().is_some_and(|(at, _)| *at == now) {
@@ -462,7 +663,8 @@ impl Engine {
                 }
             }
             Action::OpenApp(exe) => out.push(Effect::OpenApp(exe)),
-            Action::Switcher => out.push(Effect::Switcher),
+            // A running-app list needs a physical trigger for navigation.
+            Action::Switcher => {}
             Action::Overview => out.push(Effect::Overview),
             Action::PhrasePad => out.push(Effect::PhrasePad),
             Action::SwitchApp => tap_keys("Alt+Tab", out),

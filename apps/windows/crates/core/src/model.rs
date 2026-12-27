@@ -5,6 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
 pub type Map<T> = BTreeMap<String, T>;
+mod globals;
+pub use globals::*;
 mod library;
 pub use library::*;
 pub const MAX_MACRO_STEPS: usize = 100;
@@ -29,10 +31,6 @@ impl Remote {
         self.inputs.iter().any(|key| key == "options")
     }
 
-    pub fn single_only(&self, key: &str) -> bool {
-        self.id == "g10s-pro-bt" && matches!(key, "buttonB" | "home" | "menu")
-    }
-
     pub fn supports(&self, key: &str) -> bool {
         self.inputs.iter().any(|input| input == key)
     }
@@ -53,22 +51,17 @@ pub fn remotes() -> &'static [Remote] {
         let catalog: Catalog = serde_json::from_str(data).expect("设备目录格式错误");
         assert_eq!(catalog.version, 1);
         // New catalog entries require a Windows adapter before becoming selectable.
-        [
-            "xiaomi-rc001",
-            "xiaomi-rc003-ms",
-            "google-g9n9n",
-            "g10s-pro-bt",
-        ]
-        .into_iter()
-        .map(|id| {
-            catalog
-                .remotes
-                .iter()
-                .find(|r| r.id == id)
-                .expect("设备目录缺少型号")
-                .clone()
-        })
-        .collect()
+        ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n"]
+            .into_iter()
+            .map(|id| {
+                catalog
+                    .remotes
+                    .iter()
+                    .find(|r| r.id == id)
+                    .expect("设备目录缺少型号")
+                    .clone()
+            })
+            .collect()
     });
     &REMOTES
 }
@@ -199,7 +192,6 @@ impl Profile {
             let single = match key.as_str() {
                 "options" => continue,
                 "buttonA" => Shortcut("Enter".into()),
-                "buttonB" if remote.single_only(key) => Shortcut("Esc".into()),
                 "buttonB" => Shortcut("Backspace".into()),
                 "dpadUp" => Shortcut("Up".into()),
                 "dpadDown" => Shortcut("Down".into()),
@@ -213,10 +205,6 @@ impl Profile {
                 "rightShoulder" => VolumeUp,
                 "leftShoulder" => VolumeDown,
                 "mute" => Mute,
-                "playPause" => PlayPause,
-                "pageUp" => Shortcut("PageUp".into()),
-                "pageDown" => Shortcut("PageDown".into()),
-                "delete" => Shortcut("Backspace".into()),
                 _ => Disabled,
             };
             let mut binding = Binding {
@@ -225,9 +213,8 @@ impl Profile {
             };
             match key.as_str() {
                 "buttonA" => binding.long = PhrasePad,
-                "buttonB" if !remote.single_only(key) => binding.long = RapidDelete,
-                "delete" => binding.long = RapidDelete,
-                "menu" | "youtube" if !remote.single_only(key) => binding.double = MouseMode,
+                "buttonB" => binding.long = RapidDelete,
+                "menu" | "youtube" => binding.double = MouseMode,
                 _ => {}
             }
             bindings.insert(key.clone(), binding);
@@ -242,17 +229,58 @@ pub struct RemoteSettings {
     pub active_profile: String,
     pub default_profile: String,
     pub globals: Map<Binding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) global_slots: Vec<GlobalSlot>,
     pub mouse_speed: i32,
     pub mouse_left: String,
     pub mouse_right: String,
     pub voice_shortcut: String,
     pub voice_toggle: bool,
+    // Previously both modes shared voice_shortcut. Preserve that value for
+    // both until the user explicitly edits one of the modes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub alternate_voice_shortcut: Option<String>,
+    /// None lets existing Ctrl+Alt configurations use WeType detection.
+    /// An explicit preference also supports custom shortcuts.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub wechat_tap_sync: Option<bool>,
     pub remote_mic: bool,
     pub audio_device: String,
     pub gain_db: u8,
 }
 
 impl RemoteSettings {
+    pub fn sync_wechat(&self) -> bool {
+        self.remote_mic
+            && self.voice_toggle
+            && self.wechat_tap_sync.unwrap_or_else(|| {
+                let keys = self.voice_shortcut.to_ascii_lowercase();
+                let mut parts = keys.split('+').map(str::trim);
+                matches!(
+                    (parts.next(), parts.next(), parts.next()),
+                    (Some("ctrl" | "control"), Some("alt"), None)
+                        | (Some("alt"), Some("ctrl" | "control"), None)
+                )
+            })
+    }
+
+    pub fn set_voice_toggle(&mut self, toggle: bool) {
+        if self.voice_toggle != toggle {
+            if let Some(other) = &mut self.alternate_voice_shortcut {
+                std::mem::swap(&mut self.voice_shortcut, other);
+            }
+            self.voice_toggle = toggle;
+        }
+    }
+
+    pub fn set_voice_shortcut(&mut self, value: String) {
+        if self.voice_shortcut != value {
+            self.alternate_voice_shortcut
+                .get_or_insert_with(|| self.voice_shortcut.clone());
+            self.voice_shortcut = value;
+        }
+    }
+
     pub fn clear_mouse_conflicts(&mut self) {
         for key in [&mut self.mouse_left, &mut self.mouse_right] {
             if self.globals.contains_key(key) {
@@ -269,7 +297,6 @@ impl RemoteSettings {
             ("home", ShowDesktop, Shortcut("Esc".into()), Disabled),
             ("buttonY", SwitchApp, TaskView, ShowDesktop),
             ("inputSource", SwitchApp, TaskView, ShowDesktop),
-            ("playPause", PlayPause, SwitchApp, TaskView),
         ];
         for (key, single, double, long) in defaults {
             if remote.supports(key) {
@@ -305,8 +332,11 @@ impl RemoteSettings {
             active_profile: "default".into(),
             default_profile: "default".into(),
             globals,
+            global_slots: Vec::new(),
             voice_shortcut: "Ctrl+Alt+V".into(),
-            voice_toggle: false,
+            voice_toggle: remote.supports_mic_toggle(),
+            alternate_voice_shortcut: None,
+            wechat_tap_sync: None,
             remote_mic: false,
             audio_device: String::new(),
             gain_db: 0,
@@ -484,7 +514,6 @@ impl Settings {
             "xiaomi-rc001" => "RC1",
             "xiaomi-rc003-ms" => "RC3",
             "google-g9n9n" => "G9N",
-            "g10s-pro-bt" => "G10",
             _ => return profile.name.clone(),
         };
         format!("{prefix}-{}", profile.name)
@@ -539,22 +568,16 @@ impl Settings {
         true
     }
 
-    /// Preserve all gestures when moving through a single-action button.
-    /// effective_binding masks unsupported slots only for dispatch.
+    /// Move all gestures together and clear any displaced mouse assignment.
     pub fn move_global(&mut self, source: &str, target: &str) -> bool {
-        if target == "options"
-            || !self.remote().supports(target)
-            || self.current().globals.contains_key(target)
-        {
-            return false;
-        }
-        let Some(binding) = self.current_mut().globals.remove(source) else {
+        let Some(index) = self
+            .global_inputs()
+            .iter()
+            .position(|key| *key == Some(source))
+        else {
             return false;
         };
-        let current = self.current_mut();
-        current.globals.insert(target.into(), binding);
-        current.clear_mouse_conflicts();
-        true
+        self.set_global_input(index, Some(target))
     }
 
     pub fn effective_binding(&self, key: &str) -> Binding {
@@ -562,18 +585,12 @@ impl Settings {
         if !remote.supports(key) || key == "options" {
             return Binding::default();
         }
-        let mut binding = self
-            .current()
+        self.current()
             .globals
             .get(key)
             .or_else(|| self.profile().bindings.get(key))
             .cloned()
-            .unwrap_or_default();
-        if remote.single_only(key) {
-            binding.double = Action::Disabled;
-            binding.long = Action::Disabled;
-        }
-        binding
+            .unwrap_or_default()
     }
 
     pub fn action_label(&self, action: &Action) -> String {
@@ -619,6 +636,9 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
             "alt" => "alt",
             "shift" => "shift",
             _ if keys.peek().is_some() => return false,
+            "lctrl" | "rctrl" | "lalt" | "ralt" | "lshift" | "rshift" | "lwin" | "rwin" => {
+                return modifiers.is_empty();
+            }
             _ => {
                 let named = [
                     "esc",
@@ -627,6 +647,16 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
                     "return",
                     "tab",
                     "space",
+                    "capslock",
+                    "help",
+                    "numclear",
+                    "numequals",
+                    "numdivide",
+                    "nummultiply",
+                    "numsubtract",
+                    "numadd",
+                    "numdecimal",
+                    "numenter",
                     "backspace",
                     "delete",
                     "del",
@@ -658,6 +688,7 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
                     "\u{60}",
                 ];
                 return (key.len() == 1 && key.as_bytes()[0].is_ascii_alphanumeric())
+                    || matches!(key.as_bytes(), [b'n', b'u', b'm', b'0'..=b'9'])
                     || key
                         .strip_prefix('f')
                         .and_then(|n| n.parse::<u8>().ok())

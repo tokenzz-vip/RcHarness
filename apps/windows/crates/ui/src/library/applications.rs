@@ -1,0 +1,283 @@
+use super::*;
+
+// The six transparent badges come from docs/images/harness-switcher.png.
+// They identify presets only, not installation or trust.
+pub(crate) fn app_icon(exe: &str, size: f32) -> AnyElement {
+    use std::sync::LazyLock;
+    macro_rules! badge {
+        ($file:literal) => {{
+            static ICON: LazyLock<Arc<Image>> = LazyLock::new(|| {
+                Arc::new(Image::from_bytes(
+                    ImageFormat::Png,
+                    include_bytes!(concat!("../../../../assets/icons/", $file, ".png")).to_vec(),
+                ))
+            });
+            ICON.clone()
+        }};
+    }
+    let image = match exe.to_ascii_lowercase().as_str() {
+        "chatgpt.exe" => badge!("chatgpt"),
+        "claude.exe" => badge!("claude"),
+        "cursor.exe" => badge!("cursor"),
+        "deepseek.exe" => badge!("deepseek"),
+        "workbuddy.exe" => badge!("workbuddy"),
+        "opencode.exe" => badge!("opencode"),
+        _ => {
+            return Icon::new(Symbol::SquareDashed)
+                .size(px(size * 0.65))
+                .into_any_element();
+        }
+    };
+    img(image).size(px(size)).into_any_element()
+}
+
+impl Dashboard {
+    pub(super) fn applications(&self, cx: &Context<Self>) -> AnyElement {
+        let s = &self.settings;
+        let profiles = &s.current().profiles;
+        let choices: Rc<[_]> = std::iter::once(("未绑定方案".to_owned(), None))
+            .chain(
+                profiles
+                    .iter()
+                    .map(|p| (s.profile_label(p), Some(p.id.clone()))),
+            )
+            .collect();
+        let mut body = card(cx).w_full().px(px(15.)).pt(px(15.)).flex_shrink_0()
+            .child(row().child(Icon::new(Symbol::LayoutGrid).size(px(15.)).text_color(cx.theme().muted_foreground))
+                .child(heading("应用列表")).child(div().flex_1())
+                .child(action_button("library-add", "添加应用").primary().w(px(94.)).icon(Icon::new(Symbol::Plus))
+                    .on_click(cx.listener(|this, _, w, cx| this.edit_item(None, false, w, cx)))))
+            .child(div().py_4().line_height(px(16.)).text_color(cx.theme().muted_foreground).child(format!(
+                "当前遥控器：{}。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。", s.remote().short_name)));
+        if s.apps.is_empty() {
+            body = body.child(
+                column()
+                    .items_center()
+                    .py_4()
+                    .child(heading("尚未添加应用").text_size(px(BODY_SIZE)))
+                    .child(caption("选择应用，为当前遥控器绑定专用按键方案。", cx))
+                    .child(
+                        Button::new("first-app")
+                            .body_label("选择一个应用")
+                            .on_click(
+                                cx.listener(|this, _, w, cx| this.edit_item(None, false, w, cx)),
+                            ),
+                    ),
+            );
+        }
+        for (i, app) in s.apps.iter().enumerate() {
+            let running = self
+                .runtime
+                .running
+                .iter()
+                .any(|e| e.eq_ignore_ascii_case(&app.exe));
+            let builtin = is_builtin_app(&app.exe);
+            let status = if !app.enabled {
+                "已停用"
+            } else if running {
+                "运行中"
+            } else {
+                "未运行"
+            };
+            let binding = app.profiles.get(&s.selected_remote);
+            let label = profiles
+                .iter()
+                .find(|p| Some(&p.id) == binding)
+                .map(|p| s.profile_label(p))
+                .unwrap_or_else(|| "未绑定方案".to_owned());
+            let selected = app.enabled
+                && binding == Some(&s.current().active_profile)
+                && (self.runtime.front.eq_ignore_ascii_case(&app.exe)
+                    || self.library.active_app.as_ref() == Some(&app.exe));
+            let name = row()
+                .gap_3()
+                .id(("app-name", i))
+                .flex_1()
+                .min_w(px(0.))
+                .when(app.enabled && binding.is_some(), |d| d.cursor_pointer())
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let app = &this.settings.apps[i];
+                    if app.enabled
+                        && let Some(id) = app.profiles.get(&this.settings.selected_remote)
+                    {
+                        this.library.active_app = Some(app.exe.clone());
+                        this.settings.current_mut().active_profile = id.clone();
+                        this.runtime.dirty.get_or_insert_with(Instant::now);
+                        cx.notify();
+                    }
+                }))
+                .child(
+                    div()
+                        .size(px(40.))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .when(!app.enabled, |d| d.opacity(0.45))
+                        .child(app_icon(&app.exe, 40.)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(0.))
+                        .flex()
+                        .flex_col()
+                        .gap(px(7.))
+                        .child(
+                            row()
+                                .child(
+                                    div()
+                                        .truncate()
+                                        .text_size(px(14.))
+                                        .line_height(px(17.))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(app.name.clone()),
+                                )
+                                .when(selected, |r| {
+                                    r.child(
+                                        caption("当前", cx)
+                                            .font_weight(FontWeight::MEDIUM)
+                                            .px(px(6.))
+                                            .py(px(2.))
+                                            .line_height(px(15.))
+                                            .rounded_full()
+                                            .bg(cx.theme().muted),
+                                    )
+                                }),
+                        )
+                        .child(
+                            row()
+                                .gap(px(5.))
+                                .line_height(px(15.))
+                                .child(div().size(px(7.)).rounded_full().bg(
+                                    if app.enabled && running {
+                                        rgb(0x35c759).into()
+                                    } else {
+                                        cx.theme().muted_foreground
+                                    },
+                                ))
+                                .child(caption(status, cx))
+                                .when(builtin, |r| r.child(caption("· 内置", cx))),
+                        ),
+                );
+            let toggle = row()
+                .id(("toggle-app", i))
+                .cursor_pointer()
+                .w(px(32.))
+                .h(px(18.))
+                .rounded_full()
+                .px(px(2.))
+                .bg(if app.enabled {
+                    cx.theme().primary
+                } else {
+                    cx.theme().border
+                })
+                .when(app.enabled, |d| d.justify_end())
+                .child(
+                    div()
+                        .size(px(14.))
+                        .rounded_full()
+                        .bg(rgb(0xffffff))
+                        .shadow_sm(),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    let app = &mut this.settings.apps[i];
+                    app.enabled = !app.enabled;
+                    this.library.active_app = None;
+                    this.save(cx);
+                }));
+            let line = row()
+                .gap(px(12.))
+                .h(px(84.))
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .child(name)
+                .child(div().w(px(190.)).flex().justify_end().child(shared_picker(
+                    Button::new(("binding", i)).w(px(190.)).h(px(22.)),
+                    label,
+                    choices.clone(),
+                    cx,
+                    move |this, profile, _, cx| {
+                        let app = &mut this.settings.apps[i];
+                        let key = &this.settings.selected_remote;
+                        if let Some(id) = profile {
+                            app.profiles.insert(key.clone(), id);
+                        } else {
+                            app.profiles.remove(key);
+                        }
+                        this.library.active_app = None;
+                        this.save(cx);
+                    },
+                )))
+                .child(
+                    Button::new(("edit-app-keys", i))
+                        .xsmall()
+                        .h(px(18.))
+                        .w(px(57.))
+                        .sized_label("编辑方案", 11.)
+                        .disabled(binding.is_none())
+                        .on_click(cx.listener(move |this, _, w, cx| {
+                            if let Some(id) = this.settings.apps[i]
+                                .profiles
+                                .get(&this.settings.selected_remote)
+                                .cloned()
+                            {
+                                this.settings.current_mut().active_profile = id;
+                                this.navigate(Page::Mapping, w, cx);
+                                this.save(cx);
+                            }
+                        })),
+                )
+                .child(toggle)
+                .child(
+                    Button::new(("more-app", i))
+                        .small()
+                        .size(px(22.))
+                        .ghost()
+                        .icon(Icon::new(Symbol::Ellipsis))
+                        .tooltip(format!("{} 的更多操作", app.name))
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            this.library.more = (this.library.more != Some(i)).then_some(i);
+                            this.library.deleting = None;
+                            cx.notify();
+                        })),
+                );
+            body = body.child(line);
+            if self.library.more == Some(i) {
+                let exe = app.exe.clone();
+                let actions = row()
+                    .pb_3()
+                    .child(caption(exe.clone(), cx).flex_1().truncate())
+                    .child(self.program_button(i, app, cx))
+                    .child(
+                        Button::new(("open-app", i))
+                            .small()
+                            .body_label("打开应用")
+                            .disabled(!running && platform::program::selected(&exe).is_none())
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                if let Err(e) = platform::open_app(&exe) {
+                                    this.status = e
+                                }
+                                this.library.more = None;
+                                cx.notify();
+                            })),
+                    );
+                body = body.child(self.library_row(i, actions, !builtin, cx));
+            }
+        }
+        scrolled(
+            "application-list",
+            column().gap_4().child(body).child(
+                row()
+                    .child(
+                        Icon::new(Symbol::Info)
+                            .size(px(13.))
+                            .text_color(cx.theme().muted_foreground),
+                    )
+                    .child(caption(
+                        "停用应用会保留绑定。移除应用绑定后，按键方案仍会保留。",
+                        cx,
+                    )),
+            ),
+        )
+    }
+}

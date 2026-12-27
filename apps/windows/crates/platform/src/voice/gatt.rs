@@ -186,6 +186,7 @@ fn write(c: &GattCharacteristic, data: &[u8]) -> Result<(), String> {
 struct Stream {
     command: GattCharacteristic,
     capture: Capture,
+    session_id: u64,
 }
 
 impl Stream {
@@ -203,7 +204,7 @@ impl Stream {
                     continue;
                 }
                 Signal::Button(down) => Event::Button(down),
-                Signal::End => Event::Ended,
+                Signal::End => Event::Ended(self.session_id),
             };
             events.send(event).map_err(|_| "语音控制已退出")?;
         }
@@ -223,8 +224,12 @@ fn session(
     toggle: bool,
     events: &Sender<Event>,
     commands: &Receiver<Command>,
+    readers: &crate::input::Readers,
 ) -> Result<(), String> {
     let peripheral = find(r)?;
+    let google_address = (r.id == "google-g9n9n")
+        .then(|| peripheral.BluetoothAddress().ok())
+        .flatten();
     let (tx, rx) = mpsc::sync_channel(96);
     let overflow = Arc::new(AtomicBool::new(false));
     let _battery = characteristic(&peripheral, sig(0x180f), sig(0x2a19))
@@ -243,6 +248,7 @@ fn session(
     };
     let mut stream = Stream {
         command: channel(2)?,
+        session_id: 0,
         capture: Capture::new(r.id == "google-g9n9n", device.is_some(), toggle),
     };
     let _control = subscribe(channel(4)?, Packet::Control, &tx, &overflow)?;
@@ -264,8 +270,8 @@ fn session(
         match commands.try_recv() {
             Err(TryRecvError::Disconnected) => return Ok(()),
             Ok(Command::Cancel) => {
-                if let Some(out) = output.as_mut() {
-                    out.flush();
+                if let Some(mut out) = output.take() {
+                    out.flush()?;
                 }
                 stream.close(now())?;
             }
@@ -274,11 +280,12 @@ fn session(
                     write(&stream.command, &command)?;
                 }
             }
-            Ok(Command::Open) => {
+            Ok(Command::Open { session, hid_tap }) => {
+                stream.session_id = session;
                 if let Some(name) = device {
-                    let signals = stream.capture.open(now())?;
+                    let signals = stream.capture.open(now(), hid_tap)?;
                     if let Some(out) = output.as_mut() {
-                        out.flush();
+                        out.flush()?;
                     } else {
                         output = Some(Output::open(name)?);
                     }
@@ -288,7 +295,7 @@ fn session(
                         first_packet = early.is_empty();
                         out.play(early)?;
                         if !first_packet {
-                            let _ = events.send(Event::AudioStarted);
+                            let _ = events.send(Event::AudioStarted(stream.session_id));
                         }
                     }
                 }
@@ -309,6 +316,7 @@ fn session(
             None => true,
         };
         if let Some(id) = stream.capture.drained(now(), output_empty) {
+            output = None;
             let _ = events.send(Event::Drained(id));
         }
         if let Some(command) = stream.capture.tick(now())? {
@@ -325,9 +333,16 @@ fn session(
             }
             Packet::Control if data.first() == Some(&11) => {
                 stream.capture.negotiate(&data)?;
-                let _ = events.send(Event::Status("蓝牙语音已连接".into()));
+                let _ = events.send(Event::Ready);
             }
             Packet::Control => {
+                // This may be either a voice STOP or a physical key edge.
+                // It carries no key code. Only the matching HID device can supply one.
+                if data == [0, 2]
+                    && let Some(address) = google_address
+                {
+                    readers.wake(address);
+                }
                 let signals = stream.capture.control(now(), &data)?;
                 stream.apply(signals, events)?;
             }
@@ -339,7 +354,7 @@ fn session(
                     out.play(pcm)?;
                     if first_packet {
                         first_packet = false;
-                        let _ = events.send(Event::AudioStarted);
+                        let _ = events.send(Event::AudioStarted(stream.session_id));
                     }
                 }
             }
@@ -354,6 +369,7 @@ pub fn run(
     toggle: bool,
     events: Sender<Event>,
     commands: Receiver<Command>,
+    readers: crate::input::Readers,
 ) {
     if unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.is_err() {
         let _ = events.send(Event::Cancel("无法初始化 Windows 蓝牙服务".into()));
@@ -366,7 +382,15 @@ pub fn run(
         {
             break;
         }
-        match session(r, device.as_deref(), gain, toggle, &events, &commands) {
+        match session(
+            r,
+            device.as_deref(),
+            gain,
+            toggle,
+            &events,
+            &commands,
+            &readers,
+        ) {
             Ok(()) => break,
             Err(e) => {
                 if events.send(Event::Cancel(e)).is_err() {

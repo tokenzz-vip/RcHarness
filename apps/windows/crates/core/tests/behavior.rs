@@ -1,5 +1,5 @@
 use rcharness_core::{
-    engine::{Effect, Engine},
+    engine::{Effect, Engine, TapEdge},
     gestures::Input::{Cancel, Down, Up},
     model::*,
 };
@@ -23,8 +23,8 @@ fn single(action: Action) -> Binding {
 fn windows_models_and_presets_come_from_catalogs() {
     let mut settings = Settings::default();
     assert_eq!(settings.phrases.len(), 16);
-    assert_eq!(remotes().len(), 4);
-    assert_eq!(settings.remotes.len(), 4);
+    assert_eq!(remotes().len(), 3);
+    assert_eq!(settings.remotes.len(), 3);
     for remote in remotes() {
         assert!(!remote.id.starts_with("apple"));
         settings.selected_remote = remote.id.clone();
@@ -77,7 +77,7 @@ fn active_profile_tracks_foreground_without_losing_bindings() {
 }
 
 #[test]
-fn global_overrides_whole_binding_and_single_only_does_not_destroy_other_triggers() {
+fn global_overrides_whole_binding_without_changing_original_gestures() {
     let mut settings = Settings::default();
     let mut engine = Engine::default();
     settings
@@ -97,16 +97,15 @@ fn global_overrides_whole_binding_and_single_only_does_not_destroy_other_trigger
         settings.effective_binding("buttonA").long,
         Action::PhrasePad
     );
-    settings.selected_remote = "g10s-pro-bt".into();
-    let global = settings.current_mut().globals.remove("power").unwrap();
-    settings.current_mut().globals.insert("menu".into(), global);
-    assert_eq!(settings.effective_binding("menu").long, Action::Disabled);
-    assert_eq!(settings.current().globals["menu"].long, Action::StopMapping);
-    assert!(
-        engine
-            .handle(&mut settings, 900, "options", Down)
-            .is_empty()
-    );
+    assert!(settings.move_global("power", "menu"));
+    assert_eq!(settings.effective_binding("menu").long, Action::StopMapping);
+    for unsupported in ["playPause", "delete", "pageUp", "pageDown"] {
+        assert!(
+            engine
+                .handle(&mut settings, 900, unsupported, Down)
+                .is_empty()
+        );
+    }
 }
 
 #[test]
@@ -162,19 +161,26 @@ fn voice_toggle_consumes_stopping_key_and_releases_original_shortcut() {
     let mut s = Settings::default();
     let mut engine = Engine::default();
     s.current_mut().voice_toggle = true;
+    let pulse = |edge| Effect::VoiceTap("Ctrl+Alt+V".into(), edge);
     assert_eq!(
         engine.handle(&mut s, 10, "options", Down),
-        [Effect::Voice(true), shortcut("Ctrl+Alt+V", true)]
+        [Effect::Voice(true), pulse(TapEdge::Start)]
     );
     assert!(engine.handle(&mut s, 20, "options", Down).is_empty());
     assert!(engine.handle(&mut s, 30, "options", Up).is_empty());
     s.current_mut().voice_shortcut = "Alt+V".into();
+    assert_eq!(engine.next_deadline_ms(), Some(130));
+    assert_eq!(engine.advance(&mut s, 130), [pulse(TapEdge::Release)]);
     assert!(engine.voice_active());
     assert_eq!(
         engine.handle(&mut s, 600, "dpadLeft", Down),
-        [Effect::Voice(false), shortcut("Ctrl+Alt+V", false)]
+        [Effect::Voice(false), pulse(TapEdge::Stop)]
     );
     assert!(engine.handle(&mut s, 650, "dpadLeft", Up).is_empty());
+    assert_eq!(
+        engine.advance(&mut s, 720),
+        [pulse(TapEdge::Release), Effect::VoiceStopped(None)]
+    );
     assert!(!engine.voice_active());
     assert_eq!(s.stats.voice_ms, 590);
     assert_eq!(s.stats.presses, 2);
@@ -423,4 +429,117 @@ fn repeated_switch_key_does_not_reenter_mouse_mode() {
     engine.handle(&mut s, 25, "dpadRight", Down);
     assert!(!engine.mouse_mode());
     assert_eq!(s.stats.presses, 2);
+}
+
+#[test]
+fn long_rapid_delete_coalesces_first_delayed_tick_and_respects_explicit_long() {
+    let mut s = Settings::default();
+    let mut engine = Engine::default();
+    let key = "buttonB";
+    s.profile_mut().bindings.insert(
+        key.into(),
+        Binding {
+            single: Action::RapidDelete,
+            double: Action::ScrollDown,
+            long: Action::Disabled,
+        },
+    );
+    assert!(engine.handle(&mut s, 0, key, Down).is_empty());
+    assert!(engine.advance(&mut s, 549).is_empty());
+    assert_eq!(engine.advance(&mut s, 3000), tap("Backspace"));
+    assert_eq!(engine.next_deadline_ms(), Some(3060));
+    assert_eq!(engine.advance(&mut s, 3060), tap("Backspace"));
+    assert!(engine.handle(&mut s, 3090, key, Up).is_empty());
+    assert_eq!(engine.next_deadline_ms(), None);
+    s.profile_mut().bindings.get_mut(key).unwrap().long = Action::ScrollUp;
+    engine.handle(&mut s, 3200, key, Down);
+    assert_eq!(engine.advance(&mut s, 3750), [Effect::Scroll(1)]);
+    assert!(engine.handle(&mut s, 4000, key, Up).is_empty());
+    assert_eq!(engine.next_deadline_ms(), None);
+}
+
+#[test]
+fn mouse_diagonals_share_one_clock_and_releases_never_move_the_pointer() {
+    let mut s = Settings::default();
+    let mut engine = Engine::default();
+    engine.set_mouse_mode(&mut s, 0, true);
+    assert_eq!(
+        engine.handle(&mut s, 1, "dpadLeft", Down),
+        [Effect::Move(-21, 0)]
+    );
+    assert!(engine.handle(&mut s, 2, "dpadUp", Down).is_empty());
+    assert_eq!(engine.advance(&mut s, 17), [Effect::Move(-15, -15)]);
+    assert!(engine.handle(&mut s, 18, "dpadUp", Up).is_empty());
+    assert!(engine.handle(&mut s, 19, "dpadRight", Down).is_empty());
+    assert!(engine.advance(&mut s, 33).is_empty());
+    assert!(engine.handle(&mut s, 34, "dpadLeft", Cancel).is_empty());
+    assert_eq!(engine.advance(&mut s, 49), [Effect::Move(21, 0)]);
+    assert!(engine.handle(&mut s, 50, "dpadRight", Up).is_empty());
+    assert_eq!(engine.next_deadline_ms(), None);
+}
+
+#[test]
+fn interactive_panel_releases_drag_cancels_voice_and_stops_delayed_steps() {
+    let mut s = Settings::default();
+    let mut engine = Engine::default();
+    engine.set_mouse_mode(&mut s, 0, true);
+    s.macros[0].steps = vec![
+        Step {
+            action: Action::ScrollDown,
+            delay_ms: 700,
+        },
+        Step {
+            action: Action::ScrollUp,
+            delay_ms: 0,
+        },
+    ];
+    let id = s.macros[0].id.clone();
+    assert_eq!(
+        engine.run(&mut s, 0, Action::Macro(id)),
+        [Effect::Scroll(-1)]
+    );
+    assert_eq!(
+        engine.handle(&mut s, 1, "buttonA", Down),
+        [Effect::Click(false, true)]
+    );
+    engine.handle(&mut s, 2, "options", Down);
+    s.current_mut().globals.insert(
+        "power".into(),
+        Binding {
+            long: Action::PhrasePad,
+            ..Binding::default()
+        },
+    );
+    assert!(engine.handle(&mut s, 3, "power", Down).is_empty());
+    assert_eq!(
+        engine.advance(&mut s, 5000),
+        [
+            Effect::Voice(false),
+            shortcut("Ctrl+Alt+V", false),
+            Effect::Click(false, false),
+            Effect::PhrasePad,
+        ]
+    );
+    assert!(engine.mouse_mode());
+    assert!(!engine.voice_active());
+    assert_eq!(engine.next_deadline_ms(), None);
+    assert!(engine.handle(&mut s, 5001, "buttonA", Up).is_empty());
+    assert!(engine.handle(&mut s, 5002, "power", Up).is_empty());
+}
+
+#[test]
+fn native_mode_rejects_late_panel_results_and_macro_runs() {
+    let mut s = Settings {
+        mapping_enabled: false,
+        ..Settings::default()
+    };
+    let mut engine = Engine::default();
+    let id = s.macros[0].id.clone();
+    assert!(
+        engine
+            .run(&mut s, 0, Action::Text("late".into()))
+            .is_empty()
+    );
+    assert!(engine.run(&mut s, 1, Action::Macro(id)).is_empty());
+    assert_eq!(engine.next_deadline_ms(), None);
 }

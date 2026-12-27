@@ -1,6 +1,10 @@
 //! Tags describe the library only. They never select an application or profile.
-use super::{AppBinding, BUILTINS, Macro, Map, Phrase, Profile, Settings, Step, is_builtin_app};
+use super::{
+    Action, AppBinding, BUILTINS, Macro, Map, PAD_KEYS, Phrase, Profile, Settings, Step,
+    is_builtin_app, remotes,
+};
 use serde::{Deserialize, Deserializer, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
@@ -91,6 +95,159 @@ impl Macro {
     }
 }
 
+/// The editor must account for stored bindings, even when a global button
+/// shadows a profile or a single-press key temporarily masks a gesture.
+#[derive(Debug, Default)]
+pub struct LibraryImpact<'a> {
+    pub slots: Vec<&'static str>,
+    pub macros: Vec<MacroUse<'a>>,
+    pub mappings: Vec<MappingUse<'a>>,
+}
+
+#[derive(Debug)]
+pub struct MacroUse<'a> {
+    pub item: &'a Macro,
+    pub direct: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reference {
+    Direct,
+    Indirect,
+}
+
+#[derive(Debug)]
+pub struct MappingUse<'a> {
+    pub remote: &'static str,
+    pub profile: Option<&'a str>,
+    pub key: &'a str,
+    pub gestures: [Option<Reference>; 3],
+}
+
+impl LibraryImpact<'_> {
+    pub fn requires_unbinding(&self) -> bool {
+        !self.macros.is_empty() || !self.mappings.is_empty()
+    }
+}
+
+impl Settings {
+    /// Traverse the reverse call graph once. A step using either half of a
+    /// phrase depends on the same item. Multiple paths count a caller once.
+    pub fn macro_callers(&self, target: &Action) -> HashSet<&str> {
+        let mut parents = HashMap::<&str, Vec<&str>>::new();
+        let mut pending = vec![];
+        for item in &self.macros {
+            for step in &item.steps {
+                if let Action::Macro(id) = &step.action {
+                    parents.entry(id).or_default().push(&item.id);
+                }
+                if refers_to(&step.action, target) {
+                    pending.push(item.id.as_str());
+                }
+            }
+        }
+        let mut callers = HashSet::new();
+        while let Some(id) = pending.pop() {
+            if callers.insert(id)
+                && let Some(next) = parents.get(id)
+            {
+                pending.extend(next);
+            }
+        }
+        callers
+    }
+
+    pub fn library_impact(&self, target: &Action) -> LibraryImpact<'_> {
+        let callers = self.macro_callers(target);
+        let mut impact = LibraryImpact {
+            macros: self
+                .macros
+                .iter()
+                .filter(|m| callers.contains(m.id.as_str()))
+                .map(|item| MacroUse {
+                    item,
+                    direct: item
+                        .steps
+                        .iter()
+                        .any(|step| refers_to(&step.action, target)),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        if let Action::Phrase(id) | Action::PhraseEnglish(id) = target {
+            impact.slots.extend(
+                PAD_KEYS
+                    .into_iter()
+                    .filter(|key| self.phrase_pad.get(*key) == Some(id)),
+            );
+        }
+        let reference = |action: &Action| {
+            if refers_to(action, target) {
+                Some(Reference::Direct)
+            } else if matches!(action, Action::Macro(id) if callers.contains(id.as_str())) {
+                Some(Reference::Indirect)
+            } else {
+                None
+            }
+        };
+        for remote in remotes() {
+            let Some(config) = self.remotes.get(&remote.id) else {
+                continue;
+            };
+            for slot in &config.global_slots {
+                let super::GlobalSlot::Vacant(binding) = slot else {
+                    continue;
+                };
+                let gestures = [&binding.single, &binding.double, &binding.long].map(reference);
+                if gestures.iter().any(Option::is_some) {
+                    impact.mappings.push(MappingUse {
+                        remote: &remote.short_name,
+                        profile: None,
+                        key: "未设置按键",
+                        gestures,
+                    });
+                }
+            }
+            let sources = std::iter::once((None, &config.globals)).chain(
+                config
+                    .profiles
+                    .iter()
+                    .map(|p| (Some(p.name.as_str()), &p.bindings)),
+            );
+            for (profile, bindings) in sources {
+                for (key, binding) in bindings {
+                    let gestures = [&binding.single, &binding.double, &binding.long].map(reference);
+                    if gestures.iter().any(Option::is_some) {
+                        impact.mappings.push(MappingUse {
+                            remote: &remote.short_name,
+                            profile,
+                            key,
+                            gestures,
+                        });
+                    }
+                }
+            }
+        }
+        impact
+    }
+}
+
+fn refers_to(action: &Action, target: &Action) -> bool {
+    match (action, target) {
+        (
+            Action::Phrase(a) | Action::PhraseEnglish(a),
+            Action::Phrase(b) | Action::PhraseEnglish(b),
+        ) => a == b,
+        _ => action == target,
+    }
+}
+
+impl Profile {
+    pub fn is_builtin(&self) -> bool {
+        self.id == "default" || is_builtin_app(&self.id)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub enum LibraryItem {
     Profile(usize),
@@ -172,8 +329,8 @@ impl UndoHistory {
             LibraryItem::Profile(index) => {
                 let current = next.current_mut();
                 let item = remove(&mut current.profiles, index)?;
-                if item.id == "default" || item.id == current.default_profile {
-                    return Err("初始方案和默认方案不能删除".into());
+                if item.is_builtin() || item.id == current.default_profile {
+                    return Err("内置方案和默认方案不能删除".into());
                 }
                 let fallback =
                     (item.id == current.active_profile).then(|| current.default_profile.clone());
