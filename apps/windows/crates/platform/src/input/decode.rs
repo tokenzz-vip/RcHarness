@@ -126,6 +126,9 @@ pub(super) fn keyboard_identity(ids: &str, remote: &Remote) -> bool {
     let (vendor, product) = (remote.vendor_id, remote.product_id);
     let patterns = [
         format!("VID_{vendor:04X}&PID_{product:04X}"),
+        // Windows exposes the Bluetooth vendor source as either two or four hex digits.
+        format!("VID&01{vendor:04X}_PID&{product:04X}"),
+        format!("VID&02{vendor:04X}_PID&{product:04X}"),
         format!("VID&0001{vendor:04X}_PID&{product:04X}"),
         format!("VID&0002{vendor:04X}_PID&{product:04X}"),
     ];
@@ -297,6 +300,28 @@ mod tests {
         ));
         assert!(!keyboard_identity(&exact, remote("google-g9n9n")));
         assert!(!keyboard_identity(r"HID\Keyboard", xiaomi));
+    }
+
+    #[test]
+    fn bluetooth_keyboard_ids_accept_short_and_padded_vendor_sources() {
+        let xiaomi = remote("xiaomi-rc001");
+        let (vid, pid) = (xiaomi.vendor_id, xiaomi.product_id);
+        let prefix = r"HID\{00001812-0000-1000-8000-00805f9b34fb}_Dev_";
+        for source in ["01", "02", "0001", "0002"] {
+            let id = format!("{prefix}VID&{source}{vid:04x}_PID&{pid:04x}");
+            assert!(keyboard_identity(&id, xiaomi), "{id}");
+            let with_revision = format!("other\0{id}_REV&00a4\0");
+            assert!(keyboard_identity(&with_revision, xiaomi));
+        }
+        for invalid in [
+            format!("VID&03{vid:04x}_PID&{pid:04x}"),
+            format!("VID&01{vid:04x}_PID&{pid:04x}0"),
+            format!("VID&01{vid:04x}\0_PID&{pid:04x}"),
+            format!("VID&01{:04x}_PID&{pid:04x}", vid ^ 1),
+            format!("VID&01{vid:04x}_PID&{:04x}", pid ^ 1),
+        ] {
+            assert!(!keyboard_identity(&format!("{prefix}{invalid}"), xiaomi));
+        }
     }
 
     #[test]
