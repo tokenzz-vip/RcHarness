@@ -119,6 +119,7 @@ pub struct Dashboard {
     guide: Option<Setup>,
     trial: Option<Box<Settings>>,
     audio_state: connection::AudioState,
+    reveal_global_keys: bool,
     library: Library,
     undo: library::UndoHistory,
     edit: Option<Edit>,
@@ -166,27 +167,31 @@ fn artwork(remote: &Remote) -> Arc<Image> {
     Arc::new(Image::from_bytes(ImageFormat::Png, data.to_vec()))
 }
 
+fn session_settings(path: &std::path::Path) -> (Settings, String) {
+    let (mut settings, status) = if path.exists() {
+        match Settings::load(path) {
+            Ok(s) => (s, String::new()),
+            Err(e) => match Settings::restore(path) {
+                Ok(s) => (s, format!("配置损坏，已读取上次备份 · {e}")),
+                Err(_) => (
+                    Settings::default(),
+                    format!("配置不可用，正在使用默认方案 · {e}"),
+                ),
+            },
+        }
+    } else {
+        (Settings::default(), String::new())
+    };
+    // Operation mode is session-local on macOS. The v1 backup field
+    // remains readable, but a previous pause never disables a new launch.
+    settings.mapping_enabled = true;
+    (settings, status)
+}
+
 impl Dashboard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = path();
-        let (mut settings, status) = if path.exists() {
-            match Settings::load(&path) {
-                Ok(s) => (s, String::new()),
-                Err(e) => match Settings::restore(&path) {
-                    Ok(s) => (s, format!("配置损坏，已读取上次备份 · {e}")),
-                    Err(_) => (
-                        Settings::default(),
-                        format!("配置不可用，正在使用默认方案 · {e}"),
-                    ),
-                },
-            }
-        } else {
-            (Settings::default(), String::new())
-        };
-        // An unfinished first run must wait for a deliberate mapping toggle.
-        if !settings.setup_done {
-            settings.mapping_enabled = false;
-        }
+        let (settings, status) = session_settings(&path);
         theme(&settings, cx);
         let guide = (!settings.setup_done).then(|| guide::resume(&path));
         let runtime = Runtime::new(&settings, guide.as_ref());
@@ -271,6 +276,7 @@ impl Dashboard {
             guide,
             trial: None,
             audio_state: Default::default(),
+            reveal_global_keys: false,
             edit: None,
             diagram: None,
             tools: Default::default(),
@@ -463,6 +469,32 @@ fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn launch_enables_mapping_even_after_a_pause_or_unfinished_setup() {
+        let dir = std::env::temp_dir().join(format!("rcharness-launch-{}", std::process::id()));
+        std::fs::create_dir(&dir).unwrap();
+        let path = dir.join("settings.json");
+        assert!(session_settings(&path).0.mapping_enabled);
+        for setup_done in [false, true] {
+            let saved = Settings {
+                mapping_enabled: false,
+                setup_done,
+                selected_remote: G10_ID.into(),
+                ..Settings::default()
+            };
+            let json = saved.to_json().unwrap();
+            std::fs::write(&path, &json).unwrap();
+            let (launched, status) = session_settings(&path);
+            assert!(status.is_empty());
+            assert!(launched.mapping_enabled);
+            assert_eq!(launched.setup_done, setup_done);
+            assert_eq!(launched.selected_remote, G10_ID);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), json);
+        }
+        std::fs::remove_file(path).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
 
     #[test]
     fn control_text_overrides_the_inherited_button_style() {

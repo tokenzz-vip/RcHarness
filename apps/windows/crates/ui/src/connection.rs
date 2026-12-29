@@ -454,6 +454,7 @@ impl Dashboard {
                         .small()
                         .h(px(20.))
                         .body_label(action)
+                        .tooltip("启用遥控器映射后可进入鼠标模式")
                         .disabled(!self.settings.mapping_enabled)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx))),
                 ),
@@ -500,7 +501,6 @@ impl Dashboard {
                     .child(div().flex_1())
                     .child(
                         self.form_button("retry", "立即重新连接")
-                            .disabled(!self.settings.mapping_enabled)
                             .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                     )
                     .child(self.bluetooth()),
@@ -539,15 +539,7 @@ impl Dashboard {
                                     .gap(px(8.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .text_color(cx.theme().muted_foreground)
-                                    .child(
-                                        Icon::new(match battery {
-                                            Some(75..) => IconName::BatteryFull,
-                                            Some(35..) => IconName::BatteryMedium,
-                                            Some(_) => IconName::BatteryLow,
-                                            None => IconName::Battery,
-                                        })
-                                        .size(px(16.)),
-                                    )
+                                    .child(dashboard::battery_icon(battery))
                                     .child(
                                         battery.map_or_else(|| "未知".into(), |v| format!("{v}%")),
                                     ),
@@ -566,7 +558,7 @@ impl Dashboard {
             })
     }
 
-    pub(super) fn connection(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn connection(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let remote = self.settings.remote();
         let left = panel(cx)
             .w(px(REMOTE_PANEL_WIDTH))
@@ -596,23 +588,35 @@ impl Dashboard {
             )
             .child(self.remote_art(REMOTE_PANEL_WIDTH - 2. * PANEL_INSET, 400.))
             .child(div().w_full().h(px(36.)).child(self.remote_picker(cx)));
+        let scroll = window.use_state(cx, |_, _| gpui_kit::ScrollHandle::new());
+        let before_globals = [
+            self.connection_info(cx),
+            self.audio(window, cx),
+            self.microphone_panel(cx),
+        ];
+        if std::mem::take(&mut self.reveal_global_keys) {
+            scroll.read(cx).scroll_to_top_of_item(before_globals.len());
+        }
         let right = div()
-            .overflow_y_scrollbar()
-            .id("connection-scroll")
+            .relative()
             .flex_1()
             .min_w(px(0.))
             .h_full()
             .child(
                 column()
+                    .id("connection-scroll")
+                    .h_full()
+                    .overflow_y_scroll()
+                    .restrict_scroll_to_axis()
+                    .track_scroll(scroll.read(cx))
                     .gap(px(16.))
                     .py(px(PAGE_PADDING))
                     .pr(px(PAGE_PADDING + SCROLLBAR_WIDTH))
-                    .child(self.connection_info(cx))
-                    .child(self.audio(window, cx))
-                    .child(self.microphone_panel(cx))
+                    .children(before_globals)
                     .child(self.global_keys(cx))
                     .child(self.mouse(window, cx)),
-            );
+            )
+            .vertical_scrollbar(scroll.read(cx));
         row()
             .size_full()
             .items_start()

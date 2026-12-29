@@ -93,13 +93,8 @@ impl Runtime {
         self.pcm_received = false;
         self.last_key = None;
         self.voice_status = "未启用".into();
-        self.input_status = if s.setup_done {
-            "映射已关闭"
-        } else {
-            "等待设置"
-        }
-        .into();
-        if guide.map_or(!s.mapping_enabled, |g| g.step == GuideStep::Welcome) {
+        if guide.is_some_and(|g| g.step == GuideStep::Welcome) {
+            self.input_status = "等待设置".into();
             return;
         }
         self.input_status = "等待按键连接".into();
@@ -112,10 +107,15 @@ impl Runtime {
     fn connect_voice(&mut self, s: &Settings, guide: Option<&Setup>) {
         self.voice.take();
         self.voice_ready = false;
+        self.pcm_received = false;
+        if !s.mapping_enabled {
+            self.tap_sync = Default::default();
+            self.voice_status = "映射已关闭".into();
+            return;
+        }
         if !s.remote().is_g10() {
             self.battery = None;
         }
-        self.pcm_received = false;
         let r = s.current();
         // G10 gets AC Search and accessory power from HID, independently
         // of microphone permissions and the optional ATVV connection.
@@ -168,7 +168,7 @@ impl Dashboard {
     pub(super) fn cancel(&mut self) {
         self.cancel_input(false);
     }
-    fn cancel_input(&mut self, disconnected: bool) {
+    fn cancel_input(&mut self, keep_mouse_mode: bool) {
         self.stop_audio_test();
         let rt = &mut self.runtime;
         rt.close();
@@ -182,7 +182,7 @@ impl Dashboard {
             g.reset_trial();
         }
         let settings = self.trial.as_deref_mut().unwrap_or(&mut self.settings);
-        let releases = if disconnected {
+        let releases = if keep_mouse_mode {
             rt.engine.disconnect(settings, rt.now())
         } else {
             rt.engine.cancel(settings, rt.now())
@@ -206,7 +206,7 @@ impl Dashboard {
         }
     }
     pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
-        self.cancel();
+        self.cancel_input(true);
         if let Some(g) = &mut self.guide
             && g.step >= GuideStep::Audio
         {
@@ -223,32 +223,45 @@ impl Dashboard {
     }
     pub(super) fn toggle_mapping(&mut self, cx: &mut Context<Self>) {
         if self.guide.is_none() {
+            if !self.settings.mapping_enabled {
+                // Drain native-mode edges before enabling mapped actions.
+                self.poll_input();
+            }
             self.settings.mapping_enabled = !self.settings.mapping_enabled;
-            self.restart(cx);
+            self.apply_mapping_mode(cx);
         }
     }
+
+    fn apply_mapping_mode(&mut self, cx: &mut Context<Self>) {
+        self.cancel();
+        // Pausing mapping leaves the HID connection and live indicators intact.
+        if self.runtime.listening() {
+            self.runtime.connect_voice(&self.settings, None);
+        } else {
+            self.runtime.reconnect(&self.settings, None);
+        }
+        self.save(cx);
+    }
+
     pub(super) fn toggle_mouse(&mut self, cx: &mut Context<Self>) {
         if self.guide.is_some() || !self.settings.mapping_enabled {
             return;
         }
-        let enabled = !self.runtime.engine.mouse_mode();
-        self.cancel();
         let rt = &mut self.runtime;
+        let enabled = !rt.engine.mouse_mode();
         let effects = rt
             .engine
             .set_mouse_mode(&mut self.settings, rt.now(), enabled);
+        if let Some(Panel::Overview { mouse }) = &mut rt.panel {
+            *mouse = enabled;
+            rt.refresh_panel(&self.settings);
+        }
         self.effects(effects);
         cx.notify();
     }
 
     fn show_panel(&mut self, p: Panel) {
-        let mouse = self.runtime.engine.mouse_mode();
-        self.cancel();
-        if mouse {
-            let rt = &mut self.runtime;
-            let effects = rt.engine.set_mouse_mode(&mut self.settings, rt.now(), true);
-            self.effects(effects);
-        }
+        self.cancel_input(true);
         self.runtime.panel = Some(p);
         self.runtime.refresh_panel(&self.settings);
     }
@@ -425,7 +438,7 @@ impl Dashboard {
         }
         let live = self.readiness();
         let rt = &mut self.runtime;
-        if key == "options" {
+        if key == "options" && self.settings.mapping_enabled {
             let tap = self.settings.current().voice_toggle
                 && self.settings.remote().supports_mic_toggle()
                 && !rt.engine.switching()
@@ -465,6 +478,9 @@ impl Dashboard {
             rt.last_key = Some((key, Instant::now()));
         } else {
             rt.held.remove(key);
+        }
+        if !self.settings.mapping_enabled {
+            return;
         }
         if let Some(g) = &mut self.guide {
             if input == Input::Cancel && key == "options" {
@@ -697,12 +713,14 @@ impl Dashboard {
                 self.settings.mapping_enabled,
                 self.runtime.engine.mouse_mode(),
                 self.guide.is_some(),
+                self.runtime.connected,
+                self.runtime.voice_ready,
             );
         }
         while let Some(action) = self.runtime.tray.as_ref().and_then(|tray| tray.poll()) {
             match action {
                 TrayAction::Suspend => {
-                    self.cancel();
+                    self.cancel_input(true);
                     self.runtime.monitor.take();
                     self.runtime.voice.take();
                     self.runtime.tap_sync = Default::default();
@@ -713,7 +731,7 @@ impl Dashboard {
                     self.flush();
                 }
                 TrayAction::Resume => {
-                    self.cancel();
+                    self.cancel_input(true);
                     self.runtime.reconnect(&self.settings, self.guide.as_ref());
                     cx.notify();
                 }
@@ -726,7 +744,7 @@ impl Dashboard {
                 TrayAction::Website => cx.open_url(updates::WEBSITE),
                 TrayAction::Show | TrayAction::Guide | TrayAction::Reset => {
                     if self.runtime.engine.switching() || self.runtime.panel.is_some() {
-                        self.cancel();
+                        self.cancel_input(true);
                     }
                     cx.activate(true);
                     window.activate_window();
@@ -823,8 +841,9 @@ impl Dashboard {
             }
             changed = true;
         }
-        if self.guide.is_some() || self.settings.mapping_enabled {
-            changed |= self.poll_input();
+        let was_mapping = self.settings.mapping_enabled;
+        changed |= self.poll_input();
+        if self.guide.is_some() || was_mapping {
             let rt = &mut self.runtime;
             let now = rt.now();
             if let Some(panel) = rt.panel.as_mut() {
@@ -838,7 +857,7 @@ impl Dashboard {
                 self.effects(effects);
             }
             if self.guide.is_none() && !self.settings.mapping_enabled {
-                self.restart(cx);
+                self.apply_mapping_mode(cx);
                 changed = true;
             }
         }

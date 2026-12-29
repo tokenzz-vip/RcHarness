@@ -72,6 +72,9 @@ impl Dashboard {
             return;
         }
         self.cancel();
+        // Like a fresh launch, reopening Setup selects key mapping. The
+        // guide consumes ordinary keys until it is dismissed or completed.
+        self.settings.mapping_enabled = true;
         self.navigate(Page::Connection, w, cx);
         self.guide = Some(if self.settings.setup_done {
             Setup::default()
@@ -111,9 +114,6 @@ impl Dashboard {
             }
             if g.advance(live) {
                 let mut next = self.settings.clone();
-                if !next.setup_done {
-                    next.mapping_enabled = true;
-                }
                 next.setup_done = true;
                 if let Err(e) = next.save(&self.path) {
                     self.status = format!("保存失败 · {e}");

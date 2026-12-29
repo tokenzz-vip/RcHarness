@@ -211,22 +211,36 @@ impl Engine {
         at_ms: u64,
         enabled: bool,
     ) -> Vec<Effect> {
-        // A held switch key can report more down events before its release.
-        // Keep it debounced across the mode change after releasing its action.
-        let held = std::mem::take(&mut self.held);
-        let out = self.cancel(settings, at_ms);
-        self.held = held;
-        self.mouse = enabled && settings.mapping_enabled;
+        if !settings.mapping_enabled || self.remote != settings.selected_remote {
+            let out = self.cancel(settings, at_ms);
+            self.mouse = enabled && settings.mapping_enabled;
+            return out;
+        }
+
+        // Switching pointer routing releases gestures and drag buttons only.
+        // Keep the physical key debounced and let dictation and macros finish.
+        let mut out = Vec::new();
+        if self.mouse != enabled {
+            self.release_gestures(&mut out);
+            self.mouse = enabled;
+        }
         out
     }
 
-    /// A transient G10 disconnect must stop a drag immediately without
-    /// changing the selected mode or restarting motion on reconnect.
+    fn release_gestures(&mut self, out: &mut Vec<Effect>) {
+        for session in self.sessions.values().filter(|s| s.immediate()) {
+            release(&session.binding.single, out);
+        }
+        self.sessions.clear();
+        self.moving.clear();
+        self.move_at = None;
+    }
+
+    /// Stop a drag on connection loss, rescan or sleep, but keep the chosen
+    /// mode when the same remote comes back. Motion needs a fresh press.
     pub fn disconnect(&mut self, settings: &mut Settings, at_ms: u64) -> Vec<Effect> {
-        let mouse = self.mouse
-            && settings.mapping_enabled
-            && self.remote == settings.selected_remote
-            && settings.remote().is_g10();
+        let mouse =
+            self.mouse && settings.mapping_enabled && self.remote == settings.selected_remote;
         let out = self.cancel(settings, at_ms);
         self.mouse = mouse;
         out
@@ -240,9 +254,7 @@ impl Engine {
             crate::switcher::Switcher::end(true, &mut out);
         }
         self.cancel_voice(settings, at_ms, &mut out);
-        for session in self.sessions.values().filter(|s| s.immediate()) {
-            release(&session.binding.single, &mut out);
-        }
+        self.release_gestures(&mut out);
         *self = Self {
             day: self.day,
             remote: settings.selected_remote.clone(),

@@ -25,7 +25,6 @@ fn action_sheet_size(action: &Action) -> (f32, f32) {
 pub(super) enum Mode {
     Voice(VoiceDraft),
     Rename,
-    Globals,
     Actions([Action; 3], usize),
 }
 
@@ -319,7 +318,6 @@ impl Dashboard {
                     draft.apply(next.current_mut(), cx);
                     voice = true;
                 }
-                Mode::Globals => return,
             }
         }
         if let Err(e) = next.validate() {
@@ -538,13 +536,25 @@ impl Dashboard {
             .border_color(cx.theme().border)
             .px(px(PAGE_PADDING))
             .py(px(16.));
-        let mut save = true;
         let mut done = false;
         let incomplete = self.edit.as_ref().is_some_and(|edit| edit.incomplete(cx));
         if self.confirm_reset {
+            let apps = self.bound_apps();
+            let name = self.settings.profile_label(self.settings.profile());
             form = form
-                .child("恢复当前方案的默认映射？")
-                .child(caption("全局按键将保留。", cx));
+                .child(
+                    div()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_size(px(18.))
+                        .child(format!("恢复「{name}」的默认映射？")),
+                )
+                .child("将覆盖此方案的自定义按键映射，且无法撤销。全局按键和语音快捷键保持不变。")
+                .when(!apps.is_empty(), |d| {
+                    d.child(format!(
+                        "此方案已绑定：{}。恢复后对这些应用同时生效。",
+                        app_names(&apps)
+                    ))
+                });
         } else {
             let edit = self.edit.as_ref()?;
             let key = edit.key.as_str();
@@ -574,10 +584,6 @@ impl Dashboard {
                                 .text_size(px(BODY_SIZE))
                                 .aria_label("按键方案名称"),
                         );
-                }
-                Mode::Globals => {
-                    form = form.child(self.global_keys(cx));
-                    save = false;
                 }
                 Mode::Actions(actions, filter) => {
                     let slot = edit.slot;
@@ -627,25 +633,23 @@ impl Dashboard {
                     .child(
                         Button::new("dismiss-sheet")
                             .small()
-                            .body_label(if save { "取消" } else { "完成" })
+                            .body_label("取消")
                             .on_click(cx.listener(|this, _, _, cx| this.close_mapping(cx))),
                     )
-                    .when(save, |d| {
-                        d.child(
-                            Button::new("save-sheet")
-                                .small()
-                                .disabled(incomplete)
-                                .primary()
-                                .body_label(if self.confirm_reset {
-                                    "恢复默认"
-                                } else if done {
-                                    "完成"
-                                } else {
-                                    "保存"
-                                })
-                                .on_click(cx.listener(|this, _, _, cx| this.save_sheet(cx))),
-                        )
-                    });
+                    .child(
+                        Button::new("save-sheet")
+                            .small()
+                            .disabled(incomplete)
+                            .map(|button| if self.confirm_reset { button.danger() } else { button.primary() })
+                            .body_label(if self.confirm_reset {
+                                "恢复当前方案"
+                            } else if done {
+                                "完成"
+                            } else {
+                                "保存"
+                            })
+                            .on_click(cx.listener(|this, _, _, cx| this.save_sheet(cx))),
+                    );
         Some(
             div()
                 .absolute()

@@ -1,7 +1,7 @@
 use super::*;
 
 impl Dashboard {
-    pub(crate) fn global_keys(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn global_keys(&self, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let defaults = if s.remote().is_g10() {
             "电源键、返回 / 主页、菜单 / 背光"

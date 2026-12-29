@@ -61,7 +61,7 @@ mod preview {
         pub fn start() -> Result<Self, String> {
             Err("系统托盘需要 Windows".into())
         }
-        pub fn update(&self, _: &str, _: bool, _: bool, _: bool) {}
+        pub fn update(&self, _: &str, _: bool, _: bool, _: bool, _: bool, _: bool) {}
         pub fn poll(&self) -> Option<super::TrayAction> {
             None
         }

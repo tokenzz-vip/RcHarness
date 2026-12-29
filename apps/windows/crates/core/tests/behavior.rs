@@ -416,6 +416,93 @@ fn expanded_macro_budget_counts_child_invocations() {
 }
 
 #[test]
+fn switching_modes_keeps_dictation_and_delayed_steps_running() {
+    let mut s = Settings::default();
+    s.current_mut().set_voice_toggle(false);
+    let mut engine = Engine::default();
+    let hotkey = s.current().voice_shortcut.clone();
+    assert_eq!(
+        engine.handle(&mut s, 0, "options", Down),
+        [Effect::Voice(true), shortcut(&hotkey, true)]
+    );
+    assert!(engine.set_mouse_mode(&mut s, 1, true).is_empty());
+    assert!(engine.voice_active());
+    assert_eq!(
+        engine.handle(&mut s, 100, "options", Up),
+        [
+            Effect::Voice(false),
+            shortcut(&hotkey, false),
+            Effect::VoiceStopped(None)
+        ]
+    );
+    let id = s.macros[0].id.clone();
+    s.macros[0].steps = vec![
+        Step {
+            action: Action::ScrollUp,
+            delay_ms: 80,
+        },
+        Step {
+            action: Action::ScrollDown,
+            delay_ms: 0,
+        },
+    ];
+    assert_eq!(
+        engine.run(&mut s, 150, Action::Macro(id)),
+        [Effect::Scroll(1)]
+    );
+    assert!(engine.set_mouse_mode(&mut s, 160, false).is_empty());
+    assert_eq!(engine.advance(&mut s, 230), [Effect::Scroll(-1)]);
+}
+
+#[test]
+fn mode_button_and_reconnect_release_drag_without_resuming_movement() {
+    for remote in remotes() {
+        let mut s = Settings {
+            selected_remote: remote.id.clone(),
+            ..Settings::default()
+        };
+        let mut e = Engine::default();
+        assert!(!e.mouse_mode());
+        e.set_mouse_mode(&mut s, 0, true);
+        assert_eq!(
+            e.handle(&mut s, 1, "buttonA", Down),
+            [Effect::Click(false, true)]
+        );
+        assert_eq!(
+            e.handle(&mut s, 2, "dpadRight", Down),
+            [Effect::Move(21, 0)]
+        );
+        assert_eq!(e.disconnect(&mut s, 3), [Effect::Click(false, false)]);
+        assert!(e.mouse_mode());
+        assert!(e.advance(&mut s, 100).is_empty());
+        assert_eq!(
+            e.handle(&mut s, 101, "buttonA", Down),
+            [Effect::Click(false, true)]
+        );
+        assert_eq!(
+            e.set_mouse_mode(&mut s, 102, false),
+            [Effect::Click(false, false)]
+        );
+        assert!(e.handle(&mut s, 103, "buttonA", Up).is_empty());
+        assert!(!e.mouse_mode());
+        e.set_mouse_mode(&mut s, 110, true);
+        s.mapping_enabled = false;
+        assert!(e.advance(&mut s, 120).is_empty());
+        assert!(!e.mouse_mode());
+        s.mapping_enabled = true;
+        // Use an immediate binding to isolate mode routing from the
+        // built-in profiles' double-tap delay.
+        s.profile_mut()
+            .bindings
+            .insert("dpadRight".into(), single(Action::Shortcut("Right".into())));
+        assert_eq!(
+            e.handle(&mut s, 130, "dpadRight", Down),
+            [shortcut("Right", true)]
+        );
+    }
+}
+
+#[test]
 fn repeated_switch_key_does_not_reenter_mouse_mode() {
     let mut s = Settings::default();
     let mut engine = Engine::default();

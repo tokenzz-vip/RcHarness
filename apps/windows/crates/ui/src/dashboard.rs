@@ -80,6 +80,23 @@ pub(super) fn panel_bg(cx: &App) -> Hsla {
     shade(cx.theme().is_dark(), 0xffffff, 0x262626)
 }
 
+pub(super) fn battery_icon(level: Option<u8>) -> Icon {
+    // Same quarter-charge thresholds as macOS batterySymbol(for:).
+    let fill = match level {
+        Some(88..) => 16,
+        Some(63..) => 12,
+        Some(38..) => 8,
+        Some(13..) => 4,
+        _ => 0,
+    };
+    glyph(
+        &format!(
+            r#"<rect x="1" y="6" width="20" height="12" rx="3"/><path d="M23 10v4"/><rect x="3" y="8" width="{fill}" height="8" rx="1" fill="black" stroke="none"/>"#
+        ),
+        18.,
+    )
+}
+
 pub(super) fn connection_dot(connected: bool) -> Div {
     div()
         .size(px(6.))
@@ -337,7 +354,10 @@ impl Dashboard {
                 .child(div().flex().flex_col().gap(px(3.)).line_height(px(15.)).child(label)
                     .child(row().text_size(px(CAPTION_SIZE)).font_weight(FontWeight::MEDIUM).gap(px(6.)).child(dot)
                         .child(div().text_color(status).child(if connected{"已连接"}else{"未连接"}))
-                        .when_some(self.runtime.battery.filter(|_| connected),|d,v|d.child(caption(format!("{v}%"),cx)))))
+                        .when_some(self.runtime.battery.filter(|_| connected), |d, v| {
+                            d.child(battery_icon(Some(v)).text_color(t.muted_foreground))
+                             .child(caption(format!("{v}%"), cx))
+                        })))
                 .child(div().ml(px(8.)).child(arrow))
         } else {
             row()
@@ -411,6 +431,58 @@ impl Dashboard {
         self.device_menu(false, cx)
     }
 
+    fn mode_button(&self, cx: &Context<Self>) -> Button {
+        let t = cx.theme();
+        let p = palette(self.settings.accent, t.is_dark());
+        let mouse = self.runtime.engine.mouse_mode();
+        let (label, hint, icon) = if mouse {
+            (
+                "鼠标模式",
+                "切换到按键模式",
+                glyph(r#"<path d="M4 2l15 10-7 1-4 7L4 2Z"/>"#, 16.),
+            )
+        } else {
+            (
+                "按键模式",
+                "切换到鼠标模式",
+                Page::Mapping.symbol().size(px(16.)),
+            )
+        };
+        Button::new("dashboard-mode")
+            .ghost()
+            .h(px(30.))
+            .px_0()
+            .tooltip(hint)
+            .accessibility_label(format!("当前模式：{label}"))
+            .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx)))
+            .child(
+                row()
+                    .id("dashboard-mode-label")
+                    .cursor_pointer()
+                    .gap(px(8.))
+                    .h(px(30.))
+                    .px(px(10.))
+                    .rounded(px(6.))
+                    .border_1()
+                    .border_color(if mouse { p.ink.opacity(0.35) } else { t.border })
+                    .hover(|d| d.border_color(p.ink))
+                    .bg(if mouse {
+                        p.selection
+                    } else {
+                        t.muted.opacity(0.8)
+                    })
+                    .text_size(px(12.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(if mouse {
+                        p.ink
+                    } else {
+                        t.foreground.opacity(0.78)
+                    })
+                    .child(icon)
+                    .child(label),
+            )
+    }
+
     fn header(&self, cx: &Context<Self>) -> Div {
         let t = cx.theme();
         let header = row()
@@ -432,46 +504,16 @@ impl Dashboard {
             return header.child(self.statistics_controls(cx));
         }
         let enabled = self.settings.mapping_enabled;
-        let mouse = self.runtime.engine.mouse_mode();
-        let p = palette(self.settings.accent, t.is_dark());
         header
-            .when(enabled, |d| {
-                d.child(
-                    row()
-                        .gap(px(8.))
-                        .h(px(29.))
-                        .px(px(10.))
-                        .rounded(px(6.))
-                        .border_1()
-                        .border_color(t.border)
-                        .bg(if mouse {
-                            p.selection
-                        } else {
-                            t.muted.opacity(0.8)
-                        })
-                        .text_size(px(12.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(if mouse {
-                            p.ink
-                        } else {
-                            t.foreground.opacity(0.78)
-                        })
-                        .child(if mouse {
-                            glyph(r#"<path d="M4 2l15 10-7 1-4 7L4 2Z"/>"#, 15.)
-                        } else {
-                            Page::Mapping.symbol().size(px(15.))
-                        })
-                        .child(if mouse {
-                            "鼠标模式"
-                        } else {
-                            "按键模式"
-                        }),
-                )
-            })
+            .when(enabled, |d| d.child(self.mode_button(cx)))
             .child(
                 row()
                     .id("mapping-state")
                     .cursor_pointer()
+                    .tooltip(|w, cx| {
+                        Tooltip::new("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
+                            .build(w, cx)
+                    })
                     .h(px(42.))
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mapping(cx)))
                     .child(

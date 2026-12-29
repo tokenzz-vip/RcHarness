@@ -1,15 +1,103 @@
 //! The GPUI thread already pumps Win32 messages. Keep menu callbacks tiny and
 //! defer changes to the dashboard until after the native popup has returned.
 use super::TrayAction;
-use std::{cell::RefCell, collections::VecDeque};
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+};
 use windows::{
     Win32::{
         Foundation::*,
-        System::LibraryLoader::GetModuleHandleW,
+        Graphics::Gdi::{GetBitmapBits, SetBitmapBits},
+        System::{
+            LibraryLoader::GetModuleHandleW,
+            Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW},
+        },
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{PCWSTR, w},
+    core::{Owned, PCWSTR, w},
 };
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+struct Status {
+    connected: bool,
+    voice_ready: bool,
+    mapping: bool,
+    mouse: bool,
+    dark: bool,
+}
+
+impl Status {
+    fn description(self) -> String {
+        let connection = if self.connected {
+            "遥控器已连接"
+        } else {
+            "遥控器未连接"
+        };
+        let voice = if self.voice_ready {
+            " · 语音已就绪"
+        } else {
+            ""
+        };
+        let mode = if self.mouse {
+            "鼠标模式"
+        } else if self.mapping {
+            "映射模式"
+        } else {
+            "原生模式"
+        };
+        format!("RcHarness · {connection}{voice} · {mode}")
+    }
+}
+
+fn dark_taskbar() -> bool {
+    let mut light = 0u32;
+    let mut len = size_of_val(&light) as u32;
+    unsafe {
+        let _ = RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize"),
+            w!("SystemUsesLightTheme"),
+            RRF_RT_REG_DWORD,
+            None,
+            Some((&raw mut light).cast()),
+            Some(&mut len),
+        );
+    }
+    light == 0
+}
+
+fn png(bytes: &[u8]) -> Option<Owned<HICON>> {
+    unsafe {
+        let icon = CreateIconFromResourceEx(bytes, true, 0x30000, 32, 32, LR_DEFAULTCOLOR).ok()?;
+        Some(Owned::new(icon))
+    }
+}
+
+// Match MenuBarIcon.make's template rendering on a dark taskbar. Keep
+// the shared mark's exact alpha coverage, replacing only its tint.
+fn white_mark(icon: HICON) -> Option<Owned<HICON>> {
+    let mut info = ICONINFO::default();
+    let mut pixels = [[0u8; 4]; 32 * 32];
+    let size = size_of_val(&pixels) as i32;
+    unsafe {
+        GetIconInfo(icon, &mut info).ok()?;
+        // GetIconInfo gives the caller both bitmaps. CreateIconIndirect
+        // makes its own copies before these two handles are released.
+        let _color = Owned::new(info.hbmColor);
+        let _mask = Owned::new(info.hbmMask);
+        if GetBitmapBits(info.hbmColor, size, pixels.as_mut_ptr().cast()) != size {
+            return None;
+        }
+        for pixel in &mut pixels {
+            *pixel = [pixel[3]; 4]; // Premultiplied BGRA.
+        }
+        if SetBitmapBits(info.hbmColor, size as u32, pixels.as_ptr().cast()) != size {
+            return None;
+        }
+        Some(Owned::new(CreateIconIndirect(&info).ok()?))
+    }
+}
 
 #[derive(Default)]
 struct MenuState {
@@ -22,6 +110,7 @@ struct MenuState {
 thread_local! {
     static STATE: RefCell<MenuState> = RefCell::default();
     static COMMANDS:RefCell<VecDeque<TrayAction>> = const { RefCell::new(VecDeque::new()) };
+    static DARK: Cell<bool> = Cell::new(dark_taskbar());
 }
 const TRAY_MESSAGE: u32 = WM_APP + 1;
 fn menu(hwnd: HWND) -> Option<TrayAction> {
@@ -96,6 +185,9 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
     }
 }
 unsafe extern "system" fn messages(hwnd: HWND, id: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    if id == WM_SETTINGCHANGE || id == WM_THEMECHANGED {
+        DARK.set(dark_taskbar());
+    }
     if id == WM_POWERBROADCAST {
         let command = match w.0 as u32 {
             PBT_APMSUSPEND => Some(TrayAction::Suspend),
@@ -120,7 +212,16 @@ unsafe extern "system" fn messages(hwnd: HWND, id: u32, w: WPARAM, l: LPARAM) ->
     }
     unsafe { DefWindowProcW(hwnd, id, w, l) }
 }
-pub struct Tray(NOTIFYICONDATAW, Option<HICON>);
+const MARK: &[u8] = include_bytes!("../../../../../assets/brand/rcharness-mark-v2.png");
+const APP_ICON: &[u8] = include_bytes!("../../../../../assets/brand/rcharness-icon-v2.png");
+
+pub struct Tray {
+    info: NOTIFYICONDATAW,
+    regular: Option<Owned<HICON>>,
+    light: Option<Owned<HICON>>,
+    mouse: Option<Owned<HICON>>,
+    status: Cell<Option<Status>>,
+}
 impl Tray {
     pub fn start() -> Result<Self, String> {
         unsafe {
@@ -149,17 +250,11 @@ impl Tray {
                 None,
             )
             .map_err(|e| e.to_string())?;
-            let owned = CreateIconFromResourceEx(
-                include_bytes!("../../../../../assets/brand/rcharness-icon-v2.png"),
-                true,
-                0x30000,
-                32,
-                32,
-                LR_DEFAULTCOLOR,
-            )
-            .ok();
-            let icon = match owned {
-                Some(icon) => icon,
+            let regular = png(MARK);
+            let light = regular.as_deref().copied().and_then(white_mark);
+            let mouse = png(APP_ICON);
+            let icon = match regular.as_deref().or(mouse.as_deref()) {
+                Some(icon) => *icon,
                 None => LoadIconW(None, IDI_APPLICATION).map_err(|e| e.to_string())?,
             };
             let mut info = NOTIFYICONDATAW {
@@ -168,23 +263,38 @@ impl Tray {
                 uID: 1,
                 uFlags: NIF_ICON | NIF_TIP | NIF_MESSAGE,
                 uCallbackMessage: TRAY_MESSAGE,
-                hIcon: icon,
+                hIcon: if DARK.get() {
+                    light.as_deref().copied().unwrap_or(icon)
+                } else {
+                    icon
+                },
                 ..Default::default()
             };
             for (dst, src) in info.szTip.iter_mut().zip("RcHarness".encode_utf16()) {
                 *dst = src;
             }
             if !Shell_NotifyIconW(NIM_ADD, &info).as_bool() {
-                if let Some(icon) = owned {
-                    let _ = DestroyIcon(icon);
-                }
                 let _ = DestroyWindow(hwnd);
                 return Err("无法添加系统托盘图标".into());
             }
-            Ok(Self(info, owned))
+            Ok(Self {
+                info,
+                regular,
+                light,
+                mouse,
+                status: Cell::new(None),
+            })
         }
     }
-    pub fn update(&self, model: &str, mapping: bool, mouse: bool, guide: bool) {
+    pub fn update(
+        &self,
+        model: &str,
+        mapping: bool,
+        mouse: bool,
+        guide: bool,
+        connected: bool,
+        voice_ready: bool,
+    ) {
         STATE.with_borrow_mut(|state| {
             if state.model != model {
                 model.clone_into(&mut state.model);
@@ -193,6 +303,41 @@ impl Tray {
             state.mouse = mouse;
             state.guide = guide;
         });
+        let status = Status {
+            mapping,
+            mouse,
+            connected,
+            voice_ready,
+            dark: !mouse && DARK.get(),
+        };
+        let previous = self.status.replace(Some(status));
+        if previous == Some(status) {
+            return;
+        }
+        let mut info = self.info;
+        info.uFlags = NIF_TIP;
+        info.szTip.fill(0);
+        for (dst, src) in info
+            .szTip
+            .iter_mut()
+            .zip(status.description().encode_utf16())
+        {
+            *dst = src;
+        }
+        if previous.is_none_or(|old| old.mouse != mouse || old.dark != status.dark) {
+            info.uFlags |= NIF_ICON;
+            let selected = if mouse {
+                &self.mouse
+            } else if status.dark {
+                &self.light
+            } else {
+                &self.regular
+            };
+            if let Some(icon) = selected.as_deref() {
+                info.hIcon = *icon;
+            }
+        }
+        let _ = unsafe { Shell_NotifyIconW(NIM_MODIFY, &info) };
     }
     pub fn poll(&self) -> Option<TrayAction> {
         COMMANDS.with_borrow_mut(VecDeque::pop_front)
@@ -201,11 +346,40 @@ impl Tray {
 impl Drop for Tray {
     fn drop(&mut self) {
         unsafe {
-            let _ = Shell_NotifyIconW(NIM_DELETE, &self.0);
-            if let Some(icon) = self.1 {
-                let _ = DestroyIcon(icon);
-            }
-            let _ = DestroyWindow(self.0.hWnd);
+            let _ = Shell_NotifyIconW(NIM_DELETE, &self.info);
+            let _ = DestroyWindow(self.info.hWnd);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tooltip_tracks_connection_voice_and_mode_independently() {
+        let mut status = Status::default();
+        assert_eq!(status.description(), "RcHarness · 遥控器未连接 · 原生模式");
+        status.mapping = true;
+        status.connected = true;
+        assert_eq!(status.description(), "RcHarness · 遥控器已连接 · 映射模式");
+        status.voice_ready = true;
+        assert_eq!(
+            status.description(),
+            "RcHarness · 遥控器已连接 · 语音已就绪 · 映射模式"
+        );
+        status.mouse = true;
+        status.connected = false;
+        assert_eq!(
+            status.description(),
+            "RcHarness · 遥控器未连接 · 语音已就绪 · 鼠标模式"
+        );
+    }
+
+    #[test]
+    fn both_shared_tray_icons_decode_without_registering_a_tray() {
+        let regular = png(MARK).unwrap();
+        assert!(white_mark(*regular).is_some());
+        assert!(png(APP_ICON).is_some());
     }
 }

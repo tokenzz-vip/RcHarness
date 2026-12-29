@@ -18,6 +18,13 @@ pub(super) struct Edit {
     _changes: Vec<gpui_kit::Subscription>,
 }
 
+fn app_names(apps: &[&AppBinding]) -> String {
+    apps.iter()
+        .map(|app| app.name.as_str())
+        .collect::<Vec<_>>()
+        .join("、")
+}
+
 const GESTURES: [&str; 3] = ["单击", "双击", "长按"];
 const MAX_WIDTH: f32 = 1120.;
 const BAR_HEIGHT: f32 = 44.;
@@ -261,7 +268,7 @@ impl Dashboard {
                 )
             })
             .when(pressed && !shared, |d| {
-                d.child(div().size(px(6.)).rounded_full().bg(t.primary))
+                d.child(div().size(px(6.)).rounded_full().bg(rgb(0x35c759)))
             });
         let card = div()
             .id(key)
@@ -378,7 +385,7 @@ impl Dashboard {
                         .text_color(t.muted_foreground)
                         .child(gestures[slot])
                         .when(live, |d| {
-                            d.child(div().size(px(6.)).rounded_full().bg(t.primary))
+                            d.child(div().size(px(6.)).rounded_full().bg(rgb(0x35c759)))
                         }),
                 )
                 .child(value)
@@ -392,16 +399,31 @@ impl Dashboard {
         card.child(triggers).into_any_element()
     }
 
+    fn bound_apps(&self) -> Vec<&AppBinding> {
+        let s = &self.settings;
+        let active = &s.current().active_profile;
+        s.apps
+            .iter()
+            .filter(|a| a.profiles.get(&s.selected_remote) == Some(active))
+            .collect()
+    }
+
     fn mapping_bar(&self, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let r = s.current();
         let t = cx.theme();
         let enabled = s.mapping_enabled;
-        let apps: Vec<_> = s
-            .apps
-            .iter()
-            .filter(|a| a.profiles.get(&s.selected_remote) == Some(&r.active_profile))
-            .collect();
+        let apps = self.bound_apps();
+        let binding_description = if apps.is_empty() {
+            "未绑定应用".to_owned()
+        } else {
+            format!("已绑定 {} 个应用：{}", apps.len(), app_names(&apps))
+        };
+        let state_description = if enabled {
+            s.profile_label(s.profile())
+        } else {
+            "遥控器按原生方式工作".to_owned()
+        };
         let profiles: Vec<_> = r
             .profiles
             .iter()
@@ -409,6 +431,7 @@ impl Dashboard {
             .collect();
         let owner = cx.weak_entity();
         let profile = Button::new("active")
+            .tooltip(format!("仅显示「{}」的按键方案", s.remote().short_name))
             .small()
             .ghost()
             .h(px(24.))
@@ -469,7 +492,6 @@ impl Dashboard {
             .gap(px(0.))
             .when(apps.is_empty(), |d| d.child(Glyph::AppWindow))
             .children(apps.iter().enumerate().map(|(i, a)| {
-                let name = a.name.clone();
                 div()
                     .id(("bound", i))
                     .size(px(20.))
@@ -483,9 +505,6 @@ impl Dashboard {
                     .justify_center()
                     .opacity(if a.enabled { 1. } else { 0.45 })
                     .child(library::app_icon(&a.exe, 16.))
-                    .tooltip(move |w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
-                    })
             }));
         row()
             .gap(px(12.))
@@ -510,13 +529,13 @@ impl Dashboard {
             .child(div().h(px(20.)).w(px(1.)).bg(t.border))
             .child(
                 row()
+                    .id("active-mapping-state")
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(state_description.clone()).build(w, cx)
+                    })
                     .gap(px(5.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(if enabled {
-                        t.primary
-                    } else {
-                        t.muted_foreground
-                    })
+                    .text_color(if enabled { t.ring } else { t.muted_foreground })
                     .child(if enabled {
                         drawn_icon(r#"<path fill="black" stroke="none" fill-rule="evenodd" d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22ZM6 12l1.5-1.5 3.1 3.3 5.7-7.4L18 7.7l-7.2 9.4Z"/>"#).size(px(14.))
                     } else {
@@ -531,6 +550,11 @@ impl Dashboard {
             .child(div().flex_1())
             .child(
                 row()
+                    .id("profile-binding-status")
+                    .aria_label(binding_description.clone())
+                    .tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(binding_description.clone()).build(w, cx)
+                    })
                     .text_color(t.muted_foreground)
                     .child(icons)
                     .child(if apps.is_empty() {
@@ -561,7 +585,10 @@ impl Dashboard {
                     .small()
                     .h(px(28.))
                     .action_label("设置全局按键")
-                    .on_click(cx.listener(|this, _, w, cx| this.open_sheet(Mode::Globals, w, cx))),
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.navigate(Page::Connection, w, cx);
+                        this.reveal_global_keys = this.page == Page::Connection;
+                    })),
             )
             .child(
                 Button::new("reset")
