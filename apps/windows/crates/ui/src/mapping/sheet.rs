@@ -23,7 +23,6 @@ fn action_sheet_size(action: &Action) -> (f32, f32) {
 }
 
 pub(super) enum Mode {
-    Direct,
     Voice(VoiceDraft),
     Rename,
     Globals,
@@ -186,22 +185,44 @@ impl Dashboard {
         }
         let b = self.settings.effective_binding(key);
         let actions = [b.single, b.double, b.long];
-        self.start_edit(
-            key.to_owned(),
+        let initial = match &actions[slot] {
+            _ if key == "options" => self.settings.current().voice_shortcut.clone(),
+            Action::Text(t) | Action::Shortcut(t) => t.clone(),
+            _ => String::new(),
+        };
+        let value = cx.new(|cx| {
+            InputState::new(w, cx)
+                .placeholder(if matches!(actions[slot], Action::Text(_)) {
+                    "输入文字"
+                } else {
+                    shortcut::EMPTY
+                })
+                .default_value(initial)
+        });
+        let mut changes = vec![watch_input(&value, cx)];
+        let mode = if key == "options" {
+            Mode::Voice(VoiceDraft::new(
+                self.settings.current(),
+                value.clone(),
+                &mut changes,
+                w,
+                cx,
+            ))
+        } else {
+            Mode::Actions(actions, 0)
+        };
+        self.tools = Default::default();
+        self.edit = Some(Edit {
+            mode,
+            _changes: changes,
+            key: key.to_owned(),
             slot,
-            matches!(actions[slot], Action::Text(_)),
-            w,
-            cx,
-        );
+            value,
+        });
+        self.confirm_reset = false;
         self.focus.focus(w, cx);
         self.diagram = Some(key);
-        if let Some(edit) = &mut self.edit {
-            edit.mode = if key == "options" {
-                Mode::Voice(VoiceDraft::new(self.settings.current(), edit, w, cx))
-            } else {
-                Mode::Actions(actions, 0)
-            };
-        }
+        cx.notify();
     }
     pub(super) fn open_sheet(&mut self, mode: Mode, w: &mut Window, cx: &mut Context<Self>) {
         self.diagram = None;
@@ -212,7 +233,6 @@ impl Dashboard {
             _changes: Vec::new(),
             key: String::new(),
             slot: 0,
-            text: true,
             value,
             mode,
         });
@@ -281,15 +301,25 @@ impl Dashboard {
                     next.profile_mut().name = edit.value.read(cx).value().trim().to_owned()
                 }
                 Mode::Actions(actions, _) => {
-                    for (i, a) in actions.iter().enumerate() {
-                        set_action(&mut next, edit.key.clone(), i, a.clone());
+                    let b = self.settings.effective_binding(&edit.key);
+                    for (i, (a, original)) in
+                        actions.iter().zip([b.single, b.double, b.long]).enumerate()
+                    {
+                        if *a == original || backlight(next.remote(), &edit.key, i) {
+                            continue;
+                        }
+                        if let Err(e) = set_action(&mut next, &edit.key, i, a.clone()) {
+                            self.status = e.into();
+                            cx.notify();
+                            return;
+                        }
                     }
                 }
                 Mode::Voice(draft) => {
                     draft.apply(next.current_mut(), cx);
                     voice = true;
                 }
-                Mode::Direct | Mode::Globals => return,
+                Mode::Globals => return,
             }
         }
         if let Err(e) = next.validate() {
@@ -342,15 +372,32 @@ impl Dashboard {
         } else {
             action_title(selected)
         };
-        let gestures = segments(cx)
-            .flex_1()
-            .children(GESTURES.into_iter().enumerate().map(|(i, g)| {
-                segment("slot", i, g, slot == i, cx)
-                    .role(Role::Button)
-                    .aria_label(g)
-                    .on_click(cx.listener(move |this, _, w, cx| this.choose_action(i, None, w, cx)))
-                    .test_support()
-            }));
+        let gestures = segments(cx).flex_1().children(
+            self.settings
+                .remote()
+                .gesture_titles(&edit.key)
+                .into_iter()
+                .enumerate()
+                .map(|(i, g)| {
+                    segment("slot", i, g, slot == i, cx)
+                        .role(Role::Button)
+                        .aria_label(g)
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| this.choose_action(i, None, w, cx)),
+                        )
+                        .test_support()
+                }),
+        );
+        if backlight(self.settings.remote(), &edit.key, slot) {
+            return column()
+                .gap(px(16.))
+                .child(editor_field("触发方式").child(gestures))
+                .child(editor_field("执行动作").child(backlight_label()))
+                .child(caption(
+                    "长按可开关遥控器的按键背光。Windows 收不到长按信号，无法自定义此动作。",
+                    cx,
+                ));
+        }
         let categories = segments(cx).flex_1().children(
             ["全部", "基本按键", "系统与媒体", "自定义"]
                 .into_iter()
@@ -492,6 +539,7 @@ impl Dashboard {
             .px(px(PAGE_PADDING))
             .py(px(16.));
         let mut save = true;
+        let mut done = false;
         let incomplete = self.edit.as_ref().is_some_and(|edit| edit.incomplete(cx));
         if self.confirm_reset {
             form = form
@@ -501,15 +549,11 @@ impl Dashboard {
             let edit = self.edit.as_ref()?;
             let key = edit.key.as_str();
             match &edit.mode {
-                Mode::Direct => {
-                    form = form.children(self.editing(cx));
-                    save = false;
-                }
                 Mode::Voice(draft) => {
                     height = Some(560.);
                     header = Some(editor_header(
                         "options",
-                        "语音模式",
+                        "语音键 · 语音模式".into(),
                         "固定语音触发 · 对当前遥控器的所有方案和应用生效".to_owned(),
                         cx,
                     ));
@@ -537,32 +581,43 @@ impl Dashboard {
                 }
                 Mode::Actions(actions, filter) => {
                     let slot = edit.slot;
-                    let help = if self.settings.current().globals.contains_key(key) {
+                    let fixed = backlight(self.settings.remote(), key, slot);
+                    let help = if fixed {
+                        "遥控器内置功能".into()
+                    } else if self.settings.current().globals.contains_key(key) {
                         "全局按键 · 对当前遥控器的所有方案和应用生效".to_owned()
                     } else {
                         format!("按键方案：{}", self.settings.profile().name)
                     };
                     let (w, h) = action_sheet_size(&actions[slot]);
                     width = w;
-                    height = Some(h);
-                    header = Some(editor_header(key, GESTURES[slot], help, cx));
+                    let remote = self.settings.remote();
+                    let name = mapping_name(remote, key);
+                    let title = if remote.gesture_titles(key) == GESTURES {
+                        format!("{name} · {}", GESTURES[slot])
+                    } else {
+                        name.to_owned()
+                    };
+                    height = Some(if fixed { 320. } else { h });
+                    header = Some(editor_header(key, title, help, cx));
                     form = form.child(self.edit_actions(edit, actions, *filter, cx));
-                    footer = footer.child(
-                        Button::new("clear-action")
-                            .small()
-                            .body_label("清除动作")
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                this.choose_action(slot, Some(Action::Disabled), w, cx)
-                            })),
-                    );
+                    if fixed {
+                        let b = self.settings.effective_binding(key);
+                        done = actions[0] == b.single && actions[1] == b.double;
+                    } else {
+                        footer = footer.child(
+                            Button::new("clear-action")
+                                .small()
+                                .body_label("清除动作")
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.choose_action(slot, Some(Action::Disabled), w, cx)
+                                })),
+                        );
+                    }
                 }
             }
         }
-        let buttons = if matches!(self.edit.as_ref().map(|e| &e.mode), Some(Mode::Direct)) {
-            None
-        } else {
-            Some(
-                footer
+        let buttons = footer
                     .flex_shrink_0()
                     .when(incomplete, |d| {
                         let missing = matches!(self.edit.as_ref().map(|e| &e.mode), Some(Mode::Actions(actions, _)) if actions.iter().any(needs_reference));
@@ -583,14 +638,14 @@ impl Dashboard {
                                 .primary()
                                 .body_label(if self.confirm_reset {
                                     "恢复默认"
+                                } else if done {
+                                    "完成"
                                 } else {
                                     "保存"
                                 })
                                 .on_click(cx.listener(|this, _, _, cx| this.save_sheet(cx))),
                         )
-                    }),
-            )
-        };
+                    });
         Some(
             div()
                 .absolute()
@@ -623,13 +678,13 @@ impl Dashboard {
                                 .when(height.is_some(), |d| d.flex_1())
                                 .child(form),
                         )
-                        .children(buttons),
+                        .child(buttons),
                 ),
         )
     }
 }
 
-fn editor_header(key: &str, trigger: &str, help: String, cx: &App) -> Div {
+fn editor_header(key: &str, title: String, help: String, cx: &App) -> Div {
     row()
         .flex_shrink_0()
         .gap(px(CONTROLS_GAP))
@@ -658,7 +713,7 @@ fn editor_header(key: &str, trigger: &str, help: String, cx: &App) -> Div {
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(18.))
                         .line_height(px(22.))
-                        .child(format!("{} · {trigger}", mapping_name(key))),
+                        .child(title),
                 )
                 .child(
                     caption(help, cx)

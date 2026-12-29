@@ -4,10 +4,33 @@ use gpui_kit::{PathBuilder, canvas, point};
 
 type Marker = (&'static str, f32, f32);
 
+const G10_ARTWORK: &str = "controller-dashboard-g10s-pro-bt.png";
+
 // Unit-square centers from RemoteArtworkView.markerPositions(for:), calibrated
 // against the same unscaled PNG crops. The image and hit regions share bounds.
 pub(crate) fn layout(artwork: &str) -> (f32, &'static [Marker]) {
     match artwork {
+        G10_ARTWORK => (
+            320. / 1024.,
+            &[
+                ("power", 99. / 320., 90. / 1024.),
+                ("playPause", 99. / 320., 151. / 1024.),
+                ("buttonA", 160. / 320., 289. / 1024.),
+                ("dpadUp", 160. / 320., 209. / 1024.),
+                ("dpadDown", 160. / 320., 369. / 1024.),
+                ("dpadLeft", 80. / 320., 289. / 1024.),
+                ("dpadRight", 240. / 320., 289. / 1024.),
+                ("buttonB", 96. / 320., 429. / 1024.),
+                ("menu", 225. / 320., 429. / 1024.),
+                ("pageUp", 75. / 320., 505. / 1024.),
+                ("pageDown", 75. / 320., 595. / 1024.),
+                ("options", 160. / 320., 550. / 1024.),
+                ("rightShoulder", 245. / 320., 505. / 1024.),
+                ("leftShoulder", 245. / 320., 595. / 1024.),
+                ("delete", 118. / 320., 670. / 1024.),
+                ("mute", 202. / 320., 670. / 1024.),
+            ],
+        ),
         "controller-dashboard-xiaomi-rc001.png" => (
             249. / 984.,
             &[
@@ -96,19 +119,39 @@ struct Layout {
     top: f32,
     cast: bool,
     pro: bool,
+    g10: bool,
 }
 
 impl Layout {
     fn new(artwork: &str, width: f32, available: f32) -> Self {
+        let g10 = artwork == G10_ARTWORK;
         let cast = artwork == "controller-dashboard-google-g9n9n.png";
         let pro = artwork == "controller-dashboard-xiaomi-remote.png";
         let (aspect, markers) = super::layout(artwork);
-        let left: &[_] = if cast {
+        let left: &[_] = if g10 {
+            &[
+                "power",
+                "playPause",
+                "buttonB",
+                "pageUp",
+                "pageDown",
+                "delete",
+            ]
+        } else if cast {
             &["buttonA", "buttonB", "home", "youtube", "power"]
         } else {
             &["power", "buttonB", "home", "menu"]
         };
-        let right: &[_] = if cast {
+        let right: &[_] = if g10 {
+            &[
+                "buttonA",
+                "menu",
+                "rightShoulder",
+                "options",
+                "leftShoulder",
+                "mute",
+            ]
+        } else if cast {
             &[
                 "rightShoulder",
                 "leftShoulder",
@@ -151,6 +194,7 @@ impl Layout {
             top,
             cast,
             pro,
+            g10,
         }
     }
     fn location(self, key: &str) -> (f32, f32) {
@@ -163,6 +207,14 @@ impl Layout {
     }
     fn connector(self, key: &str) -> (f32, f32) {
         let (x, y) = self.location(key);
+        if self.g10 {
+            let dx = match key {
+                "buttonB" => -46.,
+                _ if self.left.contains(&key) => -22.,
+                _ => 22.,
+            };
+            return (x + dx / 320., y);
+        }
         if self.cast {
             return match key {
                 "buttonA" => (x + 0.065, 0.128),
@@ -189,6 +241,19 @@ impl Layout {
         }
     }
     fn button(self, key: &str) -> (f32, f32) {
+        if self.g10 {
+            let scale = self.width / 320.;
+            let (w, h) = match key {
+                "buttonA" => (88., 88.),
+                "buttonB" | "menu" => (110., 46.),
+                "options" => (72., 158.),
+                "pageUp" | "pageDown" | "rightShoulder" | "leftShoulder" => (68., 72.),
+                "delete" | "mute" => (68., 64.),
+                "playPause" => (96., 42.),
+                _ => (96., 52.),
+            };
+            return (w * scale, h * scale);
+        }
         if self.cast {
             return match key {
                 "leftShoulder" | "rightShoulder" => (self.width * 0.05, self.image_h * 0.078),
@@ -217,6 +282,39 @@ impl Layout {
             (w.max(14.), h)
         }
     }
+    // Test against the same 320 × 1024 outlines that paint the G10.
+    // In particular, neither the diagonals nor the gap around OK is a key.
+    fn g10_at(self, x: f32, y: f32) -> Option<&'static str> {
+        let scale = self.width / 320.;
+        let (cx, cy) = self.location("buttonA");
+        let (dx, dy) = (x - cx * self.width, y - cy * self.image_h);
+        let radius = dx.hypot(dy);
+        if radius <= 44. * scale {
+            return Some("buttonA");
+        }
+        if (48. * scale..=116. * scale).contains(&radius)
+            && dx.abs().min(dy.abs()) <= radius * 42_f32.to_radians().sin()
+        {
+            return Some(if dx.abs() > dy.abs() {
+                if dx < 0. { "dpadLeft" } else { "dpadRight" }
+            } else if dy < 0. {
+                "dpadUp"
+            } else {
+                "dpadDown"
+            });
+        }
+        self.markers.iter().find_map(|&(key, u, v)| {
+            if key == "buttonA" || DIRECTIONS.contains(&key) {
+                return None;
+            }
+            let (w, h) = self.button(key);
+            let r = 10. * scale;
+            let a = (x - u * self.width).abs() - w / 2. + r;
+            let b = (y - v * self.image_h).abs() - h / 2. + r;
+            (a.max(0.).hypot(b.max(0.)) <= r).then_some(key)
+        })
+    }
+
     fn left_edge(self) -> f32 {
         (self.center - self.width) / 2.
     }
@@ -284,6 +382,10 @@ impl Layout {
                         let (x, rx, ry) = match (self.cast, outer) {
                             (true, true) => (0.448, self.width * 0.356, self.image_h * 0.135),
                             (true, false) => (cx0, self.width * 0.139, self.image_h * 0.051),
+                            (false, _) if self.g10 => {
+                                let r = self.width * (if outer { 116. } else { 48. }) / 320.;
+                                (cx0, r, r)
+                            }
                             (false, _) => {
                                 let r = self.width * if outer { 0.415 } else { 0.225 };
                                 (cx0, r, r)
@@ -302,7 +404,7 @@ impl Layout {
                         (
                             PathBuilder::fill(),
                             t.primary
-                                .opacity(if held.contains(key) { 0.4 } else { 0.22 }),
+                                .opacity(if held.contains(key) { 0.24 } else { 0.10 }),
                         ),
                         (PathBuilder::stroke(px(1.6)), t.primary),
                     ] {
@@ -339,13 +441,13 @@ impl Dashboard {
         let hits = l.markers.iter().enumerate().map(|(i, &(key, x, y))| {
             let directional = DIRECTIONS.contains(&key);
             let (w, h) = l.button(key);
-            let pressed = self.runtime.held.contains(key);
+            let pressed = self.physical_pressed(key);
             let active = self.emphasized(key);
             let (hit_w, hit_h) = l.hit_size(key);
             div()
                 .id(("remote-key", i))
                 .role(Role::Button)
-                .aria_label(mapping_name(key))
+                .aria_label(mapping_name(self.settings.remote(), key))
                 .absolute()
                 .left(px(l.left_edge() + x * l.width - hit_w / 2.))
                 .top(px(l.top + y * l.image_h - hit_h / 2.))
@@ -360,10 +462,14 @@ impl Dashboard {
                             .top(px((hit_h - h) / 2.))
                             .w(px(w))
                             .h(px(h))
-                            .rounded_full()
+                            .rounded(px(if l.g10 && key != "buttonA" {
+                                10. * l.width / 320.
+                            } else {
+                                w.max(h)
+                            }))
                             .border(px(if pressed { 2. } else { 1.5 }))
                             .border_color(t.primary)
-                            .bg(t.primary.opacity(if pressed { 0.4 } else { 0.22 })),
+                            .bg(t.primary.opacity(if pressed { 0.24 } else { 0.10 })),
                     )
                 })
                 .on_hover(
@@ -403,7 +509,67 @@ impl Dashboard {
                     .line_height(px(14.)),
             )
             .children(hits)
-            .child(l.connectors(self.diagram, self.runtime.held.clone()))
+            .when(l.g10, |d| {
+                use gpui_kit::{ClickEvent, MouseMoveEvent};
+                let origin = std::rc::Rc::new(std::cell::Cell::new(point(px(0.), px(0.))));
+                let marker = origin.clone();
+                let at = move |position: gpui_kit::Point<gpui_kit::Pixels>| {
+                    let p = position - origin.get();
+                    l.g10_at(p.x.into(), p.y.into())
+                };
+                let hover = at.clone();
+                d.child(
+                    div()
+                        .id("g10-outline")
+                        .absolute()
+                        .occlude()
+                        .left(px(l.left_edge()))
+                        .top(px(l.top))
+                        .w(px(l.width))
+                        .h(px(l.image_h))
+                        .child(
+                            canvas(
+                                move |bounds, _, _| marker.set(bounds.origin),
+                                |_, _, _, _| {},
+                            )
+                            .size_full(),
+                        )
+                        .when(self.diagram.is_some(), |d| d.cursor_pointer())
+                        .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                            let key = hover(e.position);
+                            if this.edit.is_none() && !this.confirm_reset && this.diagram != key {
+                                this.diagram = key;
+                                cx.notify();
+                            }
+                        }))
+                        .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                            if !*inside && let Some(key) = this.diagram {
+                                this.preview_key(key, false, cx);
+                            }
+                        }))
+                        .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                            let Some(key) = at(e.position()) else {
+                                return;
+                            };
+                            if let ClickEvent::Mouse(mouse) = e
+                                && at(mouse.down.position) != Some(key)
+                            {
+                                return;
+                            }
+                            this.open_trigger(key, 0, w, cx);
+                        })),
+                )
+            })
+            .child(
+                l.connectors(
+                    self.diagram,
+                    self.runtime
+                        .held
+                        .iter()
+                        .map(|k| self.settings.remote().physical_input(k))
+                        .collect(),
+                ),
+            )
     }
 
     pub(super) fn key_diagram(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
@@ -531,11 +697,27 @@ mod tests {
         );
     }
     #[test]
+    fn g10_follows_the_button_outlines_including_the_dpad_gaps() {
+        for height in [411., 459., 468.] {
+            let l = Layout::new(G10_ARTWORK, 971., height);
+            for &(key, x, y) in l.markers {
+                assert_eq!(l.g10_at(x * l.width, y * l.image_h), Some(key));
+            }
+            let at = |x: f32, y: f32| l.g10_at(x * l.width / 320., y * l.image_h / 1024.);
+            assert_eq!(at(160., 243.), None);
+            assert_eq!(at(220., 229.), None);
+            assert_eq!(at(204., 213.), Some("dpadUp"));
+            assert_eq!(at(160., 622.), Some("options"));
+            assert_eq!(at(160., 429.), None);
+        }
+    }
+
+    #[test]
     fn every_key_has_a_unique_card_and_hit_target_at_each_window_size() {
         for r in remotes() {
             for (width, height) in [(871., 411.), (971., 459.), (1120., 468.)] {
                 let l = Layout::new(&r.artwork, width, height);
-                assert_eq!(l.markers.len(), r.inputs.len());
+                assert_eq!(l.markers.len(), r.physical_inputs().count());
                 let cards: Vec<_> = l
                     .left
                     .iter()
@@ -543,8 +725,8 @@ mod tests {
                     .chain(&DIRECTIONS)
                     .copied()
                     .collect();
-                assert_eq!(cards.len(), r.inputs.len());
-                for k in &r.inputs {
+                assert_eq!(cards.len(), r.physical_inputs().count());
+                for k in r.physical_inputs() {
                     assert_eq!(cards.iter().filter(|&&a| a == k).count(), 1);
                     let (x, y) = l.location(k);
                     assert!((0.0..1.0).contains(&x) && (0.0..1.0).contains(&y));

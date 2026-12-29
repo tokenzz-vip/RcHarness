@@ -160,6 +160,7 @@ fn artwork(remote: &Remote) -> Arc<Image> {
         "xiaomi-rc001" => png!("xiaomi-rc001"),
         "xiaomi-rc003-ms" => png!("xiaomi-remote"),
         "google-g9n9n" => png!("google-g9n9n"),
+        G10_ID => png!("g10s-pro-bt"),
         _ => unreachable!("unregistered remote"),
     };
     Arc::new(Image::from_bytes(ImageFormat::Png, data.to_vec()))
@@ -423,6 +424,7 @@ impl Dashboard {
         }
         self.remote_image = artwork(self.settings.remote());
         if let Some(g) = &mut self.guide {
+            g.awaiting_receiver = false;
             g.input_lost();
             self.save_bookmark();
         }

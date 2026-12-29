@@ -338,6 +338,29 @@ mod tests {
     }
 
     #[test]
+    fn voice_modifier_pairs_press_in_order_and_release_in_reverse() {
+        let tokens = ["LWin", "RWin", "LAlt", "RAlt", "LCtrl", "RCtrl"];
+        for (i, left) in tokens.iter().enumerate() {
+            for right in &tokens[i + 1..] {
+                let mut sender = Sender::default();
+                let keys = format!("{left}+{right}");
+                let a = Key::from_token(left).unwrap();
+                let b = Key::from_token(right).unwrap();
+                assert_ne!(a, b);
+                assert_eq!(
+                    sender.plan(&Effect::Shortcut(keys.clone(), true)).unwrap(),
+                    [Event::Key(a, true), Event::Key(b, true)]
+                );
+                assert_eq!(
+                    sender.plan(&Effect::Shortcut(keys, false)).unwrap(),
+                    [Event::Key(b, false), Event::Key(a, false)]
+                );
+                assert!(sender.keys.is_empty());
+            }
+        }
+    }
+
+    #[test]
     fn standalone_left_modifiers_share_holds_with_chords_and_release_after_main_keys() {
         for name in ["Ctrl", "Shift", "Alt", "Win"] {
             let mut sender = Sender::default();

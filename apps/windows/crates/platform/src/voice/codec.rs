@@ -1,4 +1,6 @@
 //! ATVV v1, 16 kHz mono IMA ADPCM. Predictor state spans BLE packets.
+mod g10;
+
 const STEPS: [i32; 89] = [
     7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
     73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449,
@@ -69,7 +71,9 @@ impl Decoder {
 pub enum Signal {
     Button(bool),
     Write([u8; 2]),
+    Opened,
     End,
+    Status(&'static str),
 }
 
 struct NativePress {
@@ -80,6 +84,7 @@ struct NativePress {
 #[derive(Default)]
 pub struct Capture {
     google: bool,
+    g10: Option<g10::State>,
     toggle: bool,
     host_tap: bool,
     audio: bool,
@@ -133,6 +138,9 @@ impl Capture {
             return Ok(());
         }
         let frame = frame_size(data).ok_or("此遥控器的语音格式不受支持")?;
+        if self.g10.is_some() && (data[3] == 0 || data[4] > 3) {
+            return Err("此遥控器固件未接受点按收音，请重新连接遥控器后重试");
+        }
         if self.toggle && (data[3] == 0 || data[4] > 3) {
             return Err("此遥控器未接受点按收音，请改用长按模式");
         }
@@ -163,6 +171,9 @@ impl Capture {
         {
             return Err("语音按键响应超时");
         }
+        if self.g10.is_some() {
+            return Ok(self.g10_open(now));
+        }
         self.closing_until = None;
         self.opened = Some(now);
         self.last_hid = (self.toggle && hid_tap).then_some(now);
@@ -191,14 +202,20 @@ impl Capture {
         self.drain = Some((id, now + 500));
         self.extend_at = None;
         self.first_frame_due = None;
+        if self.g10.is_some() {
+            return self.g10_finish(now);
+        }
         self.opened.map(|_| [0x0d, self.session.unwrap_or(0)])
     }
 
     pub fn drained(&mut self, now: u64, output_empty: bool) -> Option<u64> {
         let (id, deadline) = self.drain?;
         if self.opened.is_some() {
-            if now < deadline {
+            if now < deadline && !self.g10_tail_quiet(now) {
                 return None;
+            }
+            if let Some(g10) = &mut self.g10 {
+                g10.suppressed_until = now + 1000;
             }
             self.reset();
         }
@@ -214,8 +231,14 @@ impl Capture {
             && self.audio
             && (self.opened.is_some() || self.session.is_some());
         let id = self.session.unwrap_or(0);
+        let deferred = self.g10.as_ref().is_some_and(|state| state.deferred);
+        if let Some(g10) = &mut self.g10
+            && (self.opened.is_some() || self.session.is_some())
+        {
+            g10.suppressed_until = now + 1000;
+        }
         self.reset();
-        if !pending {
+        if !pending || deferred {
             return None;
         }
         self.closing_until = Some(now + 500);
@@ -223,6 +246,9 @@ impl Capture {
     }
 
     fn reset(&mut self) {
+        if let Some(state) = &mut self.g10 {
+            state.reset_stream();
+        }
         self.session = None;
         self.opened = None;
         self.last_hid = None;
@@ -344,6 +370,9 @@ impl Capture {
     }
 
     pub fn control(&mut self, now: u64, data: &[u8]) -> Result<Vec<Signal>, &'static str> {
+        if self.g10.is_some() {
+            return self.g10_control(now, data);
+        }
         if !self.ready() {
             return Ok(vec![]);
         }
@@ -399,6 +428,9 @@ impl Capture {
     }
 
     pub fn pcm(&mut self, now: u64, data: &[u8], gain: u8) -> Vec<i16> {
+        if self.g10.is_some() {
+            return self.g10_pcm(now, data, gain);
+        }
         if self.opened.is_none() {
             if let Some((_, early)) = &mut self.early {
                 // Keep predictor continuity even if the UI is slow.
@@ -421,7 +453,14 @@ impl Capture {
         pcm
     }
 
-    pub fn tick(&mut self, now: u64) -> Result<Option<[u8; 2]>, &'static str> {
+    pub fn poll(&mut self, now: u64) -> Result<Vec<Signal>, &'static str> {
+        if self.g10.is_some() {
+            return Ok(self.g10_poll(now));
+        }
+        Ok(self.tick(now)?.into_iter().map(Signal::Write).collect())
+    }
+
+    fn tick(&mut self, now: u64) -> Result<Option<[u8; 2]>, &'static str> {
         if self.drain.is_some() {
             return Ok(None);
         }

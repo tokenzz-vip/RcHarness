@@ -11,6 +11,8 @@ mod library;
 pub use library::*;
 pub const MAX_MACRO_STEPS: usize = 100;
 pub const PAD_KEYS: [&str; 5] = ["dpadUp", "dpadDown", "dpadLeft", "dpadRight", "buttonA"];
+pub const G10_ID: &str = "g10s-pro-bt";
+pub const VOICE_MODIFIER_KEYS: [&str; 6] = ["LWin", "RWin", "LAlt", "RAlt", "LCtrl", "RCtrl"];
 
 #[derive(Clone, Debug, Deserialize, Eq, PartialEq)]
 pub struct Remote {
@@ -27,6 +29,58 @@ pub struct Remote {
 }
 
 impl Remote {
+    pub fn is_g10(&self) -> bool {
+        self.id == G10_ID
+    }
+
+    pub fn matches_bluetooth_name(&self, name: &str) -> bool {
+        let name = name.trim().to_lowercase();
+        self.bluetooth_names.contains(&name)
+            || self
+                .bluetooth_name_fragments
+                .iter()
+                .any(|part| name.contains(part))
+    }
+
+    /// The firmware reports a held Back key as a separate Home input.
+    pub fn physical_input<'a>(&self, key: &'a str) -> &'a str {
+        if self.is_g10() && key == "home" {
+            "buttonB"
+        } else {
+            key
+        }
+    }
+
+    pub fn physical_inputs(&self) -> impl Iterator<Item = &String> {
+        self.inputs
+            .iter()
+            .filter(|key| self.physical_input(key) == key.as_str())
+    }
+
+    pub fn input_label<'a>(&self, key: &'a str) -> &'a str {
+        if self.is_g10() && key == "home" {
+            "主页（长按返回）"
+        } else {
+            key_name(key)
+        }
+    }
+
+    pub fn key_name<'a>(&self, key: &'a str) -> &'a str {
+        match key {
+            "buttonB" if self.is_g10() => "返回 / 主页",
+            "menu" if self.is_g10() => "菜单 / 背光",
+            _ => self.input_label(key),
+        }
+    }
+
+    pub fn gesture_titles(&self, key: &str) -> [&'static str; 3] {
+        match self.physical_input(key) {
+            "buttonB" if self.is_g10() => ["短按（返回）", "双击", "长按（主页）"],
+            "menu" if self.is_g10() => ["短按（菜单）", "双击", "长按（背光）"],
+            _ => ["单击", "双击", "长按"],
+        }
+    }
+
     pub fn has_voice(&self) -> bool {
         self.inputs.iter().any(|key| key == "options")
     }
@@ -36,7 +90,15 @@ impl Remote {
     }
 
     pub fn supports_mic_toggle(&self) -> bool {
-        self.id == "google-g9n9n"
+        self.id == "google-g9n9n" || self.is_g10()
+    }
+
+    pub fn supports_voice_hold(&self) -> bool {
+        !self.is_g10()
+    }
+
+    pub(crate) fn supports_software_hold(&self, key: &str) -> bool {
+        !(self.is_g10() && matches!(key, "buttonB" | "menu" | "home"))
     }
 }
 
@@ -51,15 +113,21 @@ pub fn remotes() -> &'static [Remote] {
         let catalog: Catalog = serde_json::from_str(data).expect("设备目录格式错误");
         assert_eq!(catalog.version, 1);
         // New catalog entries require a Windows adapter before becoming selectable.
-        ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n"]
+        ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n", G10_ID]
             .into_iter()
             .map(|id| {
-                catalog
+                let mut remote = catalog
                     .remotes
                     .iter()
                     .find(|r| r.id == id)
                     .expect("设备目录缺少型号")
-                    .clone()
+                    .clone();
+                // As on macOS, AC Search is handled as the dedicated voice
+                // input in addition to the base keys exported by Swift.
+                if remote.is_g10() && !remote.has_voice() {
+                    remote.inputs.push("options".into());
+                }
+                remote
             })
             .collect()
     });
@@ -192,6 +260,7 @@ impl Profile {
             let single = match key.as_str() {
                 "options" => continue,
                 "buttonA" => Shortcut("Enter".into()),
+                "buttonB" if remote.is_g10() => Shortcut("Esc".into()),
                 "buttonB" => Shortcut("Backspace".into()),
                 "dpadUp" => Shortcut("Up".into()),
                 "dpadDown" => Shortcut("Down".into()),
@@ -199,12 +268,16 @@ impl Profile {
                 "dpadRight" => Shortcut("Right".into()),
                 "menu" | "youtube" => Overview,
                 "netflix" => PhrasePad,
-                "power" => Switcher,
+                "power" if !remote.is_g10() => Switcher,
                 "home" => ShowDesktop,
                 "buttonY" | "inputSource" => SwitchApp,
                 "rightShoulder" => VolumeUp,
                 "leftShoulder" => VolumeDown,
                 "mute" => Mute,
+                "playPause" => PlayPause,
+                "pageUp" => Shortcut("PageUp".into()),
+                "pageDown" => Shortcut("PageDown".into()),
+                "delete" => Shortcut("Backspace".into()),
                 _ => Disabled,
             };
             let mut binding = Binding {
@@ -213,8 +286,9 @@ impl Profile {
             };
             match key.as_str() {
                 "buttonA" => binding.long = PhrasePad,
-                "buttonB" => binding.long = RapidDelete,
-                "menu" | "youtube" => binding.double = MouseMode,
+                "buttonB" if !remote.is_g10() => binding.long = RapidDelete,
+                "delete" => binding.long = RapidDelete,
+                "menu" | "youtube" if !remote.is_g10() => binding.double = MouseMode,
                 _ => {}
             }
             bindings.insert(key.clone(), binding);
@@ -256,10 +330,14 @@ impl RemoteSettings {
             && self.wechat_tap_sync.unwrap_or_else(|| {
                 let keys = self.voice_shortcut.to_ascii_lowercase();
                 let mut parts = keys.split('+').map(str::trim);
+                // The Windows sender maps unqualified modifiers to the
+                // same keys as the picker's explicit left-hand choices.
                 matches!(
                     (parts.next(), parts.next(), parts.next()),
                     (Some("ctrl" | "control"), Some("alt"), None)
                         | (Some("alt"), Some("ctrl" | "control"), None)
+                        | (Some("lctrl"), Some("lalt"), None)
+                        | (Some("lalt"), Some("lctrl"), None)
                 )
             })
     }
@@ -281,35 +359,40 @@ impl RemoteSettings {
         }
     }
 
-    pub fn clear_mouse_conflicts(&mut self) {
+    pub fn clear_mouse_conflicts(&mut self, remote: &Remote) -> bool {
+        let mut changed = false;
         for key in [&mut self.mouse_left, &mut self.mouse_right] {
-            if self.globals.contains_key(key) {
+            if self.globals.contains_key(remote.physical_input(key)) {
                 key.clear();
+                changed = true;
             }
         }
+        changed
     }
 
-    fn new(remote: &Remote, macros: &[Macro]) -> Self {
+    pub(crate) fn new(remote: &Remote, macros: &[Macro]) -> Self {
         use Action::*;
-        let mut globals = Map::new();
-        let defaults = [
-            ("power", Switcher, Disabled, StopMapping),
-            ("home", ShowDesktop, Shortcut("Esc".into()), Disabled),
-            ("buttonY", SwitchApp, TaskView, ShowDesktop),
-            ("inputSource", SwitchApp, TaskView, ShowDesktop),
-        ];
-        for (key, single, double, long) in defaults {
-            if remote.supports(key) {
-                globals.insert(
+        let globals = remote
+            .default_global_keys()
+            .into_iter()
+            .map(|key| {
+                let (single, double, long) = match key {
+                    "power" => (Switcher, Disabled, StopMapping),
+                    "buttonB" => (Shortcut("Esc".into()), Disabled, ShowDesktop),
+                    "menu" => (PlayPause, SwitchApp, TaskView),
+                    "home" => (ShowDesktop, Shortcut("Esc".into()), Disabled),
+                    _ => (SwitchApp, TaskView, ShowDesktop),
+                };
+                (
                     key.to_owned(),
                     Binding {
                         single,
                         double,
                         long,
                     },
-                );
-            }
-        }
+                )
+            })
+            .collect();
         let mut profiles = vec![crate::presets::profile(
             "default".into(),
             "默认方案".into(),
@@ -328,7 +411,11 @@ impl RemoteSettings {
             profiles,
             mouse_speed: 21,
             mouse_left: "buttonA".into(),
-            mouse_right: "buttonB".into(),
+            mouse_right: if remote.is_g10() {
+                String::new()
+            } else {
+                "buttonB".into()
+            },
             active_profile: "default".into(),
             default_profile: "default".into(),
             globals,
@@ -514,6 +601,7 @@ impl Settings {
             "xiaomi-rc001" => "RC1",
             "xiaomi-rc003-ms" => "RC3",
             "google-g9n9n" => "G9N",
+            G10_ID => "G10",
             _ => return profile.name.clone(),
         };
         format!("{prefix}-{}", profile.name)
@@ -581,16 +669,83 @@ impl Settings {
     }
 
     pub fn effective_binding(&self, key: &str) -> Binding {
+        self.profile_binding(self.profile(), key)
+    }
+
+    /// One row per physical key. A G10 profile stores Home separately,
+    /// while a global assignment stores it in Back's long-press slot.
+    pub fn profile_binding(&self, profile: &Profile, key: &str) -> Binding {
         let remote = self.remote();
         if !remote.supports(key) || key == "options" {
             return Binding::default();
         }
-        self.current()
-            .globals
-            .get(key)
-            .or_else(|| self.profile().bindings.get(key))
+        let physical = remote.physical_input(key);
+        let global = self.current().globals.get(physical);
+        let mut binding = global
+            .or_else(|| profile.bindings.get(physical))
             .cloned()
-            .unwrap_or_default()
+            .unwrap_or_default();
+        if remote.is_g10() {
+            if physical == "buttonB" && global.is_none() {
+                binding.long = profile
+                    .bindings
+                    .get("home")
+                    .map(|b| b.single.clone())
+                    .unwrap_or_default();
+            }
+            if key == "home" {
+                return Binding {
+                    single: binding.long,
+                    ..Binding::default()
+                };
+            }
+            if key == "menu" {
+                binding.long = Action::Disabled;
+            }
+        }
+        binding
+    }
+
+    /// Edit a single visible cell without overwriting dormant gestures, even
+    /// if the foreground application has changed since the editor opened.
+    pub fn set_binding_action(
+        &mut self,
+        profile: &str,
+        key: &str,
+        slot: usize,
+        action: Action,
+    ) -> Result<(), &'static str> {
+        let remote = self.remote();
+        if !remote.supports(key)
+            || key == "options"
+            || slot > 2
+            || remote.is_g10() && ((key == "menu" && slot == 2) || (key == "home" && slot != 0))
+        {
+            return Err("此按键不支持所选手势");
+        }
+        let config = self.current_mut();
+        let physical = remote.physical_input(key);
+        let (binding, slot) = if let Some(global) = config.globals.get_mut(physical) {
+            (global, if key != physical { 2 } else { slot })
+        } else {
+            let profile = config
+                .profiles
+                .iter_mut()
+                .find(|p| p.id == profile)
+                .ok_or("方案已变更，请重新选择")?;
+            let (key, slot) = if remote.is_g10() && key == "buttonB" && slot == 2 {
+                ("home", 0)
+            } else {
+                (key, slot)
+            };
+            (profile.bindings.entry(key.into()).or_default(), slot)
+        };
+        match slot {
+            0 => binding.single = action,
+            1 => binding.double = action,
+            _ => binding.long = action,
+        }
+        Ok(())
     }
 
     pub fn action_label(&self, action: &Action) -> String {
@@ -625,6 +780,12 @@ pub fn valid_exe(exe: &str) -> bool {
         && !exe.chars().any(char::is_control)
 }
 
+fn is_voice_modifier(key: &str) -> bool {
+    VOICE_MODIFIER_KEYS
+        .iter()
+        .any(|candidate| candidate.eq_ignore_ascii_case(key))
+}
+
 pub fn valid_shortcut(shortcut: &str) -> bool {
     let mut modifiers = Vec::new();
     let mut keys = shortcut.split('+').peekable();
@@ -635,10 +796,21 @@ pub fn valid_shortcut(shortcut: &str) -> bool {
             "win" | "windows" | "meta" => "win",
             "alt" => "alt",
             "shift" => "shift",
-            _ if keys.peek().is_some() => return false,
-            "lctrl" | "rctrl" | "lalt" | "ralt" | "lshift" | "rshift" | "lwin" | "rwin" => {
-                return modifiers.is_empty();
+            // The voice picker can pair distinct physical modifiers,
+            // including opposite sides of the same modifier family.
+            _ if is_voice_modifier(&key) => {
+                if !modifiers.is_empty() {
+                    return false;
+                }
+                let Some(second) = keys.next().map(str::trim) else {
+                    return true;
+                };
+                return keys.next().is_none()
+                    && is_voice_modifier(second)
+                    && !key.eq_ignore_ascii_case(second);
             }
+            _ if keys.peek().is_some() => return false,
+            "lshift" | "rshift" => return modifiers.is_empty(),
             _ => {
                 let named = [
                     "esc",

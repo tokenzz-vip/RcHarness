@@ -3,11 +3,14 @@ use super::*;
 impl Dashboard {
     pub(crate) fn global_keys(&self, cx: &Context<Self>) -> Div {
         let s = &self.settings;
-        let third = if s.remote().supports("inputSource") {
-            "输入源键"
+        let defaults = if s.remote().is_g10() {
+            "电源键、返回 / 主页、菜单 / 背光"
+        } else if s.remote().supports("inputSource") {
+            "电源键、主页键、输入源键"
         } else {
-            "自定义键"
+            "电源键、主页键、自定义键"
         };
+        let key_label = |key: &str| mapping::mapping_name(s.remote(), key).to_owned();
         let mut group = column().gap(px(8.));
         let slots = s.global_inputs();
         for (index, &source) in slots.iter().enumerate() {
@@ -15,7 +18,7 @@ impl Dashboard {
             if index > 0 {
                 choices.push(("未设置".into(), String::new()));
             }
-            for name in &s.remote().inputs {
+            for name in s.remote().physical_inputs() {
                 if name != "options"
                     && (Some(name.as_str()) == source || !s.current().globals.contains_key(name))
                 {
@@ -126,15 +129,7 @@ impl Dashboard {
         );
         card(Symbol::Global, "全局按键 · 当前遥控器", cx)
             .child(div().text_color(cx.theme().muted_foreground).child(format!(
-                "仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为电源键、主页键、{third}。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置。语音键固定用于语音触发。")))
+                "仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为{defaults}。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置。语音键固定用于语音触发。")))
             .child(group)
-    }
-}
-
-fn key_label(key: &str) -> String {
-    match key {
-        "power" => "电源键".into(),
-        "buttonY" => "自定义键".into(),
-        _ => key_name(key).into(),
     }
 }

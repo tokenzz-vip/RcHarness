@@ -24,7 +24,7 @@ fn prefixes_change_labels_without_renaming_the_profile() {
         show_prefix: true,
         ..Settings::default()
     };
-    for (remote, prefix) in remotes().iter().zip(["RC1-", "RC3-", "G9N-"]) {
+    for (remote, prefix) in remotes().iter().zip(["RC1-", "RC3-", "G9N-", "G10-"]) {
         s.selected_remote = remote.id.clone();
         assert!(s.profile_label(s.profile()).starts_with(prefix));
         assert_eq!(s.profile().name, "默认方案");
@@ -32,13 +32,13 @@ fn prefixes_change_labels_without_renaming_the_profile() {
 }
 
 #[test]
-fn back_key_defaults_to_backspace_for_all_supported_remotes() {
+fn back_key_sends_escape_on_g10_with_a_dedicated_delete_key() {
     let mut s = Settings::default();
     for remote in remotes() {
         s.selected_remote = remote.id.clone();
         assert_eq!(
             s.effective_binding("buttonB").single,
-            Action::Shortcut("Backspace".into())
+            Action::Shortcut(if remote.is_g10() { "Esc" } else { "Backspace" }.into())
         );
     }
 }

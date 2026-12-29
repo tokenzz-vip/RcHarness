@@ -1,6 +1,6 @@
 //! Both the Windows task switcher and RcHarness's running-app list give
 //! temporary ownership of a hardware key to the switcher.
-use crate::{engine::Effect, gestures::Input};
+use crate::{engine::Effect, gestures::Input, model::Remote};
 use std::collections::BTreeSet;
 
 const REPEAT_DELAY: u64 = 350;
@@ -19,6 +19,7 @@ pub enum Selection {
 /// Only the trigger repeats. Releasing an unrelated key must not disarm it.
 pub struct Navigation {
     trigger: String,
+    shared_back: bool,
     held: BTreeSet<String>,
     deadline: u64,
     vertical: bool,
@@ -32,10 +33,26 @@ impl Navigation {
         }
         Self {
             trigger,
+            shared_back: false,
             held: keys,
             deadline: now.saturating_add(if held { REPEAT_DELAY } else { IDLE_TIMEOUT }),
             vertical: true,
         }
+    }
+
+    pub fn for_remote(remote: &Remote, trigger: String, held: bool, now: u64) -> Self {
+        let mut navigation = Self::new(trigger, held, now);
+        navigation.shared_back =
+            remote.is_g10() && remote.physical_input(&navigation.trigger) == "buttonB";
+        navigation
+    }
+
+    fn is_trigger(&self, key: &str) -> bool {
+        self.trigger == key || self.shared_back && matches!(key, "buttonB" | "home")
+    }
+
+    fn trigger_held(&self) -> bool {
+        self.held.iter().any(|key| self.is_trigger(key))
     }
 
     pub fn trigger(&self) -> &str {
@@ -46,7 +63,7 @@ impl Navigation {
         if now < self.deadline {
             return Selection::Stay;
         }
-        if !self.held.contains(&self.trigger) {
+        if !self.trigger_held() {
             return Selection::Confirm;
         }
         // Never play back every missed tick after a stalled UI thread.
@@ -59,7 +76,7 @@ impl Navigation {
 
     pub fn handle(&mut self, key: &str, input: Input, now: u64) -> Selection {
         if input != Input::Down {
-            if self.held.remove(key) && key == self.trigger {
+            if self.held.remove(key) && self.is_trigger(key) && !self.trigger_held() {
                 self.deadline = now.saturating_add(IDLE_TIMEOUT);
             }
             return if input == Input::Cancel {
@@ -71,7 +88,7 @@ impl Navigation {
         if !self.held.insert(key.into()) {
             return Selection::Stay;
         }
-        if key == self.trigger {
+        if self.is_trigger(key) {
             self.deadline = now.saturating_add(REPEAT_DELAY);
             return Selection::Next;
         }
@@ -79,7 +96,7 @@ impl Navigation {
             "dpadLeft" | "dpadRight" | "dpadUp" | "dpadDown"
                 if self.vertical || matches!(key, "dpadLeft" | "dpadRight") =>
             {
-                if !self.held.contains(&self.trigger) {
+                if !self.trigger_held() {
                     self.deadline = now.saturating_add(IDLE_TIMEOUT);
                 }
                 if matches!(key, "dpadLeft" | "dpadUp") {
@@ -99,10 +116,16 @@ impl Navigation {
 pub(crate) struct Switcher(Navigation);
 
 impl Switcher {
-    pub fn begin(key: &str, held: BTreeSet<String>, now: u64, out: &mut Vec<Effect>) -> Self {
+    pub fn begin(
+        remote: &Remote,
+        key: &str,
+        held: BTreeSet<String>,
+        now: u64,
+        out: &mut Vec<Effect>,
+    ) -> Self {
         out.push(Effect::Shortcut("Alt".into(), true));
         tap("Tab", out);
-        let mut navigation = Navigation::new(key.into(), held.contains(key), now);
+        let mut navigation = Navigation::for_remote(remote, key.into(), held.contains(key), now);
         navigation.held = held;
         navigation.vertical = false;
         Self(navigation)

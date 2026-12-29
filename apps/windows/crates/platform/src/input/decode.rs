@@ -1,5 +1,8 @@
 //! Pure HID translation and ownership. No OS events or wall-clock dependencies.
-use rcharness_core::{gestures::Input, model::Remote};
+use rcharness_core::{
+    gestures::Input,
+    model::{G10_ID, Remote},
+};
 use std::collections::{BTreeMap, BTreeSet};
 
 type Key = &'static str;
@@ -9,6 +12,7 @@ pub(super) type Keys = BTreeSet<Key>;
 pub(super) enum Family {
     Xiaomi,
     Google,
+    G10,
 }
 
 impl Family {
@@ -16,32 +20,38 @@ impl Family {
         match id {
             "xiaomi-rc001" | "xiaomi-rc003-ms" => Some(Self::Xiaomi),
             "google-g9n9n" => Some(Self::Google),
+            G10_ID => Some(Self::G10),
             _ => None,
         }
     }
 
     // Consumer Control, System Control, keyboard, joystick and game pad.
-    // Never register a mouse collection.
+    // Never register a mouse collection. Windows applies the native air-mouse
+    // button state to relative D-pad moves without sending a second click.
     pub fn classes(self) -> &'static [(u16, u16)] {
         match self {
             Self::Google => &[(12, 1)],
+            Self::G10 => &[(12, 1), (1, 0x80), (1, 6)],
             Self::Xiaomi => &[(12, 1), (1, 0x80), (1, 6), (1, 4), (1, 5)],
         }
     }
 
-    pub fn matches(self, remote: &Remote, bluetooth: bool, model: Option<&str>) -> bool {
+    pub fn matches(self, remote: &Remote, bluetooth: bool, identity: Option<&str>) -> bool {
         if !bluetooth || Self::for_id(&remote.id) != Some(self) {
             return false;
         }
         match self {
             // Both Xiaomi models advertise the same VID/PID and overlapping names.
-            Self::Xiaomi => model.is_some_and(|value| {
+            Self::Xiaomi => identity.is_some_and(|value| {
                 remote
                     .voice_model_numbers
                     .iter()
                     .any(|number| number.eq_ignore_ascii_case(value.trim()))
             }),
             Self::Google => true,
+            // G10 and T1-Remote share VID/PID. Require the whole product name
+            // of the BLE ancestor, never the generic "hid_mouse" model.
+            Self::G10 => identity.is_some_and(|name| remote.matches_bluetooth_name(name)),
         }
     }
 
@@ -49,15 +59,16 @@ impl Family {
     fn usage(self, page: u16, usage: u16) -> Option<Key> {
         use Family::*;
         Some(match (self, page, usage) {
-            (Xiaomi, 1, 0x81) | (Xiaomi, 12, 0x30) | (Xiaomi, 7, 0x66) | (Google, 12, 0x19e) => {
-                "power"
-            }
-            (Xiaomi, 1, 0x84 | 0x86) | (Xiaomi, 12, 0x40) | (Xiaomi, 7, 0x65) => "menu",
+            (Xiaomi | G10, 1, 0x81)
+            | (Xiaomi, 12, 0x30)
+            | (Xiaomi, 7, 0x66)
+            | (Google, 12, 0x19e) => "power",
+            (Xiaomi, 1, 0x84 | 0x86) | (Xiaomi, 12, 0x40) | (Xiaomi | G10, 7, 0x65) => "menu",
             (Xiaomi, 1, 0x89)
             | (Xiaomi, 9, 1)
-            | (_, 12, 0x41)
+            | (Xiaomi | Google, 12, 0x41)
             | (Xiaomi, 12, 0xcd)
-            | (Xiaomi, 7, 0x28) => "buttonA",
+            | (Xiaomi | G10, 7, 0x28) => "buttonA",
             (_, 12, 0x224)
             | (Xiaomi, 1, 0x88)
             | (Xiaomi, 12, 0x42)
@@ -65,14 +76,21 @@ impl Family {
             | (Xiaomi, 9, 2) => "buttonB",
             (Xiaomi, 12, 0x194 | 0x80 | 0x6f) | (Xiaomi, 7, 0x35) | (Xiaomi, 9, 4) => "buttonY",
             (_, 12, 0x223) | (Xiaomi, 1, 0x85) | (Xiaomi, 7, 0x4a) => "home",
-            (_, 12, 0xcf) | (Xiaomi, 7, 0x3e) | (Xiaomi, 9, 3) => "options",
-            (Xiaomi, 1, 0x90) | (Google, 12, 0x42) | (Xiaomi, 7, 0x52) => "dpadUp",
-            (Xiaomi, 1, 0x91) | (Google, 12, 0x43) | (Xiaomi, 7, 0x51) => "dpadDown",
-            (Xiaomi, 1, 0x92) | (Google, 12, 0x45) | (Xiaomi, 7, 0x4f) => "dpadRight",
-            (Xiaomi, 1, 0x93) | (Google, 12, 0x44) | (Xiaomi, 7, 0x50) => "dpadLeft",
+            (Xiaomi | Google, 12, 0xcf) | (Xiaomi, 7, 0x3e) | (Xiaomi, 9, 3) => "options",
+            // AC Search is the G10 voice pulse. Its keyboard alias (7:AA)
+            // can follow the same tap and must not toggle dictation again.
+            (G10, 12, 0x221) => "options",
+            (G10, 12, 0xcd) => "playPause",
+            (G10, 7, 0x4b) => "pageUp",
+            (G10, 7, 0x4e) => "pageDown",
+            (G10, 7, 0x2a) => "delete",
+            (Xiaomi, 1, 0x90) | (Google, 12, 0x42) | (Xiaomi | G10, 7, 0x52) => "dpadUp",
+            (Xiaomi, 1, 0x91) | (Google, 12, 0x43) | (Xiaomi | G10, 7, 0x51) => "dpadDown",
+            (Xiaomi, 1, 0x92) | (Google, 12, 0x45) | (Xiaomi | G10, 7, 0x4f) => "dpadRight",
+            (Xiaomi, 1, 0x93) | (Google, 12, 0x44) | (Xiaomi | G10, 7, 0x50) => "dpadLeft",
             (_, 12, 0xe9) | (Xiaomi, 7, 0x80) => "rightShoulder",
             (_, 12, 0xea) | (Xiaomi, 7, 0x81) => "leftShoulder",
-            (Google, 12, 0xe2) => "mute",
+            (Google | G10, 12, 0xe2) => "mute",
             (Google, 12, 0x89 | 0x189) => "inputSource",
             (Google, 12, 0x77) => "youtube",
             (Google, 12, 0x78) => "netflix",
@@ -91,6 +109,8 @@ impl Family {
             0x0d => 0x28,
             0x1b => 0x29,
             0x08 => 0x2a,
+            0x21 => 0x4b,
+            0x22 => 0x4e,
             0x5d => 0x65,
             0x24 => 0x4a,
             0x74 => 0x3e,
@@ -120,7 +140,10 @@ impl Family {
 /// Keyboard class handles have no numeric HID attributes in RIDI_DEVICEINFO.
 /// Match complete hardware ID tokens, including Bluetooth's vendor-ID source.
 pub(super) fn keyboard_identity(ids: &str, remote: &Remote) -> bool {
-    if Family::for_id(&remote.id) != Some(Family::Xiaomi) {
+    if !matches!(
+        Family::for_id(&remote.id),
+        Some(Family::Xiaomi | Family::G10)
+    ) {
         return false;
     }
     let (vendor, product) = (remote.vendor_id, remote.product_id);
@@ -268,17 +291,98 @@ mod tests {
     }
 
     #[test]
-    fn unsupported_g10_is_ignored_even_with_a_matching_bluetooth_model() {
-        let mut unsupported = remote("xiaomi-rc001").clone();
-        unsupported.id = "g10s-pro-bt".into();
-        assert_eq!(Family::for_id(&unsupported.id), None);
-        let ids = format!(
-            r"HID\VID_{:04X}&PID_{:04X}",
-            unsupported.vendor_id, unsupported.product_id
-        );
-        assert!(!keyboard_identity(&ids, &unsupported));
-        for family in [Family::Xiaomi, Family::Google] {
-            assert!(!family.matches(&unsupported, true, Some(&unsupported.model)));
+    fn g10_requires_exact_bluetooth_name_and_verified_hardware_ids() {
+        let g10 = remote(G10_ID);
+        let (vid, pid) = (g10.vendor_id, g10.product_id);
+        assert_eq!(Family::for_id(&g10.id), Some(Family::G10));
+        assert!(keyboard_identity(
+            &format!(r"HID\VID&02{vid:04X}_PID&{pid:04X}"),
+            g10
+        ));
+        assert!(!keyboard_identity(
+            &format!(r"HID\VID&02{vid:04X}_PID&0000"),
+            g10
+        ));
+        assert!(!keyboard_identity(
+            &format!(r"HID\VID&020000_PID&{pid:04X}"),
+            g10
+        ));
+        assert!(!Family::G10.matches(g10, true, None));
+        for name in ["G10_REMOTE", "  g10_remote\n", "G10S PRO BT", "G10S-Pro-BT"] {
+            assert!(Family::G10.matches(g10, true, Some(name)));
+            assert!(!Family::G10.matches(g10, false, Some(name)));
+        }
+        for name in [
+            "T1-Remote",
+            "G10",
+            "G10S",
+            "G10_REMOTE Keyboard",
+            "hid_mouse",
+        ] {
+            assert!(!Family::G10.matches(g10, true, Some(name)));
+        }
+    }
+
+    #[test]
+    fn g10_keyboard_consumer_and_system_usages_keep_the_mouse_native() {
+        let family = Family::G10;
+        for (vk, usage, key) in [
+            (0x0d, 0x28, "buttonA"),
+            (0x26, 0x52, "dpadUp"),
+            (0x28, 0x51, "dpadDown"),
+            (0x25, 0x50, "dpadLeft"),
+            (0x27, 0x4f, "dpadRight"),
+            (0x5d, 0x65, "menu"),
+            (0x21, 0x4b, "pageUp"),
+            (0x22, 0x4e, "pageDown"),
+            (0x08, 0x2a, "delete"),
+        ] {
+            assert_eq!(family.usage(7, usage), Some(key));
+            assert_eq!(family.virtual_key(vk), Some(key));
+        }
+        for (usage, key) in [
+            (0x224, "buttonB"),
+            (0x223, "home"),
+            (0xe2, "mute"),
+            (0xe9, "rightShoulder"),
+            (0xea, "leftShoulder"),
+            (0xcd, "playPause"),
+            (0x221, "options"),
+        ] {
+            assert_eq!(family.usage(12, usage), Some(key));
+        }
+        assert_eq!(family.usage(1, 0x81), Some("power"));
+        for (page, usage) in [
+            (1, 0x30),
+            (1, 0x31),
+            (1, 0x38),
+            (9, 1),
+            (9, 2),
+            (7, 0xaa),
+            (12, 0xcf),
+            (12, 0x41),
+            (7, 0x29),
+            (7, 0x4a),
+        ] {
+            assert_eq!(family.usage(page, usage), None);
+        }
+        assert_eq!(family.virtual_key(0xaa), None);
+    }
+
+    #[test]
+    fn g10_search_reports_one_tap_despite_repeats_and_keyboard_alias() {
+        let mut buttons = Buttons::default();
+        let mut report = |id, page, usage| {
+            let keys = Family::G10.report([(page, usage)].into_iter(), None);
+            buttons.report(id, 1, keys)
+        };
+        for _ in 0..2 {
+            assert!(report(1, 12, 0).is_empty());
+            assert_eq!(report(1, 12, 0x221), [("options", Input::Down)]);
+            assert!(report(1, 12, 0x221).is_empty());
+            assert!(report(2, 7, 0xaa).is_empty());
+            assert_eq!(report(1, 12, 0), [("options", Input::Up)]);
+            assert!(report(2, 7, 0).is_empty());
         }
     }
 

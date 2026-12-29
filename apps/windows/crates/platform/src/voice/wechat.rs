@@ -55,6 +55,14 @@ impl WechatRecorder {
     /// Unknown on device loss, missing WeType, or an inconclusive snapshot.
     /// Refresh both lists because either process can restart during dictation.
     pub fn active(&self) -> Option<bool> {
+        self.snapshot(false)
+    }
+
+    pub fn exclusive(&self) -> Option<bool> {
+        self.snapshot(true)
+    }
+
+    fn snapshot(&self, exclusive: bool) -> Option<bool> {
         unsafe {
             if self.render.GetState().ok()? != DEVICE_STATE_ACTIVE
                 || self.capture.GetState().ok()? != DEVICE_STATE_ACTIVE
@@ -64,6 +72,7 @@ impl WechatRecorder {
             let owners = owners(&self.install)?;
             let sessions = self.manager.GetSessionEnumerator().ok()?;
             let mut active = false;
+            let mut reader = None;
             for index in 0..sessions.GetCount().ok()? {
                 let session = sessions.GetSession(index).ok()?;
                 if session.GetState().ok()? != AudioSessionStateActive {
@@ -72,7 +81,12 @@ impl WechatRecorder {
                 let control = session.cast::<IAudioSessionControl2>().ok()?;
                 let mut pid = 0;
                 let status = (control.vtable().GetProcessId)(control.as_raw(), &mut pid);
-                active |= matches_owner(&owners, status, pid)?;
+                let trusted = matches_owner(&owners, status, pid)?;
+                if exclusive && (!trusted || reader.is_some_and(|previous| pid != previous)) {
+                    return None;
+                }
+                reader = Some(pid);
+                active |= trusted;
             }
             Some(active)
         }

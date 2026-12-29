@@ -156,6 +156,7 @@ fn remote_png(artwork: &str) -> Option<&'static [u8]> {
             remote!("controller-dashboard-xiaomi-remote.png")
         }
         "controller-dashboard-google-g9n9n.png" => remote!("controller-dashboard-google-g9n9n.png"),
+        "controller-dashboard-g10s-pro-bt.png" => remote!("controller-dashboard-g10s-pro-bt.png"),
         _ => return None,
     })
 }

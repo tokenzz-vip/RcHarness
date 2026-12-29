@@ -99,20 +99,31 @@ fn global_defaults_are_ordered_and_disabled_gestures_stay_disabled_after_reload(
     let mut s = Settings::default();
     for remote in remotes() {
         s.selected_remote = remote.id.clone();
-        let third = if remote.supports("inputSource") {
-            "inputSource"
+        let (second, third) = if remote.is_g10() {
+            ("buttonB", "menu")
+        } else if remote.supports("inputSource") {
+            ("home", "inputSource")
         } else {
-            "buttonY"
+            ("home", "buttonY")
         };
         assert_eq!(
             s.global_inputs(),
-            [Some("power"), Some("home"), Some(third)]
+            [Some("power"), Some(second), Some(third)]
         );
-        for (key, single, double, long) in [
-            ("power", Switcher, Disabled, StopMapping),
-            ("home", ShowDesktop, Shortcut("Esc".into()), Disabled),
-            (third, SwitchApp, TaskView, ShowDesktop),
-        ] {
+        let expected = if remote.is_g10() {
+            [
+                ("power", Switcher, Disabled, StopMapping),
+                ("buttonB", Shortcut("Esc".into()), Disabled, ShowDesktop),
+                (third, PlayPause, SwitchApp, Disabled),
+            ]
+        } else {
+            [
+                ("power", Switcher, Disabled, StopMapping),
+                ("home", ShowDesktop, Shortcut("Esc".into()), Disabled),
+                (third, SwitchApp, TaskView, ShowDesktop),
+            ]
+        };
+        for (key, single, double, long) in expected {
             assert_eq!(
                 s.effective_binding(key),
                 Binding {

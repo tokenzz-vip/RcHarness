@@ -1,6 +1,7 @@
 //! Keep the hold and tap drafts independent of the currently active shortcut.
 use super::*;
 use gpui_kit::component::radio::Radio;
+mod picker;
 
 pub(super) struct VoiceDraft {
     mic: bool,
@@ -23,7 +24,8 @@ fn apply_voice(r: &mut RemoteSettings, mic: bool, toggle: bool, hold: String, ta
 impl VoiceDraft {
     pub(super) fn new(
         r: &RemoteSettings,
-        edit: &mut Edit,
+        active: Entity<InputState>,
+        changes: &mut Vec<gpui_kit::Subscription>,
         w: &mut Window,
         cx: &mut Context<Dashboard>,
     ) -> Self {
@@ -37,8 +39,7 @@ impl VoiceDraft {
                 .placeholder("例如 Ctrl+Alt+V")
                 .default_value(alternate)
         });
-        edit._changes.push(watch_input(&other, cx));
-        let active = edit.value.clone();
+        changes.push(watch_input(&other, cx));
         let (hold, tap) = if r.voice_toggle {
             (other, active)
         } else {
@@ -101,7 +102,12 @@ impl Dashboard {
                     cx.notify();
                 }
             }));
-        let tip = if !available {
+        let tip = if !remote.supports_voice_hold() {
+            format!(
+                "{} 无法可靠报告松手，语音键仅支持点按模式。",
+                remote.short_name
+            )
+        } else if !available {
             format!(
                 "使用遥控器麦克风时，{} 仅支持长按模式。关闭后可使用点按模式。",
                 remote.short_name
@@ -122,7 +128,11 @@ impl Dashboard {
                 } else {
                     "按住说话，松手结束。"
                 };
-                let disabled = tap && !available;
+                let disabled = if tap {
+                    !available
+                } else {
+                    !remote.supports_voice_hold()
+                };
                 let id = usize::from(tap);
                 let select = Radio::new(("voice-mode", id))
                     .text_size(px(14.))
@@ -150,29 +160,13 @@ impl Dashboard {
                         d.child(caption("此遥控器不可用", cx).font_weight(FontWeight::NORMAL))
                     }))
                     .child(caption(detail, cx).line_height(px(16.)))
-                    .child(
-                        row()
-                            .child(
-                                div().flex_1().min_w(px(0.)).child(
-                                    Input::new(field)
-                                        .text_size(px(CAPTION_SIZE))
-                                        .font_weight(FontWeight::MEDIUM)
-                                        .aria_label(if tap {
-                                            "点按快捷键"
-                                        } else {
-                                            "长按快捷键"
-                                        }),
-                                ),
-                            )
-                            .child(self.shortcut_tools(field, id, cx)),
-                    )
-                    .children(self.recording_hint(field, cx))
+                    .child(self.voice_picker(tap, Some(field), cx))
                     .child(
                         caption(
                             if tap {
-                                "设置语音工具的点按快捷键。"
+                                "选择一个按键，或两个不同按键的组合。"
                             } else {
-                                "设置语音工具的按住说话快捷键。"
+                                "选择一个按键。"
                             },
                             cx,
                         )

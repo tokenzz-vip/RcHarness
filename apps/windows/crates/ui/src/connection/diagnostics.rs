@@ -220,17 +220,28 @@ impl Dashboard {
                 .outputs
                 .iter()
                 .any(|d| d.key == key && d.available())
-            || self.selected_output().is_some_and(|d| d.key == key)
+            || !self.guide.as_ref().is_some_and(|g| g.awaiting_receiver)
+                && self.selected_output().is_some_and(|d| d.key == key)
         {
             return;
         }
+        // In the wizard, audio is requested on the permissions step and
+        // confirmed here by explicitly choosing the receiving endpoint.
+        let requested = self.guide.is_some() && self.readiness().needs_audio;
+        if let Some(g) = self.guide.as_mut() {
+            g.awaiting_receiver = false;
+        }
+        let supports_tap = self.settings.remote().supports_mic_toggle();
         let current = self.settings.current_mut();
         let enabled = current.remote_mic;
-        current.remote_mic = false;
+        current.remote_mic = requested;
+        if requested && !supports_tap {
+            current.set_voice_toggle(false);
+        }
         current.audio_device = key.into();
         self.audio_state.result = None;
         self.restart(cx);
-        if enabled && self.status == "已保存" {
+        if enabled && !requested && self.status == "已保存" {
             self.status = "接收设备已更换，请重新勾选「使用遥控器麦克风」。".into();
         }
     }
@@ -238,7 +249,11 @@ impl Dashboard {
     pub(crate) fn receiver(&self, cx: &Context<Self>) -> Div {
         let state = &self.audio_state;
         let devices = &state.devices;
-        let selected = devices.selected(&self.settings.current().audio_device);
+        let selected = if self.guide.as_ref().is_some_and(|g| g.awaiting_receiver) {
+            None
+        } else {
+            devices.selected(&self.settings.current().audio_device)
+        };
         let recommended = devices.recommended();
         let label = match selected {
             Some(device) => device.name.as_str(),

@@ -23,8 +23,8 @@ fn single(action: Action) -> Binding {
 fn windows_models_and_presets_come_from_catalogs() {
     let mut settings = Settings::default();
     assert_eq!(settings.phrases.len(), 16);
-    assert_eq!(remotes().len(), 3);
-    assert_eq!(settings.remotes.len(), 3);
+    assert_eq!(remotes().len(), 4);
+    assert_eq!(settings.remotes.len(), 4);
     for remote in remotes() {
         assert!(!remote.id.starts_with("apple"));
         settings.selected_remote = remote.id.clone();
@@ -314,11 +314,12 @@ fn custom_mouse_mapping_survives_edits_until_release() {
         engine.handle(&mut s, 10, "rightShoulder", Down),
         [Effect::Click(false, true)]
     );
+    let remote = s.remote();
     let current = s.current_mut();
     current
         .globals
         .insert("rightShoulder".into(), single(Action::Mute));
-    current.clear_mouse_conflicts();
+    current.clear_mouse_conflicts(remote);
     assert!(current.mouse_left.is_empty());
     assert_eq!(
         engine.handle(&mut s, 12, "rightShoulder", Up),

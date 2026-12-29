@@ -15,6 +15,12 @@ fn wechat_sync_defaults_to_the_remote_ctrl_alt_toggle_and_preserves_overrides() 
     assert!(r.sync_wechat());
     r.voice_shortcut = " ALT + Control ".into();
     assert!(r.sync_wechat());
+    r.voice_shortcut = "LAlt+LCtrl".into();
+    assert!(r.sync_wechat());
+    r.voice_shortcut = "RCtrl+RAlt".into();
+    assert!(!r.sync_wechat());
+    r.voice_shortcut = "LCtrl+LAlt".into();
+    assert!(r.sync_wechat());
     r.wechat_tap_sync = Some(false);
     assert!(!r.sync_wechat());
     r.wechat_tap_sync = None;
@@ -103,8 +109,15 @@ fn remote_mic_requires_a_target_and_respects_device_capabilities() {
         .insert("options".into(), Binding::default());
     assert!(s.validate().is_err());
     s.current_mut().globals.remove("options");
-    s.selected_remote = "g10s-pro-bt".into();
+    s.selected_remote = G10_ID.into();
+    s.validate().unwrap();
+    s.current_mut().set_voice_toggle(false);
     assert!(s.validate().is_err());
+    s.current_mut().remote_mic = true;
+    s.current_mut().audio_device = "Test virtual cable".into();
+    assert!(s.validate().is_err());
+    s.current_mut().set_voice_toggle(true);
+    s.validate().unwrap();
 }
 
 #[test]
@@ -135,6 +148,40 @@ fn shortcuts_and_application_names_are_validated_before_dispatch() {
     ] {
         assert!(!valid_exe(exe), "{exe}");
     }
+}
+
+#[test]
+fn voice_picker_accepts_only_distinct_sided_modifiers_for_sided_chords() {
+    for first in VOICE_MODIFIER_KEYS {
+        assert!(valid_shortcut(first));
+        for second in VOICE_MODIFIER_KEYS {
+            let chord = format!(" {first} + {} ", second.to_ascii_lowercase());
+            assert_eq!(valid_shortcut(&chord), first != second, "{chord}");
+        }
+    }
+    for invalid in [
+        "LCtrl+RShift",
+        "RShift+LCtrl",
+        "LCtrl+Alt",
+        "Ctrl+RAlt",
+        "LWin+RWin+LAlt",
+        "RAlt+LWin+Z",
+        "Ctrl+LCtrl+RAlt",
+        "LAlt+",
+    ] {
+        assert!(!valid_shortcut(invalid), "{invalid}");
+    }
+    let mut s = Settings {
+        selected_remote: G10_ID.into(),
+        ..Settings::default()
+    };
+    s.current_mut().set_voice_shortcut("LWin+RWin".into());
+    let loaded = Settings::from_json(&s.to_json().unwrap()).unwrap();
+    assert_eq!(loaded.current().voice_shortcut, "LWin+RWin");
+    assert_eq!(
+        loaded.current().alternate_voice_shortcut.as_deref(),
+        Some("Ctrl+Alt+V")
+    );
 }
 
 #[test]
@@ -242,10 +289,10 @@ fn voice_modes_keep_separate_shortcuts_and_upgrade_the_legacy_shared_value() {
 }
 
 #[test]
-fn only_the_three_supported_remotes_can_be_selected_or_imported() {
+fn only_the_four_supported_remotes_can_be_selected_or_imported() {
     let mut s = Settings::default();
-    assert_eq!(s.remotes.len(), 3);
-    for model in ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n"] {
+    assert_eq!(s.remotes.len(), 4);
+    for model in ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n", G10_ID] {
         assert!(s.remotes.contains_key(model));
     }
     for generation in [2, 3, 4] {
@@ -260,7 +307,7 @@ fn only_the_three_supported_remotes_can_be_selected_or_imported() {
 }
 
 #[test]
-fn legacy_windows_files_keep_active_models_and_statistics_without_g10_bindings() {
+fn three_model_files_gain_only_g10_defaults_and_keep_active_mapping_and_statistics() {
     let mut original = Settings {
         setup_done: true,
         selected_remote: "google-g9n9n".into(),
@@ -277,17 +324,15 @@ fn legacy_windows_files_keep_active_models_and_statistics_without_g10_bindings()
         .by_key
         .insert("playPause".into(), 1);
     let mut legacy = original.clone();
-    legacy
-        .remotes
-        .insert("g10s-pro-bt".into(), original.current().clone());
-    legacy.apps[0]
-        .profiles
-        .insert("g10s-pro-bt".into(), "default".into());
+    legacy.remotes.remove(G10_ID);
+    for app in &mut legacy.apps {
+        app.profiles.remove(G10_ID);
+    }
     assert!(legacy.validate().is_err());
     let value = serde_json::to_string(&legacy).unwrap();
     let migrated = Settings::from_json(&value).unwrap();
     assert_eq!(migrated, original);
-    assert!(!migrated.to_json().unwrap().contains("g10s-pro-bt"));
+    assert!(migrated.to_json().unwrap().contains(G10_ID));
     legacy.selected_remote = "apple-siri-remote-3".into();
     assert!(Settings::from_json(&serde_json::to_string(&legacy).unwrap()).is_err());
     original.stats.by_key.insert("unknown".into(), 1);
@@ -295,25 +340,32 @@ fn legacy_windows_files_keep_active_models_and_statistics_without_g10_bindings()
 }
 
 #[test]
-fn retiring_selected_g10_pauses_mapping_and_archives_original_before_rewrite() {
+fn upgrading_selected_g10_preserves_mapping_and_archives_original_before_rewrite() {
     let dir = std::env::temp_dir().join(format!("rcharness-legacy-import-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("settings.json");
     let mut legacy = Settings {
+        selected_remote: G10_ID.into(),
         setup_done: true,
         ..Settings::default()
     };
-    legacy
-        .remotes
-        .insert("g10s-pro-bt".into(), legacy.current().clone());
-    legacy.selected_remote = "g10s-pro-bt".into();
-    legacy.profile_mut().name = "已停用的自定义方案".into();
+    legacy.current_mut().set_voice_toggle(false);
+    legacy.current_mut().voice_shortcut = "Alt+P".into();
+    legacy.current_mut().alternate_voice_shortcut = Some("Ctrl+J".into());
+    legacy.profile_mut().name = "旧版自定义方案".into();
     let raw = serde_json::to_string_pretty(&legacy).unwrap();
     fs::write(&path, &raw).unwrap();
     let next = Settings::load(&path).unwrap();
-    assert_eq!(next.selected_remote, remotes()[0].id);
-    assert!(!next.setup_done);
-    assert!(!next.mapping_enabled);
+    assert_eq!(next.selected_remote, G10_ID);
+    assert!(next.setup_done);
+    assert!(next.mapping_enabled);
+    assert_eq!(next.profile().name, "旧版自定义方案");
+    assert!(next.current().voice_toggle);
+    assert_eq!(next.current().voice_shortcut, "Ctrl+J");
+    assert_eq!(
+        next.current().alternate_voice_shortcut.as_deref(),
+        Some("Alt+P")
+    );
     assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
     let old = path.with_extension("before-g10s.json");
     fs::write(&old, "earlier snapshot").unwrap();

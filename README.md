@@ -13,7 +13,7 @@
 | 小米蓝牙遥控器 2、2 Pro | 正式版支持 | 支持 |
 | Google Chromecast G9N9N | 正式版支持 | **部分支持**（[样机可点按听写，普通键无响应](docs/windows-g9n9n-buttons.md)） |
 | Apple Siri Remote 第 2、3、4 代 | 预发布版支持（[实验性收音](docs/macos-guide.md#配置语音输入)） | 不支持 |
-| G10S PRO BT | 仅源码版支持 | 不支持 |
+| G10S PRO BT | 仅源码版支持 | [源码已适配，待实机验证](apps/windows/README.md#g10s-pro-bt) |
 
 Windows 版尚未完成实机验收，使用遥控器麦克风需另备[虚拟声卡](apps/windows/README.md#语音输入)。
 

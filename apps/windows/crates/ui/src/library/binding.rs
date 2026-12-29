@@ -28,30 +28,7 @@ pub(super) fn button(i: usize, action: Action, cx: &Context<Dashboard>) -> Butto
 
 impl Assignment {
     fn apply(&self, s: &mut Settings) -> Result<(), &'static str> {
-        if self.key == "options" || !s.remote().supports(&self.key) {
-            return Err("此按键不支持所选手势");
-        }
-        // A foreground change while editing must not redirect this write.
-        let config = s.current_mut();
-        let binding = if let Some(global) = config.globals.get_mut(&self.key) {
-            global
-        } else {
-            config
-                .profiles
-                .iter_mut()
-                .find(|p| p.id == self.profile)
-                .ok_or("方案已变更，请重新选择")?
-                .bindings
-                .entry(self.key.clone())
-                .or_default()
-        };
-        match self.slot {
-            0 => binding.single = self.action.clone(),
-            1 => binding.double = self.action.clone(),
-            2 => binding.long = self.action.clone(),
-            _ => return Err("请选择手势"),
-        }
-        Ok(())
+        s.set_binding_action(&self.profile, &self.key, self.slot, self.action.clone())
     }
 
     pub(super) fn render(&self, s: &Settings, cx: &Context<Dashboard>) -> Div {
@@ -59,7 +36,7 @@ impl Assignment {
         let key = &self.key;
         let profile = config.profiles.iter().find(|p| p.id == self.profile);
         let global = config.globals.get(key);
-        let current = global.or_else(|| profile?.bindings.get(key));
+        let current = profile.map(|p| s.profile_binding(p, key));
         let previous = current
             .map(|b| s.action_label([&b.single, &b.double, &b.long][self.slot]))
             .unwrap_or_else(|| Action::Disabled.label());
@@ -104,14 +81,15 @@ impl Assignment {
         }
         let keys = s
             .remote()
-            .inputs
-            .iter()
+            .physical_inputs()
             .filter(|k| *k != "options")
-            .map(|k| (key_name(k).to_owned(), k.clone()))
+            .map(|k| (s.remote().key_name(k).to_owned(), k.clone()))
             .collect();
-        let slots = GESTURES
+        let gestures = s.remote().gesture_titles(key);
+        let slots = gestures
             .into_iter()
             .enumerate()
+            .filter(|(i, _)| !mapping::backlight(s.remote(), key, *i))
             .map(|(i, name)| (name.to_owned(), i))
             .collect();
         page.child(
@@ -119,11 +97,14 @@ impl Assignment {
                 .child(caption("按键", cx))
                 .child(picker(
                     "binding-key",
-                    key_name(key).to_owned(),
+                    s.remote().key_name(key).to_owned(),
                     keys,
                     cx,
                     |this, key, _, cx| {
                         if let Some(draft) = &mut this.library.binding {
+                            if mapping::backlight(this.settings.remote(), &key, draft.slot) {
+                                draft.slot = 0;
+                            }
                             draft.key = key;
                             cx.notify();
                         }
@@ -132,7 +113,7 @@ impl Assignment {
                 .child(caption("手势", cx))
                 .child(picker(
                     "binding-slot",
-                    GESTURES[self.slot],
+                    gestures[self.slot],
                     slots,
                     cx,
                     |this, slot, _, cx| {
@@ -187,19 +168,25 @@ impl Dashboard {
         let s = &self.settings;
         let colors = dashboard::palette(s.accent, cx.theme().is_dark());
         let profile = &s.current().profiles[i];
-        let keys = s.remote().inputs.iter().filter(|key| *key != "options");
+        let keys = s.remote().physical_inputs().filter(|key| *key != "options");
         let mut configured = 0;
         let mut cells = Vec::new();
         for key in keys {
             let global = s.current().globals.get(key);
-            let binding = global
-                .or_else(|| profile.bindings.get(key))
-                .cloned()
-                .unwrap_or_default();
+            let binding = s.profile_binding(profile, key);
             let assigned = GESTURES
                 .into_iter()
                 .zip([&binding.single, &binding.double, &binding.long])
-                .filter(|(_, action)| **action != Action::Disabled)
+                .enumerate()
+                .filter_map(|(slot, (gesture, action))| {
+                    if mapping::backlight(s.remote(), key, slot) {
+                        Some((gesture, "切换背光".to_string()))
+                    } else if *action != Action::Disabled {
+                        Some((gesture, s.action_label(action)))
+                    } else {
+                        None
+                    }
+                })
                 .collect::<Vec<_>>();
             let mut cell = div()
                 .flex_1()
@@ -220,7 +207,7 @@ impl Dashboard {
                                 .flex_1()
                                 .truncate()
                                 .font_weight(FontWeight::MEDIUM)
-                                .child(key_name(key)),
+                                .child(s.remote().key_name(key)),
                         )
                         .when(global.is_some(), |r| {
                             r.child(
@@ -240,15 +227,15 @@ impl Dashboard {
                 cell = cell.child(caption("未设置", cx));
             } else {
                 configured += 1;
-                for &(gesture, action) in &assigned {
+                for (gesture, action) in &assigned {
                     cell = cell.child(
                         row()
                             .gap_1()
-                            .when(assigned.len() > 1 || gesture != GESTURES[0], |r| {
-                                r.child(caption(gesture, cx).w(px(24.)).flex_shrink_0())
+                            .when(assigned.len() > 1 || *gesture != GESTURES[0], |r| {
+                                r.child(caption(*gesture, cx).w(px(24.)).flex_shrink_0())
                             })
                             .child(
-                                caption(s.action_label(action), cx)
+                                caption(action.clone(), cx)
                                     .truncate()
                                     .flex_1()
                                     .min_w(px(0.)),
@@ -363,7 +350,13 @@ impl Dashboard {
                     .text_size(px(BODY_SIZE))
             });
             let mappings = impact.mappings.into_iter().map(|usage| {
-                let gestures = GESTURES
+                let remote = remotes().iter().find(|r| r.short_name == usage.remote);
+                let key = remote.map_or(usage.key, |r| r.physical_input(usage.key));
+                let mut titles = remote.map_or(GESTURES, |r| r.gesture_titles(key));
+                if key != usage.key {
+                    titles[0] = titles[2];
+                }
+                let gestures = titles
                     .into_iter()
                     .zip(usage.gestures)
                     .filter_map(|(gesture, kind)| {
@@ -379,7 +372,7 @@ impl Dashboard {
                         "{} · {} · {} · {gestures}",
                         usage.remote,
                         usage.profile.unwrap_or("全局按键"),
-                        key_name(usage.key)
+                        remote.map_or_else(|| key_name(key), |r| r.key_name(key))
                     ),
                     cx,
                 )
@@ -423,11 +416,18 @@ mod tests {
                 draft.action
             );
             assert_eq!(s.profile(), &front);
-            draft.key = "home".into();
+            draft.key = remote.physical_input("home").into();
             draft.slot = 2;
             draft.apply(&mut s).unwrap();
-            assert_eq!(s.current().globals["home"].long, draft.action);
+            assert_eq!(s.current().globals[&draft.key].long, draft.action);
             assert_eq!(s.profile(), &front);
+            if remote.is_g10() {
+                assert_eq!(s.effective_binding("home").single, draft.action);
+                draft.key = "menu".into();
+                let original = s.clone();
+                assert!(draft.apply(&mut s).is_err());
+                assert_eq!(s, original);
+            }
             draft.key = "options".into();
             let original = s.clone();
             for slot in 0..3 {

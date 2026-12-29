@@ -28,6 +28,7 @@ pub enum PopupBody {
         columns: [Vec<(usize, u16)>; 2],
         scopes: Vec<&'static str>,
         header: [String; 4],
+        /// Label, single, double, hold. Empty cells are hidden, “—” means unbound.
         rows: Vec<[String; 4]>,
     },
     Apps {

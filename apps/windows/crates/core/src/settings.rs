@@ -18,11 +18,8 @@ fn text_ok(text: &str) -> bool {
     !text.is_empty() && !text.contains('\0') && text.chars().count() <= 16_384
 }
 
-// A removed model can still appear in historical usage. Its old key labels
-// remain valid for statistics only, never for active bindings or input.
 fn historical_key(key: &str) -> bool {
-    matches!(key, "delete" | "pageUp" | "pageDown" | "playPause")
-        || remotes().iter().any(|r| r.supports(key))
+    remotes().iter().any(|r| r.supports(key))
 }
 
 fn read_json(path: &Path) -> Result<String, String> {
@@ -146,7 +143,7 @@ impl Settings {
                         && (!remote.supports(key)
                             || key.starts_with("dpad")
                             || key.as_str() == "options"
-                            || config.globals.contains_key(*key))
+                            || config.globals.contains_key(remote.physical_input(key)))
                 })
             {
                 return Err(format!(
@@ -163,6 +160,7 @@ impl Settings {
                 || config.audio_device.contains('\0')
                 || config.remote_mic
                     && (!remote.has_voice() || config.audio_device.trim().is_empty())
+                || !config.voice_toggle && !remote.supports_voice_hold()
                 || config.voice_toggle
                     && (!remote.has_voice() || (config.remote_mic && !remote.supports_mic_toggle()))
             {
@@ -196,6 +194,13 @@ impl Settings {
                 }
             }
             self.validate_bindings(remote, &config.globals)?;
+            if config
+                .globals
+                .keys()
+                .any(|key| remote.physical_input(key) != key)
+            {
+                return Err(format!("{} 的全局按键必须按实体键设置", remote.short_name));
+            }
             if !config.global_slots.is_empty() {
                 let mut assigned = HashSet::new();
                 let invalid = || format!("{} 的全局按键位置与绑定不一致", remote.short_name);
@@ -289,19 +294,26 @@ impl Settings {
         let mut settings: Self =
             serde_json::from_str(json).map_err(|err| format!("无法读取 Windows 配置：{err}"))?;
 
-        // Earlier Windows v1 files contained this model even when unused.
-        const LEGACY: &str = "g10s-pro-bt";
-        let migrated = settings.remotes.remove(LEGACY).is_some();
-        if migrated {
-            for app in &mut settings.apps {
-                app.profiles.remove(LEGACY);
+        // Three-model v1 files need a new G10 configuration, built only
+        // from still-existing macros. Earlier four-model files keep edits.
+        let g10 = remotes().iter().find(|remote| remote.is_g10()).unwrap();
+        let migrated = if let Some(config) = settings.remotes.get_mut(G10_ID) {
+            config.migrate_g10(g10)
+        } else {
+            settings
+                .remotes
+                .insert(g10.id.clone(), RemoteSettings::new(g10, &settings.macros));
+            for app in settings
+                .apps
+                .iter_mut()
+                .filter(|app| is_builtin_app(&app.exe))
+            {
+                app.profiles
+                    .entry(g10.id.clone())
+                    .or_insert_with(|| app.exe.to_ascii_lowercase());
             }
-            if settings.selected_remote == LEGACY {
-                settings.selected_remote = remotes()[0].id.clone();
-                settings.mapping_enabled = false;
-                settings.setup_done = false;
-            }
-        }
+            true
+        };
         settings.validate()?;
         Ok((settings, migrated))
     }

@@ -1,10 +1,11 @@
 //! Resolve a Raw Input handle through its own PnP ancestry. Numeric IDs and
 //! model numbers must describe the same peripheral, even with two remotes paired.
 use super::decode::{Family, Keys, keyboard_identity};
-use rcharness_core::model::Remote;
+use rcharness_core::model::{Remote, remotes};
+use std::collections::BTreeSet;
 use windows::{
     Devices::Bluetooth::{
-        BluetoothLEDevice,
+        BluetoothConnectionStatus, BluetoothLEDevice,
         GenericAttributeProfile::{
             GattCharacteristicUuids, GattCommunicationStatus, GattServiceUuids,
         },
@@ -16,7 +17,7 @@ use windows::{
         System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize},
         UI::Input::*,
     },
-    core::PCWSTR,
+    core::{GUID, PCWSTR, Result as WinResult},
 };
 
 pub(super) enum Collection {
@@ -27,8 +28,83 @@ pub(super) enum Collection {
 
 pub(super) struct Candidate {
     pub collection: Collection,
-    pub check_address: Option<u64>,
+    pub address: Option<u64>,
     pub google_reader: Option<(u64, Vec<u16>)>,
+    pub g10: Option<G10Accessory>,
+}
+
+pub(super) fn handles() -> Option<Vec<HANDLE>> {
+    let size = size_of::<RAWINPUTDEVICELIST>() as u32;
+    // A hotplug can change the list between the two queries.
+    for _ in 0..3 {
+        let mut count = 0;
+        if unsafe { GetRawInputDeviceList(None, &mut count, size) } == u32::MAX {
+            break;
+        }
+        if count == 0 {
+            return Some(Vec::new());
+        }
+        let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
+        let read = unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut count, size) };
+        if read != u32::MAX {
+            return Some(
+                list.into_iter()
+                    .take(read as usize)
+                    .filter(|item| matches!(item.dwType, RIM_TYPEHID | RIM_TYPEKEYBOARD))
+                    .map(|item| item.hDevice)
+                    .collect(),
+            );
+        }
+    }
+    None
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) struct G10Accessory {
+    pub address: u64,
+    pub node: u32,
+}
+
+impl G10Accessory {
+    // Read the Windows Bluetooth accessory percentage from the same BTHLE
+    // node as the verified button collection, even with voice turned off.
+    pub fn battery(self) -> Option<u8> {
+        const BATTERY: DEVPROPKEY = DEVPROPKEY {
+            fmtid: GUID::from_u128(0x104ea319_6ee2_4701_bd47_8ddbf425bbe5),
+            pid: 2,
+        };
+        let mut value = 0u8;
+        let mut size = size_of_val(&value) as u32;
+        let mut kind = DEVPROPTYPE::default();
+        let status = unsafe {
+            CM_Get_DevNode_PropertyW(
+                self.node,
+                &BATTERY,
+                &mut kind,
+                Some(&mut value),
+                &mut size,
+                0,
+            )
+        };
+        if status != CR_SUCCESS || size != 1 || kind != DEVPROP_TYPE_BYTE {
+            return None;
+        }
+        g10_percentage(value)
+    }
+}
+
+// Firmware 0.0.1 can report 114–115. Match the Mac accessory display,
+// reserving the invalid byte 255 for an unknown charge.
+fn g10_percentage(value: u8) -> Option<u8> {
+    (value < u8::MAX).then_some(value.min(100))
+}
+
+fn le_address(instance: &str) -> Option<u64> {
+    let raw = instance.strip_prefix("BTHLE\\DEV_")?.split('\\').next()?;
+    if raw.len() != 12 || !raw.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    u64::from_str_radix(raw, 16).ok().filter(|&n| n != 0)
 }
 
 fn node(path: PCWSTR) -> Option<u32> {
@@ -104,7 +180,7 @@ fn preparsed(handle: HANDLE) -> Option<Vec<u32>> {
     }
 }
 
-pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option<Candidate> {
+pub(super) fn inspect(handle: HANDLE, profiles: &[Remote]) -> Option<(&Remote, Candidate)> {
     let mut info = RID_DEVICE_INFO {
         cbSize: size_of::<RID_DEVICE_INFO>() as u32,
         ..Default::default()
@@ -131,35 +207,33 @@ pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option
         }
     }
     let mut current = node(PCWSTR(path.as_ptr().cast()))?;
-    let collection = if info.dwType == RIM_TYPEKEYBOARD {
-        if family == Family::Google
-            || !keyboard_identity(&property(current, &DEVPKEY_Device_HardwareIds)?, remote)
-        {
-            return None;
-        }
-        Collection::Keyboard
+    let (remote, collection) = if info.dwType == RIM_TYPEKEYBOARD {
+        let ids = property(current, &DEVPKEY_Device_HardwareIds)?;
+        let remote = profiles
+            .iter()
+            .find(|remote| keyboard_identity(&ids, remote))?;
+        (remote, Collection::Keyboard)
     } else {
         // RID_DEVICE_INFO uses a tagged union. This branch only handles RIM_TYPEHID.
         let hid = unsafe { info.Anonymous.hid };
-        if hid.dwVendorId != remote.vendor_id as u32
-            || hid.dwProductId != remote.product_id as u32
-            || !family.classes().contains(&(hid.usUsagePage, hid.usUsage))
-        {
-            return None;
-        }
-        Collection::Hid(preparsed(handle)?)
+        let remote = profiles.iter().find(|remote| {
+            hid.dwVendorId == remote.vendor_id as u32
+                && hid.dwProductId == remote.product_id as u32
+                && Family::for_id(&remote.id).is_some_and(|family| {
+                    family.classes().contains(&(hid.usUsagePage, hid.usUsage))
+                })
+        })?;
+        (remote, Collection::Hid(preparsed(handle)?))
     };
+    let family = Family::for_id(&remote.id)?;
 
     let mut bluetooth = false;
     let mut address = None;
     for _ in 0..8 {
         let id = property(current, &DEVPKEY_Device_InstanceId)?.to_ascii_uppercase();
         bluetooth |= id.starts_with("BTHLE\\") || id.starts_with("BTHLEDEVICE\\");
-        if let Some(suffix) = id.strip_prefix("BTHLE\\DEV_") {
-            let raw = suffix.split('\\').next()?;
-            if raw.len() == 12 {
-                address = u64::from_str_radix(raw, 16).ok();
-            }
+        if id.starts_with("BTHLE\\DEV_") {
+            address = le_address(&id);
             break;
         }
         let mut parent = 0;
@@ -169,13 +243,23 @@ pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option
         current = parent;
     }
 
-    let check_address = if family == Family::Xiaomi {
+    let g10 = match family {
         // Do not fall back to a display name when the two Xiaomi models overlap.
-        Some(address?)
-    } else if family.matches(remote, bluetooth, None) {
-        None
-    } else {
-        return None;
+        Family::Xiaomi if address.is_some() => None,
+        Family::Google if family.matches(remote, bluetooth, None) => None,
+        Family::Xiaomi | Family::Google => return None,
+        Family::G10 => {
+            // Only the LE device itself carries the full product name. Generic
+            // collection names and a VID/PID match cannot distinguish a T1.
+            let name = property(current, &DEVPKEY_Device_FriendlyName)?;
+            if !family.matches(remote, bluetooth, Some(&name)) {
+                return None;
+            }
+            Some(G10Accessory {
+                address: address?,
+                node: current,
+            })
+        }
     };
     // Other batches use direct Consumer usages. Check this interface's
     // descriptor before interpreting any byte as an index.
@@ -194,42 +278,112 @@ pub(super) fn inspect(handle: HANDLE, remote: &Remote, family: Family) -> Option
             let path = unsafe { name.as_wide() };
             (address, path.iter().copied().chain([0]).collect())
         });
-    Some(Candidate {
-        collection,
-        check_address,
-        google_reader,
-    })
+    Some((
+        remote,
+        Candidate {
+            collection,
+            address,
+            google_reader,
+            g10,
+        },
+    ))
 }
 
-/// Called on a short-lived worker, never on the UI or Raw Input message pump.
-pub(super) fn read_model(address: u64) -> windows::core::Result<String> {
+/// Called on a background worker, never on the UI or Raw Input message pump.
+fn with_peripheral<T>(
+    address: u64,
+    read: impl FnOnce(&BluetoothLEDevice) -> WinResult<T>,
+) -> WinResult<T> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED)? };
     let result = (|| {
         let device = BluetoothLEDevice::FromBluetoothAddressAsync(address)?.join()?;
-        let service = device
-            .GetGattServicesForUuidAsync(GattServiceUuids::DeviceInformation()?)?
-            .join()?
-            .Services()?
-            .GetAt(0)?;
-        let characteristic = service
-            .GetCharacteristicsForUuidAsync(GattCharacteristicUuids::ModelNumberString()?)?
-            .join()?
-            .Characteristics()?
-            .GetAt(0)?;
-        let result = characteristic.ReadValueAsync()?.join()?;
-        if result.Status()? != GattCommunicationStatus::Success {
-            return Ok(String::new());
-        }
-        let value = result.Value()?;
-        let reader = DataReader::FromBuffer(&value)?;
-        let mut bytes = vec![0; reader.UnconsumedBufferLength()?.min(128) as usize];
-        reader.ReadBytes(&mut bytes)?;
-        Ok(String::from_utf8_lossy(&bytes)
-            .trim_matches(|c: char| c.is_whitespace() || c.is_control())
-            .to_owned())
+        read(&device)
     })();
     unsafe { RoUninitialize() };
     result
+}
+
+pub(super) fn read_model(address: u64) -> WinResult<String> {
+    with_peripheral(address, model_number)
+}
+
+fn model_number(device: &BluetoothLEDevice) -> WinResult<String> {
+    let service = device
+        .GetGattServicesForUuidAsync(GattServiceUuids::DeviceInformation()?)?
+        .join()?
+        .Services()?
+        .GetAt(0)?;
+    let characteristic = service
+        .GetCharacteristicsForUuidAsync(GattCharacteristicUuids::ModelNumberString()?)?
+        .join()?
+        .Characteristics()?
+        .GetAt(0)?;
+    let result = characteristic.ReadValueAsync()?.join()?;
+    if result.Status()? != GattCommunicationStatus::Success {
+        return Ok(String::new());
+    }
+    let value = result.Value()?;
+    let reader = DataReader::FromBuffer(&value)?;
+    let mut bytes = vec![0; reader.UnconsumedBufferLength()?.min(128) as usize];
+    reader.ReadBytes(&mut bytes)?;
+    Ok(String::from_utf8_lossy(&bytes)
+        .trim_matches(|c: char| c.is_whitespace() || c.is_control())
+        .to_owned())
+}
+
+pub(super) fn connected_remotes() -> BTreeSet<String> {
+    let candidates = handles()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|handle| {
+            let (remote, candidate) = inspect(handle, remotes())?;
+            Some((remote, candidate.address?))
+        });
+    connected_ids(candidates, |family, address| {
+        with_peripheral(address, |device| {
+            if device.ConnectionStatus()? != BluetoothConnectionStatus::Connected {
+                return Ok(None);
+            }
+            let id = match family {
+                Family::Xiaomi => model_number(device)?,
+                Family::G10 | Family::Google => device.Name()?.to_string_lossy(),
+            };
+            Ok((device.ConnectionStatus()? == BluetoothConnectionStatus::Connected).then_some(id))
+        })
+        .ok()
+        .flatten()
+    })
+}
+
+fn connected_ids(
+    candidates: impl IntoIterator<Item = (&'static Remote, u64)>,
+    mut live_identity: impl FnMut(Family, u64) -> Option<String>,
+) -> BTreeSet<String> {
+    let mut connected = BTreeSet::new();
+    let mut checked = BTreeSet::new();
+    for (remote, address) in candidates {
+        // Several collections can belong to one physical remote.
+        if !checked.insert(address) {
+            continue;
+        }
+        let Some(family) = Family::for_id(&remote.id) else {
+            continue;
+        };
+        let Some(id) = live_identity(family, address) else {
+            continue;
+        };
+        // Both Xiaomi profiles can pass the same hardware ID check. Only
+        // mark the exact model reported by this BLE address.
+        for candidate in remotes() {
+            if candidate.vendor_id == remote.vendor_id
+                && candidate.product_id == remote.product_id
+                && family.matches(candidate, true, Some(&id))
+            {
+                connected.insert(candidate.id.clone());
+            }
+        }
+    }
+    connected
 }
 
 fn indexed_buttons(data: &[u32]) -> bool {
@@ -302,5 +456,73 @@ fn decode_hid(data: &[u32], family: Family, report: &[u8]) -> Option<Keys> {
             .iter()
             .map(|entry| (entry.UsagePage, entry.Usage));
         Some(family.report(pressed, hat))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snapshot_requires_live_identity_and_groups_collections_by_address() {
+        let xiaomi = remotes().iter().find(|r| r.id == "xiaomi-rc001").unwrap();
+        let pro = remotes()
+            .iter()
+            .find(|r| r.id == "xiaomi-rc003-ms")
+            .unwrap();
+        let google = remotes().iter().find(|r| r.id == "google-g9n9n").unwrap();
+        let g10 = remotes().iter().find(|r| r.is_g10()).unwrap();
+        let mut checked = Vec::new();
+        let ids = connected_ids(
+            [(xiaomi, 1), (xiaomi, 1), (google, 2), (g10, 3), (xiaomi, 4)],
+            |_, address| {
+                checked.push(address);
+                match address {
+                    1 => Some(pro.model.clone()),
+                    2 => None, // Paired, no live LE connection.
+                    3 => Some("T1-Remote".into()),
+                    _ => Some(String::new()),
+                }
+            },
+        );
+        assert_eq!(checked, [1, 2, 3, 4]);
+        assert_eq!(ids, BTreeSet::from([pro.id.clone()]));
+        let ids = connected_ids([(google, 2), (g10, 3)], |_, addr| {
+            Some(
+                if addr == 2 {
+                    "Chromecast Remote"
+                } else {
+                    "G10_REMOTE"
+                }
+                .into(),
+            )
+        });
+        assert_eq!(ids, BTreeSet::from([google.id.clone(), g10.id.clone()]));
+    }
+
+    #[test]
+    fn only_ble_device_ancestors_with_known_addresses_are_used() {
+        assert_eq!(
+            le_address(r"BTHLE\DEV_102030A0B0C0\1"),
+            Some(0x102030a0b0c0)
+        );
+        for id in [
+            r"BTHENUM\DEV_102030A0B0C0\1",
+            r"BTHLEDEVICE\DEV_102030A0B0C0\1",
+            r"USB\DEV_102030A0B0C0\1",
+            r"BTHLE\DEV_000000000000\1",
+            r"BTHLE\DEV_102030A0B0C00\1",
+            r"BTHLE\DEV_102030A0B0CZ\1",
+        ] {
+            assert_eq!(le_address(id), None);
+        }
+    }
+
+    #[test]
+    fn g10_firmware_overreports_are_clamped_but_invalid_charge_stays_unknown() {
+        for level in [0, 47, 100, 114, 115, 254] {
+            assert_eq!(g10_percentage(level), Some(level.min(100)));
+        }
+        assert_eq!(g10_percentage(255), None);
     }
 }

@@ -36,7 +36,7 @@ fn audio_error(error: Error) -> String {
     }
 }
 
-fn open_client(id: &str) -> WinResult<IAudioClient> {
+fn open_client(id: &str, buffer_ms: i64) -> WinResult<IAudioClient> {
     // One frame is one signed 16-bit sample on both sides. The shared audio
     // engine handles channel mapping and sample-rate conversion for the cable.
     let format = WAVEFORMATEX {
@@ -56,7 +56,7 @@ fn open_client(id: &str) -> WinResult<IAudioClient> {
         client.Initialize(
             AUDCLNT_SHAREMODE_SHARED,
             AUDCLNT_STREAMFLAGS_AUTOCONVERTPCM | AUDCLNT_STREAMFLAGS_SRC_DEFAULT_QUALITY,
-            800_000, // 80 ms in 100 ns units, refilled at least every GATT tick.
+            buffer_ms * 10_000, // WASAPI uses 100 ns units.
             0,
             &format,
             None,
@@ -72,21 +72,51 @@ pub struct Output {
     capacity: usize,
     pending: VecDeque<i16>,
     started: bool,
+    buffered_speech: bool,
     timing: Timing,
     // Keep a cancelled test and a new voice session from sharing the line.
     // Drop the lease last, after both WASAPI interfaces have been released.
     _lease: MutexGuard<'static, ()>,
 }
 
-#[derive(Default)]
+/// Prepare G10 playback without reserving the line against the user's audio
+/// test or starting a stream while idle.
+pub struct WarmOutput(IAudioClient);
+
+impl WarmOutput {
+    pub fn prepare(key: &str) -> Result<Self, String> {
+        open_client(&endpoints::render_id(key)?, 320)
+            .map(Self)
+            .map_err(audio_error)
+    }
+
+    pub fn activate(&self) -> Result<Output, String> {
+        let mut output = Output::with_client(self.0.clone())?;
+        output.timing.tail = Duration::from_millis(50);
+        output.buffered_speech = true;
+        Ok(output)
+    }
+}
+
 struct Timing {
     padding: usize,
     progress: Option<Instant>,
+    tail: Duration,
+}
+
+impl Default for Timing {
+    fn default() -> Self {
+        Self {
+            padding: 0,
+            progress: None,
+            tail: Duration::from_millis(100),
+        }
+    }
 }
 
 impl Timing {
     /// Padding is measured before the next refill. Keep the key held for a
-    /// final 100 ms after Windows consumed the last frame, allowing the cable
+    /// final 100 ms (50 ms on G10) after Windows consumes the last frame, allowing the cable
     /// and IME to pull that frame. Brief BLE gaps do not restart the stream.
     fn drained(&mut self, now: Instant, padding: usize, refill: usize) -> Result<bool, String> {
         if padding < self.padding || (self.padding == 0 && refill > 0) {
@@ -97,7 +127,7 @@ impl Timing {
         if self.padding > 0 && idle >= Duration::from_millis(750) {
             return Err("音频设备没有继续播放，请检查接收设备".into());
         }
-        Ok(self.padding == 0 && idle >= Duration::from_millis(100))
+        Ok(self.padding == 0 && idle >= self.tail)
     }
 }
 
@@ -107,6 +137,10 @@ impl Output {
     }
 
     fn from_id(id: &str) -> Result<Self, String> {
+        Self::with_client(open_client(id, 80).map_err(audio_error)?)
+    }
+
+    fn with_client(client: IAudioClient) -> Result<Self, String> {
         // The UI signals cancellation before opening the voice stream. Give
         // the test a few poll cycles to stop, without blocking BLE indefinitely.
         let deadline = Instant::now() + Duration::from_millis(80);
@@ -120,7 +154,6 @@ impl Output {
                 Err(_) => std::thread::sleep(TICK),
             }
         };
-        let client = open_client(id).map_err(audio_error)?;
         let capacity = unsafe { client.GetBufferSize() }.map_err(audio_error)? as usize;
         if capacity == 0 {
             return Err("音频设备缓冲区不可用".into());
@@ -131,13 +164,21 @@ impl Output {
             capacity,
             pending: VecDeque::with_capacity(MAX_SAMPLES),
             started: false,
+            buffered_speech: false,
             timing: Timing::default(),
             _lease: lease,
         })
     }
 
     pub fn play(&mut self, pcm: Vec<i16>) -> Result<(), String> {
-        self.pump(pcm, MAX_SAMPLES).map(|_| ())
+        // A G10 can already have 350 ms of audio plus the packets received
+        // before UI authorization. Match the Mac catch-up queue (one second).
+        let limit = if self.buffered_speech {
+            RATE
+        } else {
+            MAX_SAMPLES
+        };
+        self.pump(pcm, limit).map(|_| ())
     }
 
     pub fn is_drained(&mut self) -> Result<bool, String> {
@@ -156,7 +197,7 @@ impl Output {
             return Err("音频设备报告的缓冲区长度无效".into());
         }
         if !pcm.is_empty() {
-            if !self.started {
+            if !self.started && !self.buffered_speech {
                 // Give the next BLE notification time to arrive even when
                 // the first packet contains only a few milliseconds of PCM.
                 self.pending.resize(PREROLL.saturating_sub(pcm.len()), 0);
@@ -205,7 +246,10 @@ impl Output {
             }
             self.started = false;
         }
-        self.timing = Timing::default();
+        self.timing = Timing {
+            tail: self.timing.tail,
+            ..Timing::default()
+        };
         Ok(())
     }
 }
@@ -213,7 +257,7 @@ impl Output {
 impl Drop for Output {
     fn drop(&mut self) {
         if self.started {
-            let _ = unsafe { self.client.Stop() };
+            let _ = self.flush();
         }
     }
 }
@@ -274,6 +318,20 @@ pub fn test_tone(key: &str, cancel: &AtomicBool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn g10_grace_starts_when_the_last_frame_is_consumed() {
+        let mut timing = Timing {
+            tail: Duration::from_millis(50),
+            ..Timing::default()
+        };
+        let origin = Instant::now();
+        let at = |ms| origin + Duration::from_millis(ms);
+        assert!(!timing.drained(at(0), 0, 5120).unwrap());
+        assert!(!timing.drained(at(320), 0, 0).unwrap());
+        assert!(!timing.drained(at(369), 0, 0).unwrap());
+        assert!(timing.drained(at(370), 0, 0).unwrap());
+    }
 
     #[test]
     fn last_refill_and_late_packet_extend_the_tail() {

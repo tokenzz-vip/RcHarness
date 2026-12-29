@@ -11,6 +11,35 @@ fn ready(remote_mic: bool) -> Readiness {
     }
 }
 
+#[test]
+fn a_requested_microphone_checks_voice_before_an_explicit_receiver_selection() {
+    let mut flow = Setup::resume("access");
+    flow.awaiting_receiver = true;
+    let mut live = Readiness {
+        voice_ready: false,
+        output_ready: false,
+        ..ready(true)
+    };
+    flow.advance(live);
+    flow.observe_key("buttonA", true, live);
+    assert!(!flow.can_continue(live));
+    live.voice_ready = true;
+    flow.advance(live);
+    assert_eq!(flow.step, Step::Audio);
+    assert!(!flow.can_continue(live));
+    // An endpoint coming online cannot opt the user in.
+    live.output_ready = true;
+    assert!(!flow.can_continue(live));
+    flow.awaiting_receiver = false;
+    flow.advance(live);
+    assert_eq!(flow.step, Step::Shortcut);
+    flow.configured = true;
+    flow.advance(live);
+    assert!(flow.observe_key("options", true, live));
+    flow.input_lost();
+    assert!(!flow.observe_key("options", true, live));
+}
+
 fn completed_trial(live: Readiness) -> Setup {
     let mut flow = Setup::resume("remote");
     flow.observe_key("buttonA", true, live);

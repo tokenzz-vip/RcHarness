@@ -91,16 +91,20 @@ pub(super) fn connection_dot(connected: bool) -> Div {
 fn remote_menu_item(
     remote: &'static Remote,
     current: bool,
+    snapshot: Entity<Option<std::collections::BTreeSet<String>>>,
     owner: gpui_kit::WeakEntity<Dashboard>,
 ) -> PopupMenuItem {
     let view = owner.clone();
     PopupMenuItem::element(move |_, cx| {
-        // Windows verifies input only for the selected model. The menu can
-        // remain open while the listener connects or disconnects.
-        let connected = current
-            && view
-                .read_with(cx, |this, _| this.runtime.connected)
-                .unwrap_or(false);
+        let connected = snapshot.read(cx).as_ref().map_or_else(
+            || {
+                current
+                    && view
+                        .read_with(cx, |this, _| this.runtime.connected)
+                        .unwrap_or(false)
+            },
+            |ids| ids.contains(&remote.id),
+        );
         let status = if connected {
             "按键已连接"
         } else {
@@ -333,7 +337,7 @@ impl Dashboard {
                 .child(div().flex().flex_col().gap(px(3.)).line_height(px(15.)).child(label)
                     .child(row().text_size(px(CAPTION_SIZE)).font_weight(FontWeight::MEDIUM).gap(px(6.)).child(dot)
                         .child(div().text_color(status).child(if connected{"已连接"}else{"未连接"}))
-                        .when_some(self.runtime.battery,|d,v|d.child(caption(format!("{v}%"),cx)))))
+                        .when_some(self.runtime.battery.filter(|_| connected),|d,v|d.child(caption(format!("{v}%"),cx)))))
                 .child(div().ml(px(8.)).child(arrow))
         } else {
             row()
@@ -364,12 +368,37 @@ impl Dashboard {
                         panel_bg(cx)
                     }),
             )
-            .dropdown_menu(move |mut menu, _, _| {
+            .dropdown_menu(move |mut menu, _, cx| {
+                // A menu owns its snapshot. No continuous device probes in the
+                // background, and no change of Raw Input listener on preview.
+                let snapshot = cx.new(|_| None);
+                let state = snapshot.clone();
+                cx.spawn(async move |menu, cx| {
+                    while menu.upgrade().is_some() {
+                        let ids = cx
+                            .background_spawn(async { platform::input::connected_remotes() })
+                            .await;
+                        if menu
+                            .update(cx, |_, cx| {
+                                if state.read(cx).as_ref() != Some(&ids) {
+                                    state.update(cx, |state, _| *state = Some(ids));
+                                    cx.notify();
+                                }
+                            })
+                            .is_err()
+                        {
+                            break;
+                        }
+                        cx.background_executor().timer(Duration::from_secs(2)).await;
+                    }
+                })
+                .detach();
                 menu = menu.min_w(px(192.));
                 for remote in remotes() {
                     menu = menu.item(remote_menu_item(
                         remote,
                         selected.id == remote.id,
+                        snapshot.clone(),
                         owner.clone(),
                     ));
                 }
@@ -578,6 +607,9 @@ impl Render for Dashboard {
             .text_color(cx.theme().foreground)
             .text_size(px(13.))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
+                if this.voice_picker_open(cx) {
+                    return;
+                }
                 if this.tools.picking() {
                     this.picker_key(event, w, cx);
                 } else if this.tools.recording().is_some() {

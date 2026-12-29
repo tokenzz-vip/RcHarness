@@ -32,6 +32,9 @@ pub struct Setup {
     pub tested: std::collections::BTreeSet<&'static str>,
     pub configured: bool,
     pub confirmed: bool,
+    /// The user requested remote audio before choosing the receiving endpoint.
+    /// A connection check alone never authorizes playback or a trial.
+    pub awaiting_receiver: bool,
     started: bool,
     audio: bool,
     ended: bool,
@@ -139,7 +142,9 @@ impl Setup {
     }
 
     fn hardware_ready(&self, live: Readiness) -> bool {
-        self.remote_ready(live) && (!live.needs_audio || live.output_ready)
+        self.remote_ready(live)
+            && !self.awaiting_receiver
+            && (!live.needs_audio || live.output_ready)
     }
 
     pub fn can_continue(&self, live: Readiness) -> bool {

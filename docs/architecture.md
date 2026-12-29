@@ -28,6 +28,8 @@
 
 [输入适配器](../apps/windows/crates/platform/src/input)只读取已确认来源的按键报告，按设备和报告去重。断连时取消失去来源的按键。自动化测试通过虚拟时钟回放输入，在发送给系统前比对动作。实体遥控器的映射仍可在后台运行。
 
+G10S PRO BT 通过蓝牙直连。[按键适配器](../apps/windows/crates/platform/src/input/device.rs)核对低功耗蓝牙来源、共享目录的硬件编号和完整设备名，单独读取配件电量。关闭遥控器麦克风时，语音键只使用 HID 的 AC Search 信号。开启后，[语音适配器](../apps/windows/crates/platform/src/voice/gatt/g10.rs)核对唯一的已连接设备、按键接口的蓝牙地址和 PnP 身份。向导可先检查蓝牙连接，只有用户选定接收设备后才能试用。开麦时等待上次关闭完成并核对输出端，再触发听写。[开头的音频](../apps/windows/crates/platform/src/voice/receiver.rs)保留到检测到配对录音端由空闲转为微信输入法单独录音，或触发后满 350 毫秒。
+
 部分 Chromecast 声明 3 字节输入报告，实际读回的是报告 ID 和 8 字节数据。Windows 端先用设备自身的 HID 描述符确认 OK 和方向上键的索引，再按[遥控搭子的 G9N9N 报告格式](https://github.com/zfdang/remote-buddy-windows/blob/v26-12-27.598/docs/g9n9n-buttons.md)解析带 ID 1 的 1、2 或 8 字节载荷。三个长度共用同一按键状态。8 字节载荷只接受单索引加七个零。无效索引和未写满的报告不能触发松手动作。
 
 [兼容读取](../apps/windows/crates/platform/src/input/google.rs)在收到同一蓝牙地址的 ATVV `00 02` 通知时查询已核验的 HID 接口。通知本身无法区分按键。按住时复查松手状态，失去响应时取消。收到同一报告 ID 的原生按下后，该连接改用 Raw Input。若 Windows 未投递按键报告且补读一直为空，客户端无法恢复键位。

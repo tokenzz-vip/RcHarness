@@ -20,25 +20,33 @@ impl GlobalSlot {
     }
 }
 
-impl Settings {
-    /// Legacy settings only have the keyed map. Keep any standard keys in
-    /// their original slots and fill gaps with other assigned keys. Reading
-    /// never adds a binding or writes a migration back to the user's file.
-    pub fn global_inputs(&self) -> Vec<Option<&str>> {
-        let r = self.current();
-        if !r.global_slots.is_empty() {
-            return r.global_slots.iter().map(GlobalSlot::key).collect();
-        }
-        let third = if self.remote().supports("inputSource") {
-            "inputSource"
+impl Remote {
+    pub(super) fn default_global_keys(&self) -> [&'static str; REQUIRED_GLOBAL_SLOTS] {
+        if self.is_g10() {
+            ["power", "buttonB", "menu"]
+        } else if self.supports("inputSource") {
+            ["power", "home", "inputSource"]
         } else {
-            "buttonY"
-        };
-        let defaults = ["power", "home", third];
+            ["power", "home", "buttonY"]
+        }
+    }
+}
+
+impl RemoteSettings {
+    /// Legacy files only have the keyed map. Keep any standard keys in
+    /// their original slots and fill gaps with other assigned keys.
+    fn global_inputs(&self, defaults: [&'static str; REQUIRED_GLOBAL_SLOTS]) -> Vec<Option<&str>> {
+        if !self.global_slots.is_empty() {
+            return self.global_slots.iter().map(GlobalSlot::key).collect();
+        }
         let mut slots = defaults
-            .map(|key| r.globals.contains_key(key).then_some(key))
+            .map(|key| self.globals.contains_key(key).then_some(key))
             .to_vec();
-        for key in r.globals.keys().filter(|k| !defaults.contains(&k.as_str())) {
+        for key in self
+            .globals
+            .keys()
+            .filter(|k| !defaults.contains(&k.as_str()))
+        {
             if let Some(slot) = slots.iter_mut().find(|s| s.is_none()) {
                 *slot = Some(key.as_str());
             } else {
@@ -53,18 +61,98 @@ impl Settings {
         slots
     }
 
-    fn ensure_global_slots(&mut self) {
-        if self.current().global_slots.is_empty() {
-            let slots = self
-                .global_inputs()
+    fn ensure_global_slots(&mut self, defaults: [&'static str; REQUIRED_GLOBAL_SLOTS]) {
+        if self.global_slots.is_empty() {
+            self.global_slots = self
+                .global_inputs(defaults)
                 .into_iter()
                 .map(|key| match key {
                     Some(key) => GlobalSlot::Key(key.into()),
                     None => GlobalSlot::Vacant(Binding::default()),
                 })
                 .collect();
-            self.current_mut().global_slots = slots;
         }
+    }
+
+    /// Windows v1 originally kept the firmware Home report as a standalone
+    /// global key. Match the Mac migration once, even on an inactive remote.
+    pub(crate) fn migrate_g10(&mut self, remote: &Remote) -> bool {
+        let changed = !self.voice_toggle || self.globals.contains_key("home");
+        self.set_voice_toggle(true);
+        if self.globals.contains_key("home") {
+            self.migrate_g10_home();
+        }
+        // A legacy global Back could coexist with Home as a mouse button.
+        // Normalize these assignments even when Home itself wasn't global.
+        self.clear_mouse_conflicts(remote) || changed
+    }
+
+    fn migrate_g10_home(&mut self) {
+        let inferred = self.global_slots.is_empty();
+        self.ensure_global_slots(["power", "home", "playPause"]);
+        let Some(index) = self
+            .global_slots
+            .iter()
+            .position(|s| s.key() == Some("home"))
+        else {
+            return; // Validation rejects an inconsistent slot table.
+        };
+        let mut home = self.globals.remove("home").unwrap();
+        if let Some(back) = self.globals.get_mut("buttonB") {
+            back.long = home.single.clone();
+        } else {
+            for profile in &mut self.profiles {
+                let existing = profile.bindings.get("home");
+                if existing.is_none_or(|b| b.single == Action::ShowDesktop) {
+                    profile.bindings.entry("home".into()).or_default().single = home.single.clone();
+                }
+            }
+        }
+        if home.double == Action::Disabled && home.long == Action::Disabled {
+            home.long = home.single;
+            home.single = Action::Shortcut("Esc".into());
+        }
+        if inferred && index == 0 {
+            // The keyed map had no explicit empty slots. Insert Power
+            // before padding the optional rows, as in the Mac migration.
+            self.global_slots.retain(|slot| slot.key().is_some());
+        }
+        self.global_slots[index] = GlobalSlot::Vacant(home);
+        if index == 0 {
+            if let Some(power) = self
+                .global_slots
+                .iter()
+                .position(|s| s.key() == Some("power"))
+            {
+                self.global_slots.swap(0, power);
+            } else {
+                self.global_slots.insert(0, GlobalSlot::Key("power".into()));
+                self.globals.insert(
+                    "power".into(),
+                    Binding {
+                        single: Action::Switcher,
+                        long: Action::StopMapping,
+                        ..Binding::default()
+                    },
+                );
+            }
+        }
+        while self.global_slots.len() < REQUIRED_GLOBAL_SLOTS {
+            self.global_slots
+                .push(GlobalSlot::Vacant(Binding::default()));
+        }
+    }
+}
+
+impl Settings {
+    pub fn global_inputs(&self) -> Vec<Option<&str>> {
+        self.current()
+            .global_inputs(self.remote().default_global_keys())
+    }
+
+    fn ensure_global_slots(&mut self) {
+        let defaults = self.remote().default_global_keys();
+        self.current_mut().ensure_global_slots(defaults);
     }
 
     pub fn set_global_input(&mut self, index: usize, key: Option<&str>) -> bool {
@@ -78,12 +166,14 @@ impl Settings {
             || key.is_some_and(|name| {
                 name == "options"
                     || !self.remote().supports(name)
+                    || self.remote().physical_input(name) != name
                     || self.current().globals.contains_key(name)
             })
         {
             return false;
         }
         self.ensure_global_slots();
+        let remote = self.remote();
         let current = self.current_mut();
         let slot = &mut current.global_slots[index];
         let binding = match slot {
@@ -102,7 +192,7 @@ impl Settings {
             }
             None => GlobalSlot::Vacant(binding),
         };
-        current.clear_mouse_conflicts();
+        current.clear_mouse_conflicts(remote);
         true
     }
 
@@ -141,15 +231,11 @@ mod tests {
                 selected_remote: remote.id.clone(),
                 ..Settings::default()
             };
-            s.current_mut().globals.remove("home");
+            let [_, second, third] = remote.default_global_keys();
+            s.current_mut().globals.remove(second);
             let json = s.to_json().unwrap();
             assert!(!json.contains("global_slots"));
             let mut s = Settings::from_json(&json).unwrap();
-            let third = if remote.supports("inputSource") {
-                "inputSource"
-            } else {
-                "buttonY"
-            };
             assert_eq!(s.global_inputs(), [Some("power"), None, Some(third)]);
             assert!(s.move_global("power", "buttonB"));
             assert_eq!(s.global_inputs(), [Some("buttonB"), None, Some(third)]);

@@ -11,12 +11,31 @@ mod google;
 #[cfg(windows)]
 mod raw;
 #[cfg(windows)]
-pub(crate) use google::Readers;
+#[derive(Clone, Default)]
+pub(crate) struct Readers {
+    google: google::Readers,
+    g10: std::sync::Arc<std::sync::atomic::AtomicU64>,
+}
+
+#[cfg(windows)]
+impl Readers {
+    pub(crate) fn wake(&self, address: u64) {
+        self.google.wake(address);
+    }
+
+    // A single LE address can own multiple HID collections. Zero also
+    // invalidates a voice worker on removal or a second remote's arrival.
+    pub(crate) fn g10_address(&self) -> Option<u64> {
+        let address = self.g10.load(std::sync::atomic::Ordering::Acquire);
+        (address != 0).then_some(address)
+    }
+}
 
 #[derive(Debug)]
 pub enum Event {
     Connected,
     Disconnected,
+    Battery(Option<u8>),
     Button {
         key: &'static str,
         input: Input,
@@ -32,6 +51,15 @@ pub struct Monitor {
     pub(crate) readers: Readers,
     #[cfg(windows)]
     _worker: raw::Worker,
+}
+
+/// Take a read-only snapshot on a background thread. Do not register another
+/// input window or infer a button connection from the paired-device list.
+pub fn connected_remotes() -> std::collections::BTreeSet<String> {
+    #[cfg(windows)]
+    return device::connected_remotes();
+    #[cfg(not(windows))]
+    Default::default()
 }
 
 #[cfg(windows)]

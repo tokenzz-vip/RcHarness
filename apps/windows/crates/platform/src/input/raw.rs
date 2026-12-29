@@ -1,16 +1,17 @@
 //! Dedicated message-only window. Unrecognised devices stop at RID_HEADER.
 //! No hooks, character translation, keyboard logging, or native key suppression.
 use super::{
-    Event,
+    Event, Readers,
     decode::{Buttons, Family},
-    device::{self, Collection},
-    google::{Readers, SAMPLE_READY, STALE},
+    device::{self, Collection, G10Accessory},
+    google::{SAMPLE_READY, STALE},
 };
 use rcharness_core::{gestures::Input, model::Remote};
 use std::{
     collections::HashMap,
     sync::{
         Mutex,
+        atomic::Ordering,
         mpsc::{self, Receiver, Sender},
     },
     thread::{self, JoinHandle},
@@ -167,6 +168,8 @@ struct Listener {
     send: Sender<Event>,
     active: HashMap<usize, Collection>,
     readers: Readers,
+    accessories: HashMap<usize, G10Accessory>,
+    battery: Option<u8>,
     sampled: HashMap<usize, Instant>,
     pending: HashMap<usize, (u64, u64, Collection)>,
     buttons: Buttons,
@@ -184,6 +187,8 @@ impl Listener {
             send,
             active: HashMap::new(),
             readers,
+            accessories: HashMap::new(),
+            battery: None,
             sampled: HashMap::new(),
             pending: HashMap::new(),
             buttons: Buttons::default(),
@@ -195,6 +200,11 @@ impl Listener {
 
     fn run(&mut self, hwnd: HWND, thread_id: u32) {
         self.discover(thread_id);
+        if self.family == Family::G10 {
+            // Windows can publish the battery property after HID arrives.
+            // This reads local PnP metadata only, never a voice service.
+            unsafe { SetTimer(Some(hwnd), 1, 30_000, None) };
+        }
         let mut msg = MSG::default();
         loop {
             match unsafe { GetMessageW(&mut msg, None, 0, 0) }.0 {
@@ -219,6 +229,9 @@ impl Listener {
                 }
                 MODEL_READY => self.confirm_models(),
                 SAMPLE_READY => self.sample(hwnd, msg.wParam.0),
+                WM_TIMER if msg.hwnd == hwnd && self.family == Family::G10 => {
+                    self.refresh_g10(G10Accessory::battery);
+                }
                 WM_TIMER if msg.hwnd == hwnd => self.watchdog(hwnd, msg.wParam.0),
                 _ => {}
             }
@@ -231,31 +244,15 @@ impl Listener {
     }
 
     fn discover(&mut self, thread_id: u32) {
-        let size = size_of::<RAWINPUTDEVICELIST>() as u32;
-        // A hotplug can change the list between the two queries.
-        for _ in 0..3 {
-            let mut count = 0;
-            if unsafe { GetRawInputDeviceList(None, &mut count, size) } == u32::MAX {
-                break;
-            }
-            if count == 0 {
-                return;
-            }
-            let mut list = vec![RAWINPUTDEVICELIST::default(); count as usize];
-            let read = unsafe { GetRawInputDeviceList(Some(list.as_mut_ptr()), &mut count, size) };
-            if read == u32::MAX {
-                continue;
-            }
-            for item in list.into_iter().take(read as usize) {
-                if matches!(item.dwType, RIM_TYPEHID | RIM_TYPEKEYBOARD) {
-                    self.arrive(item.hDevice, thread_id);
-                }
-            }
+        let Some(handles) = device::handles() else {
+            let _ = self
+                .send
+                .send(Event::Error("无法枚举遥控器输入设备".into()));
             return;
+        };
+        for handle in handles {
+            self.arrive(handle, thread_id);
         }
-        let _ = self
-            .send
-            .send(Event::Error("无法枚举遥控器输入设备".into()));
     }
 
     fn arrive(&mut self, handle: HANDLE, thread_id: u32) {
@@ -263,13 +260,18 @@ impl Listener {
         if self.active.contains_key(&id) || self.pending.contains_key(&id) {
             return;
         }
-        let Some(candidate) = device::inspect(handle, self.remote, self.family) else {
+        let Some((_, candidate)) = device::inspect(handle, std::slice::from_ref(self.remote))
+        else {
             return;
         };
-        let Some(address) = candidate.check_address else {
+        let Some(address) = candidate.address.filter(|_| self.family == Family::Xiaomi) else {
             if let Some((address, path)) = candidate.google_reader {
                 self.readers
+                    .google
                     .attach(id, thread_id, self.remote, address, path);
+            }
+            if let Some(accessory) = candidate.g10 {
+                self.accessories.insert(id, accessory);
             }
             self.activate(id, candidate.collection);
             return;
@@ -338,11 +340,34 @@ impl Listener {
             let _ = self.send.send(Event::Connected);
         }
         self.active.insert(id, collection);
+        if self.family == Family::G10 {
+            self.refresh_g10(G10Accessory::battery);
+        }
+    }
+
+    fn refresh_g10(&mut self, read: impl FnOnce(G10Accessory) -> Option<u8>) {
+        // The keyboard, consumer and system-control interfaces on one G10
+        // are a single source. Never pick a battery or microphone at random.
+        let mut devices = self.accessories.values().copied();
+        let unique = devices
+            .next()
+            .filter(|first| devices.all(|other| other == *first));
+        self.readers
+            .g10
+            .store(unique.map_or(0, |d| d.address), Ordering::Release);
+        let battery = unique.and_then(read);
+        if self.battery != battery {
+            self.battery = battery;
+            let _ = self.send.send(Event::Battery(battery));
+        }
     }
 
     fn remove(&mut self, id: usize) {
         self.pending.remove(&id);
-        self.readers.remove(id);
+        self.readers.google.remove(id);
+        if self.accessories.remove(&id).is_some() {
+            self.refresh_g10(G10Accessory::battery);
+        }
         self.sampled.remove(&id);
         if self.active.remove(&id).is_none() {
             return;
@@ -378,7 +403,7 @@ impl Listener {
     }
 
     fn sample(&mut self, hwnd: HWND, id: usize) {
-        let Some(report) = self.readers.take(id) else {
+        let Some(report) = self.readers.google.take(id) else {
             return;
         };
         let Some(collection) = self.active.get(&id) else {
@@ -488,7 +513,7 @@ impl Listener {
                 && report[0] == 1
                 && !decoded.keys.is_empty()
             {
-                self.readers.remove(id);
+                self.readers.google.remove(id);
                 self.sampled.remove(&id);
             }
             let changes = if decoded.partial {
@@ -515,6 +540,7 @@ mod tests {
             model::Settings,
         };
         let remote = remotes().iter().find(|r| r.id == "google-g9n9n").unwrap();
+        assert!(super::super::connected_remotes().contains(&remote.id));
         let (send, events) = mpsc::channel();
         let mut listener = Listener::new(remote, Family::Google, send, Readers::default());
         // Enumerate descriptors only. Do not register for input or execute any effects.
@@ -597,6 +623,44 @@ mod tests {
         };
         assert!(engine.handle(&mut settings, 1000, key, up).is_empty());
         assert!(engine.advance(&mut settings, 1500).is_empty());
+    }
+
+    #[test]
+    fn g10_battery_and_voice_require_one_physical_remote_not_one_interface() {
+        let remote = remotes().iter().find(|r| r.is_g10()).unwrap();
+        let (send, events) = mpsc::channel();
+        let readers = Readers::default();
+        let mut listener = Listener::new(remote, Family::G10, send, readers.clone());
+        let first = G10Accessory {
+            address: 10,
+            node: 1,
+        };
+        let other = G10Accessory {
+            address: 20,
+            node: 2,
+        };
+        listener.accessories.insert(1, first);
+        listener.accessories.insert(2, first);
+        listener.refresh_g10(|_| None);
+        assert_eq!(readers.g10_address(), Some(10));
+        assert!(events.try_recv().is_err());
+        listener.refresh_g10(|source| {
+            assert_eq!(source, first);
+            Some(97)
+        });
+        assert!(matches!(events.try_recv(), Ok(Event::Battery(Some(97)))));
+        listener.accessories.insert(3, other);
+        listener.refresh_g10(|_| panic!("ambiguous battery source"));
+        assert_eq!(readers.g10_address(), None);
+        assert!(matches!(events.try_recv(), Ok(Event::Battery(None))));
+        listener.accessories.remove(&3);
+        listener.accessories.remove(&1);
+        listener.refresh_g10(|_| Some(90));
+        assert_eq!(readers.g10_address(), Some(10));
+        assert!(matches!(events.try_recv(), Ok(Event::Battery(Some(90)))));
+        listener.remove(2);
+        assert_eq!(readers.g10_address(), None);
+        assert!(matches!(events.try_recv(), Ok(Event::Battery(None))));
     }
 
     #[test]

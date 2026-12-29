@@ -21,7 +21,7 @@ struct Capture {
 
 impl Capture {
     fn start(id: &str) -> WinResult<Self> {
-        let client = open_client(id)?;
+        let client = open_client(id, 80)?;
         unsafe {
             let packets = client.GetService()?;
             client.Start()?;

@@ -14,6 +14,7 @@ pub(super) enum Source {
 pub(super) struct VoiceKey {
     owner: Option<Source>,
     last_release: Option<(Source, Instant)>,
+    last_g10_tap: Option<(Source, Instant)>,
     listening_via_ble: bool,
     hid_down: bool,
     hid_due: VecDeque<Instant>,
@@ -43,6 +44,43 @@ impl VoiceKey {
 
     pub(super) fn take_hid_tap(&mut self, now: Instant) -> bool {
         self.hid_due.pop_front_if(|due| *due <= now).is_some()
+    }
+
+    // G10 sends a short AC Search pulse even for a held key. Open on
+    // the first edge, measuring duplicate windows from press to press.
+    pub(super) fn accept_g10(
+        &mut self,
+        input: Input,
+        source: Source,
+        at: Instant,
+        can_start: bool,
+    ) -> bool {
+        if input != Input::Down {
+            if self.owner != Some(source) {
+                return false;
+            }
+            self.owner = None;
+            return true;
+        }
+        if !can_start || self.owner.is_some() || source == Source::HidTap {
+            return false;
+        }
+        if let Some((previous, time)) = self.last_g10_tap {
+            let window = if previous == source { 50 } else { 250 };
+            if at.saturating_duration_since(time) < Duration::from_millis(window) {
+                return false;
+            }
+        }
+        self.owner = Some(source);
+        self.last_g10_tap = Some((source, at));
+        true
+    }
+
+    pub(super) fn g10_native_end(&mut self, at: Instant) {
+        *self = Self {
+            last_g10_tap: Some((Source::Ble, at)),
+            ..Self::default()
+        };
     }
 
     pub(super) fn accept(
@@ -100,6 +138,27 @@ mod tests {
     use super::*;
     use Input::{Cancel, Down, Up};
     use Source::{Ble, Hid, HidTap};
+
+    #[test]
+    fn g10_opens_on_down_and_deduplicates_from_the_accepted_edge() {
+        let origin = Instant::now();
+        let at = |ms| origin + Duration::from_millis(ms);
+        let mut key = VoiceKey::default();
+        assert!(!key.accept_g10(Down, Hid, at(0), false));
+        assert!(key.accept_g10(Down, Hid, at(0), true));
+        assert!(!key.accept_g10(Down, Hid, at(30), true));
+        assert!(!key.accept_g10(Up, Ble, at(32), true));
+        assert!(key.accept_g10(Up, Hid, at(40), true));
+        assert!(!key.accept_g10(Down, Hid, at(49), true));
+        assert!(key.accept_g10(Down, Hid, at(50), true));
+        assert!(key.accept_g10(Up, Hid, at(60), true));
+        assert!(!key.accept_g10(Down, Ble, at(299), true));
+        assert!(key.accept_g10(Down, Ble, at(300), true));
+        key.g10_native_end(at(700));
+        assert!(!key.accept_g10(Down, Hid, at(949), true));
+        assert!(key.accept_g10(Down, Hid, at(950), true));
+        assert!(!key.take_hid_tap(at(2000)));
+    }
 
     #[test]
     fn dismissing_a_panel_with_hid_does_not_steal_the_next_voice_click() {

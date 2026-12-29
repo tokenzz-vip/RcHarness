@@ -2,7 +2,7 @@
 use super::*;
 use platform::{TrayAction, input, voice};
 use rcharness_core::{
-    engine::{Effect, Engine},
+    engine::{Effect, Engine, TapEdge},
     gestures::Input,
 };
 mod panel;
@@ -107,14 +107,23 @@ impl Runtime {
             Ok(monitor) => self.monitor = Some(monitor),
             Err(e) => self.input_status = e,
         }
-        self.connect_voice(s);
+        self.connect_voice(s, guide);
     }
-    fn connect_voice(&mut self, s: &Settings) {
+    fn connect_voice(&mut self, s: &Settings, guide: Option<&Setup>) {
         self.voice.take();
         self.voice_ready = false;
-        self.battery = None;
+        if !s.remote().is_g10() {
+            self.battery = None;
+        }
         self.pcm_received = false;
         let r = s.current();
+        // G10 gets AC Search and accessory power from HID, independently
+        // of microphone permissions and the optional ATVV connection.
+        if s.remote().is_g10() && !r.remote_mic && !guide.is_some_and(|g| g.awaiting_receiver) {
+            self.tap_sync = Default::default();
+            self.voice_status = "遥控器麦克风已关闭".into();
+            return;
+        }
         self.tap_sync = if r.sync_wechat() {
             tap_sync::TapSync::new(&r.audio_device)
         } else {
@@ -136,6 +145,11 @@ impl Runtime {
             .into();
         }
     }
+    fn dictation_started(&self) {
+        if let Some(voice) = &self.voice {
+            voice.dictation_started(self.audio_session);
+        }
+    }
     fn close(&mut self) {
         self.popup.hide();
         self.panel = None;
@@ -152,6 +166,9 @@ impl Dashboard {
         platform::running()
     }
     pub(super) fn cancel(&mut self) {
+        self.cancel_input(false);
+    }
+    fn cancel_input(&mut self, disconnected: bool) {
         self.stop_audio_test();
         let rt = &mut self.runtime;
         rt.close();
@@ -164,10 +181,12 @@ impl Dashboard {
         {
             g.reset_trial();
         }
-        let releases = rt.engine.cancel(
-            self.trial.as_deref_mut().unwrap_or(&mut self.settings),
-            rt.now(),
-        );
+        let settings = self.trial.as_deref_mut().unwrap_or(&mut self.settings);
+        let releases = if disconnected {
+            rt.engine.disconnect(settings, rt.now())
+        } else {
+            rt.engine.cancel(settings, rt.now())
+        };
         self.trial = None;
         self.effects(releases);
         self.runtime.sender.release();
@@ -192,7 +211,8 @@ impl Dashboard {
             && g.step >= GuideStep::Audio
         {
             g.configured = false;
-            self.runtime.connect_voice(&self.settings);
+            self.runtime
+                .connect_voice(&self.settings, self.guide.as_ref());
         } else {
             if let Some(g) = &mut self.guide {
                 g.input_lost();
@@ -260,9 +280,16 @@ impl Dashboard {
 
     fn effects(&mut self, effects: Vec<Effect>) {
         for effect in effects {
+            let starting_g10 = matches!(effect, Effect::VoiceTap(_, TapEdge::Start))
+                && self.settings.remote().is_g10()
+                && self.settings.current().remote_mic;
             let effect = if let Effect::VoiceTap(keys, edge) = effect {
                 let rt = &mut self.runtime;
                 let Some(shortcut) = rt.tap_sync.edge(rt.now(), keys, edge) else {
+                    // The paired input is already recording, so no Start key is needed.
+                    if starting_g10 {
+                        rt.dictation_started();
+                    }
                     continue;
                 };
                 shortcut
@@ -304,7 +331,10 @@ impl Dashboard {
                         self.stop_audio_test();
                         self.runtime.audio_session = self.runtime.audio_session.wrapping_add(1);
                         self.runtime.pcm_received = false;
-                        if let Some(g) = &mut self.guide {
+                        if let Some(g) = &mut self.guide
+                            && !(self.settings.remote().is_g10()
+                                && self.settings.current().remote_mic)
+                        {
                             g.started();
                         }
                     }
@@ -381,6 +411,9 @@ impl Dashboard {
                         self.status = e;
                         break;
                     }
+                    if starting_g10 {
+                        self.runtime.dictation_started();
+                    }
                 }
             }
         }
@@ -401,17 +434,28 @@ impl Dashboard {
             if source == Source::HidTap && !tap {
                 return;
             }
+            let output_missing =
+                self.settings.remote().is_g10() && live.needs_audio && !live.output_ready;
             let can_start = !live.needs_audio
-                || live.voice_ready
+                || live.voice_ready && !output_missing
                 || rt.engine.voice_active()
                 || rt.engine.switching()
                 || rt.panel.is_some();
-            if !rt
-                .voice_key
-                .accept(input, source, at, can_start && !(tap && stopping), tap)
-            {
+            let allowed = can_start && !(tap && stopping);
+            let accepted = if self.settings.remote().is_g10() {
+                rt.voice_key
+                    .accept_g10(input, source, at, allowed && rt.connected)
+            } else {
+                rt.voice_key.accept(input, source, at, allowed, tap)
+            };
+            if !accepted {
                 if !can_start && input == Input::Down {
-                    self.status = "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。".into();
+                    self.status = if output_missing {
+                        "请先选择可用的接收设备。"
+                    } else {
+                        "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。"
+                    }
+                    .into();
                 }
                 return;
             }
@@ -470,17 +514,32 @@ impl Dashboard {
             changed = true;
             match event {
                 input::Event::Error(e) => self.runtime.input_status = e,
+                input::Event::Battery(value) => self.runtime.battery = value,
                 input::Event::Connected => {
                     self.runtime.connected = true;
                     self.runtime.input_status = "按键已连接".into();
+                    // A brief HID disconnect can fall between two GATT polls.
+                    if self.settings.remote().is_g10()
+                        && let Some(voice) = &self.runtime.voice
+                    {
+                        voice.input_connected();
+                    }
                 }
                 input::Event::Disconnected => {
                     self.runtime.connected = false;
                     self.runtime.input_status = "等待按键重连".into();
                     self.runtime.held.clear();
                     self.runtime.last_key = None;
+                    if self.settings.remote().is_g10() {
+                        self.runtime.battery = None;
+                        self.runtime.voice_ready = false;
+                        self.runtime.pcm_received = false;
+                        if let Some(voice) = &self.runtime.voice {
+                            voice.cancel();
+                        }
+                    }
                     self.guide_input_lost();
-                    self.cancel();
+                    self.cancel_input(true);
                 }
                 input::Event::Button { key, input, at } => self.button(key, input, at, Source::Hid),
             }
@@ -495,18 +554,47 @@ impl Dashboard {
             match event {
                 voice::Event::Status(text) => self.runtime.voice_status = text,
                 voice::Event::Ready => {
+                    if self.settings.remote().is_g10() && !self.runtime.connected {
+                        continue;
+                    }
                     self.runtime.voice_ready = true;
                     self.runtime.voice_status = "蓝牙语音已连接".into();
                 }
-                voice::Event::Battery(level) => self.runtime.battery = Some(level),
-                voice::Event::Button(down) => self.button(
-                    "options",
-                    if down { Input::Down } else { Input::Up },
-                    Instant::now(),
-                    Source::Ble,
-                ),
+                voice::Event::Battery(level) => {
+                    if !self.settings.remote().is_g10() {
+                        self.runtime.battery = Some(level);
+                    }
+                }
+                voice::Event::Opened(id) => {
+                    let rt = &mut self.runtime;
+                    if id == rt.audio_session
+                        && let Some(start) = rt.engine.voice_opened(rt.now())
+                    {
+                        if let Some(g) = &mut self.guide {
+                            g.started();
+                        }
+                        self.effects(vec![start]);
+                    }
+                }
+                voice::Event::Button(down, at) => {
+                    self.button(
+                        "options",
+                        if down { Input::Down } else { Input::Up },
+                        at,
+                        Source::Ble,
+                    );
+                    // A native start may be rejected by the guide, an overlay or a
+                    // disconnected input. Do not leave the remote capturing audio.
+                    if down
+                        && self.settings.remote().is_g10()
+                        && !self.runtime.engine.voice_busy()
+                        && let Some(voice) = &self.runtime.voice
+                    {
+                        voice.cancel();
+                    }
+                }
                 voice::Event::AudioStarted(id) => {
-                    if id == self.runtime.audio_session {
+                    if id == self.runtime.audio_session && self.runtime.engine.voice_busy() {
                         self.runtime.pcm_received = true;
                         if let Some(g) = &mut self.guide {
                             g.samples();
@@ -522,12 +610,16 @@ impl Dashboard {
                     let releases = rt.engine.drained(id, now);
                     self.effects(releases);
                 }
-                voice::Event::Ended(id) => {
+                voice::Event::Ended(id, at) => {
                     let rt = &mut self.runtime;
                     if id != rt.audio_session || !rt.engine.voice_active() {
                         continue;
                     }
-                    rt.voice_key = VoiceKey::default();
+                    if self.settings.remote().is_g10() {
+                        rt.voice_key.g10_native_end(at);
+                    } else {
+                        rt.voice_key = VoiceKey::default();
+                    }
                     rt.held.remove("options");
                     let settings = self.trial.as_deref_mut().unwrap_or(&mut self.settings);
                     let mut effects = rt.engine.finish_voice(settings, rt.now());
@@ -538,7 +630,9 @@ impl Dashboard {
                     self.runtime.voice_status = text;
                     self.runtime.voice_ready = false;
 
-                    self.runtime.battery = None;
+                    if !self.settings.remote().is_g10() {
+                        self.runtime.battery = None;
+                    }
                     self.runtime.pcm_received = false;
                     if self.runtime.voice_key.depends_on_ble() || self.settings.current().remote_mic
                     {

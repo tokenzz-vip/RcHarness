@@ -14,7 +14,6 @@ pub(super) struct Edit {
     mode: Mode,
     key: String,
     slot: usize,
-    text: bool,
     value: Entity<InputState>,
     _changes: Vec<gpui_kit::Subscription>,
 }
@@ -154,23 +153,22 @@ fn shortcut(event: &KeyDownEvent) -> Option<String> {
     valid_shortcut(&shortcut).then_some(shortcut)
 }
 
-fn set_action(s: &mut Settings, key: String, slot: usize, action: Action) {
-    let mut binding = s
-        .current()
-        .globals
-        .get(&key)
-        .cloned()
-        .unwrap_or_else(|| s.effective_binding(&key));
-    match slot {
-        0 => binding.single = action,
-        1 => binding.double = action,
-        _ => binding.long = action,
-    }
-    if s.current().globals.contains_key(&key) {
-        s.current_mut().globals.insert(key, binding);
-    } else {
-        s.profile_mut().bindings.insert(key, binding);
-    }
+fn set_action(
+    s: &mut Settings,
+    key: &str,
+    slot: usize,
+    action: Action,
+) -> Result<(), &'static str> {
+    let profile = s.current().active_profile.clone();
+    s.set_binding_action(&profile, key, slot, action)
+}
+
+pub(crate) fn backlight(remote: &Remote, key: &str, slot: usize) -> bool {
+    remote.is_g10() && key == "menu" && slot == 2
+}
+
+fn backlight_label() -> Div {
+    row().gap(px(5.)).child(drawn_icon(r#"<rect x="5" y="10" width="14" height="12" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>"#).size(px(12.))).child("切换背光")
 }
 
 fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_kit::Subscription {
@@ -182,45 +180,6 @@ fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_
 }
 
 impl Dashboard {
-    pub(super) fn start_edit(
-        &mut self,
-        key: String,
-        slot: usize,
-        text: bool,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        let binding = self.settings.effective_binding(&key);
-        let initial = if key == "options" {
-            self.settings.current().voice_shortcut.clone()
-        } else {
-            match &[binding.single, binding.double, binding.long][slot] {
-                Action::Text(t) if text => t.clone(),
-                Action::Shortcut(t) if !text => t.clone(),
-                _ => String::new(),
-            }
-        };
-        let value = cx.new(|cx| {
-            InputState::new(w, cx)
-                .placeholder(if text {
-                    "输入文字"
-                } else {
-                    shortcut::EMPTY
-                })
-                .default_value(initial)
-        });
-        self.tools = Default::default();
-        self.edit = Some(Edit {
-            mode: Mode::Direct,
-            _changes: vec![watch_input(&value, cx)],
-            key,
-            slot,
-            text,
-            value,
-        });
-        self.confirm_reset = false;
-        cx.notify();
-    }
     pub(super) fn record_key(
         &mut self,
         event: &KeyDownEvent,
@@ -244,89 +203,6 @@ impl Dashboard {
         }
     }
 
-    fn commit_edit(&mut self, cx: &mut Context<Self>) {
-        let Some(edit) = &self.edit else {
-            return;
-        };
-        let value = edit.value.read(cx).value().to_string();
-        let mut next = self.settings.clone();
-        if edit.key == "options" {
-            next.current_mut().set_voice_shortcut(value.trim().into());
-        } else {
-            let action = if edit.text {
-                Action::Text(value)
-            } else {
-                Action::Shortcut(value.trim().into())
-            };
-            set_action(&mut next, edit.key.clone(), edit.slot, action);
-        }
-        if let Err(e) = next.validate() {
-            self.status = e;
-            cx.notify();
-            return;
-        }
-        self.tools = Default::default();
-        self.edit = None;
-        self.diagram = None;
-        self.settings = next;
-        if let Some(g) = &mut self.guide {
-            g.configured = false;
-            g.reset_trial();
-        }
-        self.save(cx);
-    }
-
-    pub(super) fn editing(&self, cx: &Context<Self>) -> Option<AnyElement> {
-        let edit = self.edit.as_ref()?;
-        let name = if edit.key == "options" {
-            "语音快捷键".to_owned()
-        } else {
-            format!("{} · {}", key_name(&edit.key), GESTURES[edit.slot])
-        };
-        let mut form = column().bg(cx.theme().muted).rounded_lg().p_3().child(
-            row().child(name).child(
-                div().flex_1().min_w(px(0.)).child(
-                    Input::new(&edit.value)
-                        .text_size(px(BODY_SIZE))
-                        .when(!edit.text, |input| input.font_family("Consolas"))
-                        .aria_label("自定义操作"),
-                ),
-            ),
-        );
-        if !edit.text {
-            form = form.children(self.recording_hint(&edit.value, cx));
-        }
-        Some(
-            form.child(
-                row()
-                    .flex_wrap()
-                    .when(!edit.text, |d| {
-                        d.child(self.shortcut_tools(&edit.value, 0, cx))
-                    })
-                    .child(div().flex_1())
-                    .child(
-                        Button::new("discard-edit")
-                            .small()
-                            .body_label("取消")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tools = Default::default();
-                                this.edit = None;
-                                this.diagram = None;
-                                cx.notify();
-                            })),
-                    )
-                    .child(
-                        Button::new("save-edit")
-                            .small()
-                            .primary()
-                            .body_label("保存")
-                            .on_click(cx.listener(|this, _, _, cx| this.commit_edit(cx))),
-                    ),
-            )
-            .into_any_element(),
-        )
-    }
-
     fn preview_key(&mut self, key: &'static str, inside: bool, cx: &mut Context<Self>) {
         if self.edit.is_some() || self.confirm_reset {
             return;
@@ -336,9 +212,14 @@ impl Dashboard {
             cx.notify();
         }
     }
+    pub(super) fn physical_pressed(&self, key: &str) -> bool {
+        self.runtime
+            .held
+            .iter()
+            .any(|k| self.settings.remote().physical_input(k) == key)
+    }
     fn emphasized(&self, key: &str) -> bool {
-        self.runtime.held.contains(key)
-            || (self.runtime.held.is_empty() && self.diagram == Some(key))
+        self.physical_pressed(key) || (self.runtime.held.is_empty() && self.diagram == Some(key))
     }
 
     fn mapping_card(
@@ -351,9 +232,11 @@ impl Dashboard {
         let s = &self.settings;
         let t = cx.theme();
         let r = s.current();
-        let pressed = self.runtime.held.contains(key);
+        let pressed = self.physical_pressed(key);
         let active = self.emphasized(key);
         let voice = key == "options";
+        let gestures = s.remote().gesture_titles(key);
+        let shared = gestures != GESTURES;
         // Keep the 12 pt caption by tightening vertical spacing on short cards.
         let compact = height < 61.;
         let (title_size, inset) = trigger_metrics(width);
@@ -362,7 +245,7 @@ impl Dashboard {
             .h(px(if compact { 14. } else { 16. }))
             .font_weight(FontWeight::SEMIBOLD)
             .child(symbol(key).size(px(14.)))
-            .child(mapping_name(key))
+            .child(mapping_name(s.remote(), key))
             .child(div().flex_1())
             .when(voice || r.globals.contains_key(key), |d| {
                 d.child(
@@ -377,7 +260,7 @@ impl Dashboard {
                         .child("全局"),
                 )
             })
-            .when(pressed, |d| {
+            .when(pressed && !shared, |d| {
                 d.child(div().size(px(6.)).rounded_full().bg(t.primary))
             });
         let card = div()
@@ -414,11 +297,7 @@ impl Dashboard {
             .on_hover(cx.listener(move |this, inside, _, cx| this.preview_key(key, *inside, cx)))
             .child(header);
         if voice {
-            let title = format!(
-                "{} {}",
-                if r.voice_toggle { "点按" } else { "按住" },
-                r.voice_shortcut
-            );
+            let title = r.voice_shortcut.clone();
             return card
                 .justify_center()
                 .gap(px(4.))
@@ -446,7 +325,10 @@ impl Dashboard {
                         .bg(t.border),
                 );
             }
-            let value = if matches!(action, Action::Disabled) {
+            let fixed = backlight(s.remote(), key, slot);
+            let value = if fixed {
+                backlight_label().font_weight(FontWeight::SEMIBOLD)
+            } else if matches!(action, Action::Disabled) {
                 // Match the Mac symbol. The full-width plus loses its horizontal
                 // stroke at some 10 px text baselines on Windows.
                 div()
@@ -462,10 +344,20 @@ impl Dashboard {
             };
             let label = format!(
                 "{} · {} · {}",
-                mapping_name(key),
-                GESTURES[slot],
-                s.action_label(action)
+                mapping_name(s.remote(), key),
+                gestures[slot],
+                if fixed {
+                    "切换背光".to_string()
+                } else {
+                    s.action_label(action)
+                }
             );
+            let live = shared
+                && match (key, slot) {
+                    (_, 0) => self.runtime.held.contains(key),
+                    ("buttonB", 2) => self.runtime.held.contains("home"),
+                    _ => false,
+                };
             let cell = div()
                 .id(("trigger", slot))
                 .role(Role::Button)
@@ -480,7 +372,15 @@ impl Dashboard {
                 .cursor_pointer()
                 .hover(|d| d.bg(t.primary.opacity(0.08)))
                 .active(|d| d.bg(t.primary.opacity(0.15)))
-                .child(div().text_color(t.muted_foreground).child(GESTURES[slot]))
+                .child(
+                    row()
+                        .gap(px(4.))
+                        .text_color(t.muted_foreground)
+                        .child(gestures[slot])
+                        .when(live, |d| {
+                            d.child(div().size(px(6.)).rounded_full().bg(t.primary))
+                        }),
+                )
                 .child(value)
                 .tooltip(move |w, cx| {
                     gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
@@ -718,12 +618,12 @@ fn canvas_size(window_width: f32, window_height: f32) -> (f32, f32) {
     (width, height)
 }
 
-pub(crate) fn mapping_name(key: &str) -> &str {
+pub(crate) fn mapping_name<'a>(remote: &Remote, key: &'a str) -> &'a str {
     match key {
         "power" => "电源键",
         "options" => "语音键",
         "buttonY" => "自定义键",
-        _ => key_name(key),
+        _ => remote.key_name(key),
     }
 }
 
@@ -759,6 +659,14 @@ pub(super) fn symbol(key: &str) -> Icon {
         "rightShoulder" => {
             drawn_icon(r#"<path d="M2 8.8h4L12 4v16l-6-4.8H2Zm13.5 3.2h7M19 8.5v7"/>"#)
         }
+        "playPause" => {
+            drawn_icon(r#"<path stroke-linejoin="round" d="M2 5l11 7-11 7Z M16 5v14M22 5v14"/>"#)
+        }
+        "pageUp" => drawn_icon(r#"<path d="M5 3h14M12 6v15M5 13l7-7 7 7"/>"#),
+        "pageDown" => drawn_icon(r#"<path d="M5 21h14M12 3v15M5 11l7 7 7-7"/>"#),
+        "delete" => drawn_icon(
+            r#"<path stroke-linejoin="round" d="m2 12 7-8h11a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H9ZM11 9l6 6m0-6-6 6"/>"#,
+        ),
         "mute" => Icon::new(Glyph::VolumeOff),
         "youtube" => drawn_icon(
             r#"<rect x="1.5" y="4.5" width="21" height="15" rx="3"/><path fill="black" stroke="none" d="M10 8v8l6-4Z"/>"#,
@@ -779,9 +687,12 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
         StopMapping => "停止映射",
         VolumeUp => "系统音量 +",
         VolumeDown => "系统音量 −",
+        Mute => "系统静音",
         PhrasePad => "唤出常用语",
         Shortcut(k) => match k.as_str() {
             "Esc" => "Escape",
+            "PageUp" => "Page Up",
+            "PageDown" => "Page Down",
             "BrowserBack" => "浏览器后退",
             "BrowserForward" => "浏览器前进",
             "Up" => "方向键 ↑",

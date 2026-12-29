@@ -11,17 +11,25 @@ mod endpoints;
 mod gatt;
 mod permission;
 #[cfg(windows)]
+mod receiver;
+#[cfg(windows)]
 mod wechat;
 pub use endpoints::{CableStatus, Devices, Endpoint};
 pub use permission::MicPermission;
 
 /// No polling at idle. Each request has its own reply channel, so a delayed
 /// snapshot cannot be consumed by the next dictation session.
+#[derive(Clone)]
 pub struct RecorderProbe(std::sync::mpsc::SyncSender<std::sync::mpsc::Sender<Option<bool>>>);
 
 impl RecorderProbe {
     #[cfg(windows)]
     pub fn new(render_key: String) -> Option<Self> {
+        Self::start(render_key, false)
+    }
+
+    #[cfg(windows)]
+    fn start(render_key: String, exclusive: bool) -> Option<Self> {
         let (tx, rx) = std::sync::mpsc::sync_channel(1);
         let probe = Self(tx);
         std::thread::Builder::new()
@@ -30,7 +38,11 @@ impl RecorderProbe {
                 let _ = with_mta(|| {
                     if let Some(recorder) = wechat::WechatRecorder::new(&render_key) {
                         for reply in rx {
-                            let _ = reply.send(recorder.active());
+                            let _ = reply.send(if exclusive {
+                                recorder.exclusive()
+                            } else {
+                                recorder.active()
+                            });
                         }
                     }
                     Ok(())
@@ -114,15 +126,25 @@ pub enum Event {
     Status(String),
     Ready,
     Battery(u8),
-    Button(bool),
+    Button(bool, std::time::Instant),
+    /// G10 only. The selected output is active and either a native stream
+    /// is available or the remote accepted the MIC_OPEN write.
+    Opened(u64),
     AudioStarted(u64),
-    Ended(u64),
+    Ended(u64, std::time::Instant),
     Drained(u64),
     Cancel(String),
 }
 #[cfg(windows)]
 enum Command {
-    Open { session: u64, hid_tap: bool },
+    Open {
+        session: u64,
+        hid_tap: bool,
+        gate: Option<receiver::Gate>,
+        permit: std::sync::Weak<()>,
+    },
+    DictationStarted(u64, std::time::Instant),
+    InputConnected,
     Cancel,
     Finish(u64),
 }
@@ -131,16 +153,54 @@ pub struct Voice {
     pub events: Receiver<Event>,
     #[cfg(windows)]
     commands: std::sync::mpsc::Sender<Command>,
+    #[cfg(windows)]
+    probe: Option<RecorderProbe>,
+    // Revoke an outstanding open even if the worker is blocked in a GATT
+    // write and cannot read the queued Cancel yet.
+    #[cfg(windows)]
+    active: std::cell::Cell<Option<std::sync::Arc<()>>>,
 }
 impl Voice {
     pub fn open(&self, session: u64, hid_tap: bool) {
         #[cfg(windows)]
-        let _ = self.commands.send(Command::Open { session, hid_tap });
+        let permit = {
+            let active = std::sync::Arc::new(());
+            let permit = std::sync::Arc::downgrade(&active);
+            self.active.set(Some(active));
+            permit
+        };
+        #[cfg(windows)]
+        let _ = self.commands.send(Command::Open {
+            session,
+            hid_tap,
+            permit,
+            // Start the baseline query before the shortcut and before the
+            // Bluetooth worker revalidates the physical source.
+            gate: self.probe.as_ref().map(|p| receiver::Gate::new(Some(p))),
+        });
         #[cfg(not(windows))]
         let _ = (session, hid_tap);
     }
 
+    /// Count the receiver's input grace period from shortcut dispatch.
+    pub fn dictation_started(&self, id: u64) {
+        #[cfg(windows)]
+        let _ = self
+            .commands
+            .send(Command::DictationStarted(id, std::time::Instant::now()));
+        #[cfg(not(windows))]
+        let _ = id;
+    }
+
+    /// Even a HID removal shorter than one GATT poll invalidates readiness.
+    pub fn input_connected(&self) {
+        #[cfg(windows)]
+        let _ = self.commands.send(Command::InputConnected);
+    }
+
     pub fn cancel(&self) {
+        #[cfg(windows)]
+        self.active.take();
         #[cfg(windows)]
         let _ = self.commands.send(Command::Cancel);
     }
@@ -164,14 +224,28 @@ pub fn connect(
     let remote = rcharness_core::model::remotes()
         .iter()
         .find(|remote| remote.id == id && remote.has_voice())?;
+    // During setup a G10 can negotiate voice before the user selects an
+    // endpoint. Without a destination, GATT never opens an output stream.
+    if remote.is_g10() && monitor.is_none() {
+        return None;
+    }
     let (tx, events) = std::sync::mpsc::channel();
     let (commands, rx) = std::sync::mpsc::channel();
     let readers = monitor.map(|m| m.readers.clone()).unwrap_or_default();
+    let probe = device
+        .as_ref()
+        .filter(|_| remote.is_g10())
+        .and_then(|key| RecorderProbe::start(key.clone(), true));
     std::thread::Builder::new()
         .name("Remote voice".into())
         .spawn(move || gatt::run(remote, device, gain, toggle, tx, rx, readers))
         .ok()?;
-    Some(Voice { events, commands })
+    Some(Voice {
+        events,
+        commands,
+        probe,
+        active: Default::default(),
+    })
 }
 #[cfg(not(windows))]
 pub fn connect(

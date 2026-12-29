@@ -26,7 +26,10 @@ fn symbol(key: &str) -> &'static str {
         "dpadDown" => "\u{e70d}",
         "dpadLeft" => "\u{e76b}",
         "dpadRight" => "\u{e76c}",
-        "youtube" => "\u{e768}",
+        "pageUp" => "\u{e74a}",
+        "pageDown" => "\u{e74b}",
+        "delete" => "\u{e750}",
+        "playPause" | "youtube" => "\u{e768}",
         _ => "\u{e7f4}",
     }
 }
@@ -45,7 +48,7 @@ impl Canvas {
         fonts: &CardFonts,
         area: RECT,
         key: &str,
-        header: &[String; 4],
+        titles: [&str; 3],
         row: &[String; 4],
         scope: &str,
     ) {
@@ -84,20 +87,26 @@ impl Canvas {
             c.muted,
             DT_RIGHT,
         );
-        if key == "options" {
+        if key == "options" || row[3].is_empty() {
             let trigger = if row[1] == "—" { 3 } else { 1 };
-            let action = format!("{} {}", header[trigger], row[trigger]);
+            let action = &row[trigger];
             self.label(
                 rect(x, gestures, right, bottom),
-                &action,
+                action,
                 self.normal,
                 c.muted,
                 DT_LEFT,
             );
             return;
         }
-        let split = |i| x + (right - x) * i / 3;
-        for i in 0..3 {
+        let slots: &[usize] = if row[2].is_empty() {
+            &[0, 2]
+        } else {
+            &[0, 1, 2]
+        };
+        let split = |i| x + (right - x) * i / slots.len() as i32;
+        for (i, &slot) in slots.iter().enumerate() {
+            let i = i as i32;
             if i != 0 {
                 self.divider(split(i), gestures, split(i), bottom);
             }
@@ -106,12 +115,12 @@ impl Canvas {
             let mid = (gestures + bottom) / 2;
             self.label(
                 rect(left, gestures, end, mid),
-                &header[i as usize + 1],
+                titles[slot],
                 self.normal,
                 c.muted,
                 DT_LEFT,
             );
-            let action = &row[i as usize + 1];
+            let action = &row[slot + 1];
             let (font, ink) = if action == "—" {
                 (self.normal, c.muted)
             } else if PAD_KEYS[..4].contains(&key) {
@@ -193,10 +202,12 @@ impl Canvas {
         );
 
         let card = |index: usize, area| {
-            if let (Some(key), Some(row), Some(scope)) =
-                (remote.inputs.get(index), rows.get(index), scopes.get(index))
-            {
-                self.key_card(&fonts, area, key, header, row, scope);
+            if let (Some(key), Some(row), Some(scope)) = (
+                remote.physical_inputs().nth(index),
+                rows.get(index),
+                scopes.get(index),
+            ) {
+                self.key_card(&fonts, area, key, remote.gesture_titles(key), row, scope);
             }
         };
         for (side, entries) in columns.iter().enumerate() {
@@ -246,7 +257,7 @@ impl Canvas {
         );
         self.divider(pad + self.px(64), dir_label, w - pad, dir_label);
         for (i, key) in PAD_KEYS[..4].iter().enumerate() {
-            if let Some(index) = remote.inputs.iter().position(|k| k == key) {
+            if let Some(index) = remote.physical_inputs().position(|k| k == key) {
                 let start = |n| pad + (w - 2 * pad + gap) * n / 4;
                 card(
                     index,

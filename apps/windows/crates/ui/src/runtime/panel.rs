@@ -104,7 +104,7 @@ impl Panel {
         Some(Self::Switcher {
             apps,
             selected,
-            navigation: Navigation::new(trigger, held, at_ms),
+            navigation: Navigation::for_remote(s.remote(), trigger, held, at_ms),
             target: target(),
         })
     }
@@ -138,25 +138,28 @@ impl Panel {
             Self::Overview { mouse } => {
                 let rows = s
                     .remote()
-                    .inputs
-                    .iter()
+                    .physical_inputs()
                     .map(|key| {
                         let b = s.effective_binding(key);
-                        let name = crate::mapping::mapping_name(key).to_owned();
+                        let name = crate::mapping::mapping_name(s.remote(), key).to_owned();
                         if key == "options" {
                             let mut row = [name, "—".into(), "—".into(), "—".into()];
                             row[if s.current().voice_toggle { 1 } else { 3 }] =
                                 s.current().voice_shortcut.clone();
                             return row;
                         }
-                        if *mouse && let Some(button) = mouse_binding(s, key, &b) {
+                        let pointer = |key: &str, binding: &Binding| {
+                            if !mouse {
+                                return None;
+                            }
+                            let button = mouse_binding(s, key, binding)?;
                             let action = match button {
                                 MouseBinding::Move => format!("向{}移动指针", key_name(key)),
                                 MouseBinding::Left => "鼠标左键".into(),
                                 MouseBinding::Right => "鼠标右键".into(),
                             };
-                            return [name, action, "—".into(), "—".into()];
-                        }
+                            Some(action)
+                        };
                         let label = |action: &Action| {
                             if action == &Action::Disabled {
                                 "—".to_owned()
@@ -166,7 +169,25 @@ impl Panel {
                                 crate::mapping::card_title(s, action)
                             }
                         };
-                        [name, label(&b.single), label(&b.double), label(&b.long)]
+                        let hold = if crate::mapping::backlight(s.remote(), key, 2) {
+                            "切换背光".into()
+                        } else if s.remote().is_g10() && key == "buttonB" {
+                            pointer("home", &s.effective_binding("home"))
+                                .unwrap_or_else(|| label(&b.long))
+                        } else {
+                            label(&b.long)
+                        };
+                        if let Some(click) = pointer(key, &b) {
+                            let hold = if s.remote().is_g10()
+                                && matches!(key.as_str(), "buttonB" | "menu")
+                            {
+                                hold
+                            } else {
+                                String::new()
+                            };
+                            return [name, click, String::new(), hold];
+                        }
+                        [name, label(&b.single), label(&b.double), hold]
                     })
                     .collect();
                 let remote = s.remote();
@@ -175,7 +196,7 @@ impl Panel {
                     column
                         .into_iter()
                         .filter_map(|(key, y)| {
-                            let i = remote.inputs.iter().position(|input| input == key)?;
+                            let i = remote.physical_inputs().position(|input| input == key)?;
                             Some((i, (y * 1000.).round() as u16))
                         })
                         .collect()
@@ -194,11 +215,16 @@ impl Panel {
                         remote,
                         columns,
                         scopes: remote
-                            .inputs
-                            .iter()
+                            .physical_inputs()
                             .map(|key| {
                                 if key == "options" || s.current().globals.contains_key(key) {
                                     "全局"
+                                } else if *mouse
+                                    && !(remote.is_g10()
+                                        && matches!(key.as_str(), "buttonB" | "menu"))
+                                    && mouse_binding(s, key, &s.effective_binding(key)).is_some()
+                                {
+                                    "鼠标模式"
                                 } else {
                                     ""
                                 }
@@ -219,6 +245,9 @@ impl Panel {
                 subtitle: apps.len().to_string(),
                 hint: match navigation.trigger() {
                     "buttonA" => "← → 选择     停留 2 秒切换     返回 / 主页 关闭",
+                    "buttonB" | "home" if s.remote().is_g10() => {
+                        "← → 选择     确认 OK 切换     菜单 关闭"
+                    }
                     "buttonB" => "← → 选择     确认 OK 切换     主页 关闭",
                     "home" => "← → 选择     确认 OK 切换     返回 关闭",
                     "dpadLeft" | "dpadRight" => "↑ ↓ 选择     确认 OK 切换     返回 / 主页 关闭",
@@ -534,18 +563,49 @@ mod tests {
             else {
                 unreachable!()
             };
-            assert_eq!(rows.len(), remote.inputs.len());
+            assert_eq!(rows.len(), remote.physical_inputs().count());
             assert_eq!(scopes.len(), rows.len());
             let mut placed = Vec::new();
             for (index, y) in columns.into_iter().flatten() {
                 assert!((1..1000).contains(&y));
-                placed.push(remote.inputs[index].as_str());
+                placed.push(remote.physical_inputs().nth(index).unwrap().as_str());
             }
             placed.extend_from_slice(&PAD_KEYS[..4]);
             placed.sort_unstable();
-            let mut keys = remote.inputs.iter().map(String::as_str).collect::<Vec<_>>();
+            let mut keys = remote
+                .physical_inputs()
+                .map(String::as_str)
+                .collect::<Vec<_>>();
             keys.sort_unstable();
             assert_eq!(placed, keys);
+        }
+    }
+
+    #[test]
+    fn g10_overview_has_one_shared_back_key_and_read_only_backlight() {
+        let mut s = Settings {
+            selected_remote: G10_ID.into(),
+            ..Settings::default()
+        };
+        for mouse in [false, true] {
+            if mouse {
+                assert!(s.set_global_input(1, None));
+                s.current_mut().mouse_right = "buttonB".into();
+                assert!(s.set_global_input(2, None));
+                s.current_mut().mouse_left = "menu".into();
+            }
+            let PopupBody::Shortcuts { rows, .. } = (Panel::Overview { mouse }).content(&s).body
+            else {
+                unreachable!()
+            };
+            assert_eq!(rows.len(), 16);
+            let back = rows.iter().find(|r| r[0] == "返回 / 主页").unwrap();
+            assert_eq!(back[1], if mouse { "鼠标右键" } else { "Escape" });
+            assert_eq!(back[2].is_empty(), mouse);
+            assert_eq!(back[3], "显示桌面");
+            let menu = rows.iter().find(|r| r[0] == "菜单 / 背光").unwrap();
+            assert_eq!(menu[2].is_empty(), mouse);
+            assert_eq!(menu[3], "切换背光");
         }
     }
 
@@ -558,10 +618,10 @@ mod tests {
             let PopupBody::Shortcuts { rows, .. } = overview.content(&s).body else {
                 unreachable!()
             };
-            assert_eq!(rows.len(), s.remote().inputs.len());
+            assert_eq!(rows.len(), s.remote().physical_inputs().count());
             let voice = rows
                 .iter()
-                .find(|row| row[0] == crate::mapping::mapping_name("options"))
+                .find(|row| row[0] == crate::mapping::mapping_name(s.remote(), "options"))
                 .unwrap();
             assert_eq!(voice[column], s.current().voice_shortcut);
             assert_eq!(voice[4 - column], "—");

@@ -57,10 +57,13 @@ pub enum MouseBinding {
 /// captured by mouse mode. Preserve access to a gesture that can exit it.
 pub fn mouse_binding(settings: &Settings, key: &str, binding: &Binding) -> Option<MouseBinding> {
     let current = settings.current();
-    if current.globals.contains_key(key)
+    let remote = settings.remote();
+    // A global assignment owns both G10 reports. Once unbound, a mouse
+    // click on Back and a mode switch on Home are independent inputs.
+    if current.globals.contains_key(remote.physical_input(key))
         || binding.single == Action::MouseMode
         || binding.double == Action::MouseMode
-        || binding.long == Action::MouseMode
+        || binding.long == Action::MouseMode && remote.supports_software_hold(key)
     {
         return None;
     }
@@ -82,9 +85,16 @@ struct Session {
 }
 
 impl Session {
-    fn new(mut binding: Binding) -> Self {
+    fn new(mut binding: Binding, software_hold: bool) -> Self {
         let double = binding.double != Action::Disabled;
-        if double && binding.single == Action::RapidDelete && binding.long == Action::Disabled {
+        if !software_hold {
+            // G10 emits Home instead of holding Back, and switches the
+            // backlight in firmware. Neither starts a long-press timer.
+            binding.long = Action::Disabled;
+        } else if double
+            && binding.single == Action::RapidDelete
+            && binding.long == Action::Disabled
+        {
             binding.long = Action::RapidDelete;
         }
         let gestures = GestureRecognizer::new(double, binding.long != Action::Disabled);
@@ -114,7 +124,9 @@ impl Session {
 }
 
 struct Voice {
-    started: u64,
+    // The G10 can defer MIC_OPEN while the previous stream shuts down.
+    // A pending request has neither latched the IME nor started the timer.
+    started: Option<u64>,
     toggle: bool,
     remote_mic: bool,
     shortcut: String,
@@ -208,6 +220,18 @@ impl Engine {
         out
     }
 
+    /// A transient G10 disconnect must stop a drag immediately without
+    /// changing the selected mode or restarting motion on reconnect.
+    pub fn disconnect(&mut self, settings: &mut Settings, at_ms: u64) -> Vec<Effect> {
+        let mouse = self.mouse
+            && settings.mapping_enabled
+            && self.remote == settings.selected_remote
+            && settings.remote().is_g10();
+        let out = self.cancel(settings, at_ms);
+        self.mouse = mouse;
+        out
+    }
+
     /// Device loss, disabling mapping, or changing mode must release held
     /// actions without firing pending gestures or delayed macro steps.
     pub fn cancel(&mut self, settings: &mut Settings, at_ms: u64) -> Vec<Effect> {
@@ -252,9 +276,14 @@ impl Engine {
             out.push(Effect::VoiceTap(start.shortcut, TapEdge::Release));
         }
         out.push(Effect::VoiceTap(shortcut.clone(), TapEdge::Stop));
+        let duration = if self.remote == G10_ID && ack.is_some() {
+            50
+        } else {
+            VOICE_TAP_MS
+        };
         self.voice_tap = Some(VoiceTap {
             shortcut,
-            release_at: now.saturating_add(VOICE_TAP_MS),
+            release_at: now.saturating_add(duration),
             phase: TapPhase::Stop(ack),
         });
     }
@@ -307,9 +336,10 @@ impl Engine {
         let Some(voice) = self.voice.take() else {
             return vec![];
         };
-        settings
-            .stats
-            .voice(self.day, now.saturating_sub(voice.started));
+        let Some(started) = voice.started else {
+            return vec![Effect::Voice(false)];
+        };
+        settings.stats.voice(self.day, now.saturating_sub(started));
         if !voice.remote_mic {
             let mut out = vec![Effect::Voice(false)];
             if voice.toggle {
@@ -333,16 +363,37 @@ impl Engine {
     fn cancel_voice(&mut self, settings: &mut Settings, now: u64, out: &mut Vec<Effect>) {
         self.abort_drain(out);
         if let Some(voice) = self.voice.take() {
-            settings
-                .stats
-                .voice(self.day, now.saturating_sub(voice.started));
             out.push(Effect::Voice(false));
-            self.cancel_target(voice.shortcut, voice.toggle, out);
+            if let Some(started) = voice.started {
+                settings.stats.voice(self.day, now.saturating_sub(started));
+                self.cancel_target(voice.shortcut, voice.toggle, out);
+            }
         } else if let Some(tap) = self.voice_tap.take() {
             out.push(Effect::VoiceTap(tap.shortcut.clone(), TapEdge::Release));
             if matches!(tap.phase, TapPhase::StopQueued(_)) {
                 Self::cancel_tap(tap.shortcut, out);
             }
+        }
+    }
+
+    /// Called once the adapter has validated the source and opened the
+    /// selected receiver. The caller rejects stale session IDs.
+    pub fn voice_opened(&mut self, now: u64) -> Option<Effect> {
+        let voice = self.voice.as_mut()?;
+        if voice.started.is_some() {
+            return None;
+        }
+        voice.started = Some(now);
+        let shortcut = voice.shortcut.clone();
+        if voice.toggle {
+            self.voice_tap = Some(VoiceTap {
+                shortcut: shortcut.clone(),
+                release_at: now.saturating_add(VOICE_TAP_MS),
+                phase: TapPhase::Start,
+            });
+            Some(Effect::VoiceTap(shortcut, TapEdge::Start))
+        } else {
+            Some(Effect::Shortcut(shortcut, true))
         }
     }
 
@@ -359,26 +410,16 @@ impl Engine {
                 return;
             }
             self.abort_drain(out);
-            if current.voice_toggle {
-                self.voice_tap = Some(VoiceTap {
-                    shortcut: current.voice_shortcut.clone(),
-                    release_at: now.saturating_add(VOICE_TAP_MS),
-                    phase: TapPhase::Start,
-                });
-            }
             self.voice = Some(Voice {
-                started: now,
+                started: None,
                 remote_mic: current.remote_mic,
                 toggle: current.voice_toggle,
                 shortcut: current.voice_shortcut.clone(),
             });
-            let shortcut = current.voice_shortcut.clone();
             out.push(Effect::Voice(true));
-            out.push(if current.voice_toggle {
-                Effect::VoiceTap(shortcut, TapEdge::Start)
-            } else {
-                Effect::Shortcut(shortcut, true)
-            });
+            if !current.remote_mic || !settings.remote().is_g10() {
+                out.extend(self.voice_opened(now));
+            }
         } else if self.voice.as_ref().is_some_and(|v| !v.toggle) {
             out.extend(self.finish_voice(settings, now));
         }
@@ -470,7 +511,9 @@ impl Engine {
                         ..Binding::default()
                     };
                 }
-                self.sessions.insert(key.to_string(), Session::new(binding));
+                let software_hold = settings.remote().supports_software_hold(key);
+                self.sessions
+                    .insert(key.to_string(), Session::new(binding, software_hold));
             }
             if let Some(session) = self.sessions.get_mut(key) {
                 let outputs = session.gestures.handle(at_ms, input);
@@ -508,6 +551,7 @@ impl Engine {
                     match action {
                         Action::SwitchApp => {
                             self.switcher = Some(crate::switcher::Switcher::begin(
+                                settings.remote(),
                                 key,
                                 held_keys,
                                 output.at_ms,

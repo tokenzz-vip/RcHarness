@@ -207,7 +207,9 @@ pub(crate) fn profile(id: String, name: String, remote: &Remote, macros: &[Macro
         if !menu.is_empty() {
             binding.single = action(menu);
         }
-        if !menu_double.is_empty() {
+        // The firmware owns G10's long Menu press. Leave the per-app
+        // double tap unset so removing the global restores immediate Menu.
+        if !menu_double.is_empty() && !remote.is_g10() {
             binding.double = action(menu_double);
         }
     }

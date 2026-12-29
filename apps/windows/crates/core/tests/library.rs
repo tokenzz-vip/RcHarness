@@ -255,7 +255,7 @@ fn deletion_traces_both_phrase_contents_nested_callers_and_inactive_mappings() {
             2
         ],
     });
-    let remote = remotes().last().unwrap();
+    let remote = remotes().iter().find(|r| r.id == "google-g9n9n").unwrap();
     let config = s.remotes.get_mut(&remote.id).unwrap();
     config.globals.get_mut("home").unwrap().long = Action::Macro("parent".into());
     let hidden = config

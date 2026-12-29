@@ -28,9 +28,10 @@ impl Dashboard {
         Readiness {
             listening: self.runtime.listening(),
             connected: self.runtime.connected,
-            needs_audio: r.remote_mic,
+            needs_audio: r.remote_mic || self.guide.as_ref().is_some_and(|g| g.awaiting_receiver),
             voice_ready: self.runtime.voice_ready,
-            output_ready: self.selected_output().is_some(),
+            output_ready: self.selected_output().is_some()
+                && !self.guide.as_ref().is_some_and(|g| g.awaiting_receiver),
         }
     }
 
@@ -154,7 +155,7 @@ impl Dashboard {
             Welcome => "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。",
             Access => "逐项检查后返回 RcHarness，状态会自动刷新。权限由 Windows 管理。",
             Remote => "选择手中的型号，在 Windows 蓝牙设置中完成配对，再按一下方向键。",
-            Audio if self.settings.current().remote_mic => {
+            Audio if self.readiness().needs_audio => {
                 "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。"
             }
             Audio => "在输入法或听写工具中选择收音设备。",
@@ -204,7 +205,9 @@ impl Dashboard {
 
     fn check_remote(&self, g: &Setup, cx: &Context<Self>) -> Div {
         let remote = self.settings.remote();
-        let (first, second, hint) = if remote.supports("inputSource") {
+        let (first, second, hint) = if remote.is_g10() {
+            ("buttonA", "buttonB", connection::G10_PAIRING)
+        } else if remote.supports("inputSource") {
             (
                 "buttonB",
                 "home",
@@ -230,7 +233,9 @@ impl Dashboard {
         };
         let hardware = card(Symbol::Remote, "遥控器型号", cx)
             .child(self.choose_remote(cx))
-            .child(form_caption(remote.model.clone(), cx))
+            .when(remote.short_name != remote.model, |d| {
+                d.child(form_caption(remote.model.clone(), cx))
+            })
             .child(
                 column()
                     .gap_2()
@@ -249,11 +254,23 @@ impl Dashboard {
                         .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
                 ),
             );
+        let needs_audio = self.readiness().needs_audio;
         let mut checks = card(Symbol::Radio, "连接与按键检查", cx)
             .child(status("按键连接", self.runtime.connected, "待完成", cx))
-            .child(status("语音连接", self.runtime.voice_ready, "待完成", cx))
-            .child(form_caption(self.runtime.voice_status.clone(), cx));
-        if self.settings.current().remote_mic && !self.runtime.voice_ready {
+            .when(!remote.is_g10() || needs_audio, |d| {
+                d.child(status(
+                    if needs_audio {
+                        "语音连接"
+                    } else {
+                        "语音连接（可选）"
+                    },
+                    self.runtime.voice_ready,
+                    "待完成",
+                    cx,
+                ))
+                .child(form_caption(self.runtime.voice_status.clone(), cx))
+            });
+        if needs_audio && !self.runtime.voice_ready {
             checks = checks.child(self.remote_microphone(cx));
         }
         checks = checks.child(divider(cx));
@@ -270,7 +287,7 @@ impl Dashboard {
                     ),
             );
         } else {
-            let keys: Vec<_> = g.tested.iter().map(|k| key_name(k)).collect();
+            let keys: Vec<_> = g.tested.iter().map(|k| remote.input_label(k)).collect();
             checks = checks.child(
                 row()
                     .text_color(rgb(0x35c759))
@@ -331,7 +348,8 @@ impl Dashboard {
                     .child(self.choose_remote(cx))
                     .child("准备好支持的蓝牙遥控器和一个语音输入工具。使用遥控器麦克风时，Windows 需要已有的回环设备。")
                     .child(secondary("RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。", cx))),
-            Access => group.child(card(Symbol::Shield, "系统权限", cx)
+            Access => group.child(self.remote_microphone(cx))
+                .child(card(Symbol::Shield, "系统权限", cx)
                 .child(status("遥控器输入监听", live.listening, "未就绪", cx).font_weight(FontWeight::MEDIUM))
                 .when(!live.listening, |d| d.child(form_caption(self.runtime.input_status.clone(), cx)))
                 .child(permission_row("蓝牙", "bluetooth", "打开蓝牙设置", "ms-settings:bluetooth"))
@@ -343,14 +361,14 @@ impl Dashboard {
                     .on_click(cx.listener(|this,_,_,cx| { this.refresh_outputs(cx); this.restart(cx); }))))
                 .child(row().child(Symbol::Info.icon(cx)).child(secondary("如果仍收不到按键，请退出并重新打开 RcHarness，向导会保留进度。", cx))),
             Remote => group.child(self.check_remote(g, cx)),
-            Audio => group.child(self.microphone_panel(cx))
+            Audio if live.needs_audio => group.child(self.microphone_panel(cx))
                 .child(card(Symbol::Wave, "选择接收设备", cx)
                     .child(self.receiver(cx))
                     .child(self.remote_microphone(cx))
-                    .child(self.test_controls(cx)))
-                .when(!r.remote_mic, |d| d.child(card(Symbol::Microphone, "选择麦克风", cx)
+                    .child(self.test_controls(cx))),
+            Audio => group.child(card(Symbol::Microphone, "选择麦克风", cx)
                     .child("请在语音工具中选择要使用的麦克风。")
-                    .child(row().child(keyboard())))),
+                    .child(row().child(keyboard()))),
             Shortcut => group.child(self.voice_shortcut(cx))
                 .child(card(Symbol::List, "在输入工具中检查", cx)
                     .child(row().gap_0().child("1. 打开").child(emphasis("输入法", cx)).child("或听写工具的语音设置。"))
