@@ -18,6 +18,11 @@ final class VoiceShortcutSettingsTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    @MainActor
+    private final class PopoverPresentation {
+        var popover: NSPopover?
+    }
+
     func testUnavailableModeStillOpensItsShortcutPicker() async throws {
         _ = NSApplication.shared
         for (profile, label) in [(RemoteProfiles.g10sProBT, "长按快捷键"), (RemoteProfiles.xiaomiRC003, "点按快捷键")] {
@@ -37,15 +42,33 @@ final class VoiceShortcutSettingsTests: XCTestCase {
             let button = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSButton }.first {
                 $0.accessibilityLabel()?.hasPrefix(label) == true
             }, profile.shortName)
-            let existing = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            // The button and its popover share a coordinator. Ignore other windows
+            // and wait for AppKit to finish presenting this picker before toggling it.
+            let presented = PopoverPresentation()
+            let shown = expectation(forNotification: NSPopover.didShowNotification, object: nil) { notification in
+                guard let popover = notification.object as? NSPopover else { return false }
+                return MainActor.assumeIsolated {
+                    guard let target = button.target, popover.delegate === target else { return false }
+                    presented.popover = popover
+                    return true
+                }
+            }
             button.performClick(nil)
+            await fulfillment(of: [shown], timeout: 2)
             await flushUI()
-            let popup = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !existing.contains($0.windowNumber) })
-            XCTAssertEqual(popup.contentView?.bounds.width, VoiceShortcutPopoverLayout.width)
+            let popover = try XCTUnwrap(presented.popover, profile.shortName)
+            let popup = try XCTUnwrap(popover.contentViewController?.view.window, profile.shortName)
+            XCTAssertTrue(popover.isShown && popup.isVisible, profile.shortName)
+            XCTAssertEqual(popup.contentView?.bounds.width, VoiceShortcutPopoverLayout.width, profile.shortName)
+
+            popover.animates = false
+            let closed = expectation(forNotification: NSPopover.didCloseNotification, object: popover)
             button.performClick(nil)
+            await fulfillment(of: [closed], timeout: 5)
             await flushUI()
-            XCTAssertFalse(popup.isVisible)
-            XCTAssertEqual(model.voiceMode, mode)
+            XCTAssertFalse(popover.isShown, profile.shortName)
+            XCTAssertFalse(popup.isVisible, profile.shortName)
+            XCTAssertEqual(model.voiceMode, mode, profile.shortName)
         }
     }
 
