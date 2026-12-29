@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import SwiftUI
 import XCTest
 @testable import RcHarness
 
@@ -15,6 +16,37 @@ final class VoiceShortcutSettingsTests: XCTestCase {
 
     override func tearDown() async throws {
         defaults.removePersistentDomain(forName: suite)
+    }
+
+    func testUnavailableModeStillOpensItsShortcutPicker() async throws {
+        _ = NSApplication.shared
+        for (profile, label) in [(RemoteProfiles.g10sProBT, "长按快捷键"), (RemoteProfiles.xiaomiRC003, "点按快捷键")] {
+            let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: profile)
+            model.openButtonEditor(.options)
+            let mode = model.voiceMode
+            let host = NSHostingView(rootView: MappingEditorSheet(model: model, actionFilter: .constant(.all)))
+            let window = NSWindow(contentRect: NSRect(origin: .zero, size: host.fittingSize),
+                                  styleMask: [.titled], backing: .buffered, defer: false)
+            window.isReleasedWhenClosed = false
+            window.contentView = host
+            window.center()
+            window.makeKeyAndOrderFront(nil)
+            defer { window.close() }
+            host.layoutSubtreeIfNeeded()
+            await flushUI()
+            let button = try XCTUnwrap(testViewHierarchy(host).compactMap { $0 as? NSButton }.first {
+                $0.accessibilityLabel()?.hasPrefix(label) == true
+            }, profile.shortName)
+            let existing = Set(NSApp.windows.filter(\.isVisible).map(\.windowNumber))
+            button.performClick(nil)
+            await flushUI()
+            let popup = try XCTUnwrap(NSApp.windows.first { $0.isVisible && !existing.contains($0.windowNumber) })
+            XCTAssertEqual(popup.contentView?.bounds.width, VoiceShortcutPopoverLayout.width)
+            button.performClick(nil)
+            await flushUI()
+            XCTAssertFalse(popup.isVisible)
+            XCTAssertEqual(model.voiceMode, mode)
+        }
     }
 
     func testBothDefaultsAndXiaomiTapRestrictionPersistThroughImport() throws {

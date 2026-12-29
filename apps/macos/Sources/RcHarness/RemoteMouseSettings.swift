@@ -80,7 +80,9 @@ struct RemoteMouseSettings: Codable, Equatable {
 
     static func buttonChoices(for profile: RemoteProfile, globals: GlobalButtonSettings) -> [ControllerInput] {
         let globalInputs = Set(globals.buttons.compactMap(\.input))
-        return profile.inputs.filter { $0 != .options && directions[$0] == nil && !globalInputs.contains($0) }
+        return profile.inputs.filter {
+            $0 != .options && directions[$0] == nil && !globalInputs.contains(profile.physicalInput(for: $0))
+        }
     }
 
     func clickChoices(for side: Side, profile: RemoteProfile, globals: GlobalButtonSettings)

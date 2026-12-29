@@ -17,7 +17,7 @@ struct ConnectionPage: View {
                 ScrollView {
                     VStack(spacing: SettingsStyle.Spacing.groups) {
                         connectionInfoPanel
-                        if model.remoteProfile.supportsVoiceInput {
+                        if model.remoteProfile.supportsRemoteMicrophone {
                             VStack(spacing: SettingsStyle.Spacing.groups) {
                                 if model.remoteProfile.adapter == .siriRemote {
                                     siriKeyPanel
@@ -31,7 +31,7 @@ struct ConnectionPage: View {
                         MouseModePanel(model: model)
                         // An existing driver is shared across profiles. Keep
                         // its update and removal controls reachable.
-                        if !model.remoteProfile.supportsVoiceInput, model.microphoneComponentPresent {
+                        if !model.remoteProfile.supportsRemoteMicrophone, model.microphoneComponentPresent {
                             microphonePanel.id(Section.audio)
                         }
                     }
@@ -85,10 +85,11 @@ struct ConnectionPage: View {
                     Text(model.remoteProfile.shortName)
                         .font(.system(size: 14, weight: .semibold))
                         .multilineTextAlignment(.center)
-                    let profile = model.remoteProfile
-                    Text(profile.modelCaption == profile.shortName ? profile.validation?.rawValue ?? "" : profile.modelCaption)
-                        .font(.system(size: 11, design: .monospaced))
-                        .foregroundStyle(.secondary)
+                    if let subtitle = model.remoteProfile.modelSubtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11, design: .monospaced))
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 LiveRemoteArtwork(live: model.live, profile: model.remoteProfile)
                     .frame(height: 400)
@@ -127,6 +128,17 @@ struct ConnectionPage: View {
         }
     }
 
+    private var missingPermissionHint: String? {
+        if !model.inputGranted || !model.accessibilityGranted {
+            return "按键映射需要输入监控和辅助功能权限。"
+        }
+        if model.remoteProfile.adapter == .g10sProBT, model.useRemoteMicrophone,
+           !model.bluetoothGranted || !model.microphoneGranted {
+            return "使用 G10 麦克风需要蓝牙和麦克风权限。"
+        }
+        return nil
+    }
+
     private var connectionInfoPanel: some View {
         SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.controls) {
@@ -142,9 +154,9 @@ struct ConnectionPage: View {
                 .buttonStyle(.bordered)
             }
             .controlSize(.small)
-            if !model.inputGranted || !model.accessibilityGranted {
+            if let missingPermissionHint {
                 HStack {
-                    Text("按键映射需要输入监控和辅助功能权限。")
+                    Text(missingPermissionHint)
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     Spacer(minLength: 8)
                     Button("打开设置 → 权限") { model.openPermissions() }
@@ -157,7 +169,9 @@ struct ConnectionPage: View {
                     value: model.isConnected ? "已连接" : "等待连接",
                     color: model.isConnected ? successColor : .secondary
                 )
-                if model.remoteProfile.supportsBLEVoice {
+                if model.remoteProfile.adapter == .g10sProBT, !model.useRemoteMicrophone {
+                    ConnectionInfoItem(title: "遥控器麦克风", value: "已关闭", color: .secondary)
+                } else if model.remoteProfile.supportsBLEVoice {
                     ConnectionInfoItem(
                         title: "语音连接",
                         value: model.voiceReady ? "已连接" : "等待连接",
@@ -182,12 +196,12 @@ struct ConnectionPage: View {
                 .fixedSize(horizontal: true, vertical: false)
                 .frame(minWidth: 62, alignment: .leading)
             }
-            if !model.remoteProfile.supportsVoiceInput {
-                if !model.isConnected, !model.remoteProfile.pairingHint.isEmpty {
-                    Text(model.remoteProfile.pairingHint)
-                        .font(SettingsStyle.Typography.body).fixedSize(horizontal: false, vertical: true)
-                }
-                Text("当前型号支持按键映射，暂不支持语音输入。")
+            if model.remoteProfile.adapter == .g10sProBT, !model.isConnected {
+                Text(model.remoteProfile.pairingHint)
+                    .font(SettingsStyle.Typography.body).fixedSize(horizontal: false, vertical: true)
+            }
+            if model.remoteProfile.adapter == .g10sProBT, !model.useRemoteMicrophone {
+                Text("当前使用听写工具选择的麦克风。可在「按键 → 语音键」中开启遥控器麦克风。")
                     .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             }
         }
@@ -210,7 +224,7 @@ struct ConnectionPage: View {
                 Spacer()
                 SettingsStatus(title: microphoneStatusTitle, color: model.microphoneInstalled && !model.microphoneUpdateAvailable ? successColor : SettingsStyle.warningColor)
             }
-            Text(model.remoteProfile.supportsVoiceInput ? VoiceSetupGuidance.systemDefault
+            Text(model.remoteProfile.supportsRemoteMicrophone ? VoiceSetupGuidance.systemDefault
                  : "此组件供其他支持语音输入的遥控器使用。卸载会影响这些遥控器。")
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             HStack {

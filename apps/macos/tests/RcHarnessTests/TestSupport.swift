@@ -31,6 +31,15 @@ func testViewHierarchy(_ view: NSView) -> [NSView] {
     [view] + view.subviews.flatMap(testViewHierarchy)
 }
 
+/// hidutil prints a hexadecimal registry ID and an OpenStep property list.
+func hidMappingProperty(registryID: Int, mappings: [RemoteKeyMapping]) -> Data {
+    let entries = mappings.map {
+        "{ HIDKeyboardModifierMappingDst = \($0.destination); HIDKeyboardModifierMappingSrc = \($0.source); }"
+    }.joined(separator: ",\n")
+    let value = mappings.isEmpty ? "(null)" : "(\n\(entries)\n)"
+    return Data("RegistryID  Key                   Value\n\(String(registryID, radix: 16))   UserKeyMapping   \(value)\n".utf8)
+}
+
 /// Deterministic scheduler for controllers that take a
 /// `RemoteVoiceSessionController.Scheduler`; time only moves via `advance`.
 final class TestClock {

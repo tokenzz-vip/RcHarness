@@ -85,7 +85,7 @@ final class RemoteVoiceStreamWatchdogTests: XCTestCase {
         func prepareForPress() {}
         func begin() {}
         func append(_ pcm: [Int16]) {}
-        func end() { ends += 1 }
+        func end(onTailPlayed: (() -> Void)?) { ends += 1 }
         func stop() { finishDrain() }
         func releaseWhenFinished(completion: @escaping () -> Void) { self.completion = completion }
         func finishDrain() {

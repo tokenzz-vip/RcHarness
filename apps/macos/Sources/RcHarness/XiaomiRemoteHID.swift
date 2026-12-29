@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import IOKit.hid
 
@@ -43,7 +44,7 @@ enum RemoteHIDUsages {
         (0x28, .buttonA), (0x65, .menu), (0x4B, .pageUp), (0x4E, .pageDown), (0x2A, .delete)
     ]) + bindings(page: 0x0C, [
         (0x224, .buttonB), (0x223, .home), (0xE9, .rightShoulder), (0xEA, .leftShoulder),
-        (0xCD, .playPause), (0xE2, .mute)
+        (0xCD, .playPause), (0xE2, .mute), (0x221, .options)
     ]) + bindings(page: 0x01, [(0x81, .power)])
 
     // On macOS the clickpad's center reports Selection, the TV key reports
@@ -64,7 +65,15 @@ enum RemoteHIDUsages {
         case .g10sProBT: candidates = g10sProBT
         case .siriRemote: candidates = siriRemote
         }
-        return candidates.filter { profile.inputs.contains($0.input) }
+        return candidates.filter { profile.macOSInputs.contains($0.input) }
+    }
+
+    static func suppressedSources(for profile: RemoteProfile) -> [UInt64] {
+        var sources = bindings(for: profile).map(\.source)
+        // G10 can send a keyboard pulse after AC Search for the same tap.
+        // Suppress its native action without registering another voice input.
+        if profile.adapter == .g10sProBT { sources.append(UInt64(0x07) << 32 | 0xAA) }
+        return sources.sorted()
     }
 
     private static func bindings(page: UInt32, _ entries: [(UInt32, ControllerInput)]) -> [Binding] {
@@ -78,13 +87,27 @@ final class XiaomiRemoteHIDParser {
     var voiceMode: VoiceTriggerMode = .hold
     private let bindings: [UInt64: ControllerInput]
     private var active: [UInt64: Set<ControllerInput>] = [:]
+    private var nativeMouseButtons: Set<CGMouseButton> = []
 
     init(profile: RemoteProfile = RemoteProfiles.xiaomiRC003) {
         self.profile = profile
         bindings = Dictionary(uniqueKeysWithValues: RemoteHIDUsages.bindings(for: profile).map { ($0.source, $0.input) })
     }
 
+    static func nativeDragButton(in sources: some Collection<XiaomiRemoteHIDParser>) -> CGMouseButton? {
+        [CGMouseButton.left, .right].first { button in
+            sources.contains { $0.nativeMouseButtons.contains(button) }
+        }
+    }
+
     func parse(usagePage: UInt32, usage: UInt32, value: Int) -> [XiaomiRemoteParsedEvent] {
+        // macOS delivers the click. Track it per interface only to classify D-pad movement.
+        if profile.adapter == .g10sProBT, usagePage == 0x09, usage == 1 || usage == 2 {
+            let button: CGMouseButton = usage == 1 ? .left : .right
+            if value == 1 { nativeMouseButtons.insert(button) }
+            if value == 0 { nativeMouseButtons.remove(button) }
+            return []
+        }
         let source = UInt64(usagePage) << 32 | UInt64(usage)
         if profile.adapter == .xiaomi, usagePage == 0x01, usage == 0x39 {
             let directions: [[ControllerInput]] = [
@@ -99,9 +122,14 @@ final class XiaomiRemoteHIDParser {
         }
         // On-request firmware may expose Voice Command independently of the
         // audio stream. Keep the verified hold parser unchanged.
-        let tapVoice: ControllerInput? = profile.supportsBLEVoice && (profile.supportsVoiceTap || voiceTapAvailable) && voiceMode == .tap
+        let tapVoice: ControllerInput? = profile.supportsBLEVoice && profile.adapter != .g10sProBT
+            && (profile.supportsVoiceTap || voiceTapAvailable) && voiceMode == .tap
             && usagePage == 0x0C && usage == 0xCF ? .options : nil
         guard let input = bindings[source] ?? tapVoice ?? active[source]?.first else { return [] }
+        if profile.adapter == .g10sProBT, input == .options {
+            // Accept only the first down and its matching up for each Search pulse.
+            guard value == (active[source] == nil ? 1 : 0) else { return [] }
+        }
         if value != 0 {
             active[source] = [input]
             return [.init(input: input, isPressed: true)]
@@ -116,6 +144,7 @@ final class XiaomiRemoteHIDParser {
     func reset() -> [XiaomiRemoteParsedEvent] {
         let events = ordered(Set(active.values.flatMap { $0 })).map { XiaomiRemoteParsedEvent(input: $0, isPressed: false) }
         active.removeAll()
+        nativeMouseButtons.removeAll()
         return events
     }
 
@@ -176,6 +205,23 @@ enum SiriButtonAccess {
     }
 }
 
+/// Several input interfaces can belong to one physical remote. Never merge
+/// interfaces whose identity is unknown, even when their product names match.
+enum RemoteHIDSources: Equatable {
+    case disconnected
+    case single(String?)
+    case ambiguous
+
+    init(physicalIDs: [String?]) {
+        guard let first = physicalIDs.first else { self = .disconnected; return }
+        guard let key = first?.lowercased(), !key.isEmpty else {
+            self = physicalIDs.count == 1 ? .single(nil) : .ambiguous
+            return
+        }
+        self = physicalIDs.allSatisfy { $0?.lowercased() == key } ? .single(key) : .ambiguous
+    }
+}
+
 @MainActor
 final class XiaomiRemoteHIDManager {
     // AppKit tracks a mouse press in a nested run loop. Keep receiving
@@ -185,12 +231,13 @@ final class XiaomiRemoteHIDManager {
     private let profiles: [RemoteProfile]
     private var manager: IOHIDManager?
     private var parsers: [ObjectIdentifier: XiaomiRemoteHIDParser] = [:]
+    var nativeDragButton: CGMouseButton? { XiaomiRemoteHIDParser.nativeDragButton(in: parsers.values) }
     private(set) var isConnected = false
     private(set) var connectedProfileIDs: Set<String> = []
     private var connectedDevices: Set<ObjectIdentifier> = []
     private var managesSiriButtons: Bool { profiles.count == 1 && profiles[0].adapter == .siriRemote }
     private var siriButtons: [ObjectIdentifier: (device: IOHIDDevice, access: SiriButtonAccess)] = [:]
-    let siriBattery = SiriRemoteBattery()
+    let accessoryBattery = RemoteAccessoryBattery()
     private var touchInputs: [ObjectIdentifier: SiriRemoteTouch] = [:]
     private var activeTouch: ObjectIdentifier?
     private var inputState = RemoteInputState<ObjectIdentifier>()
@@ -239,6 +286,7 @@ final class XiaomiRemoteHIDManager {
     }
 
     var onConnectionChange: ((Bool) -> Void)?
+    var onG10SourcesChange: ((RemoteHIDSources) -> Void)?
     var onProfileConnectionsChange: ((Set<String>) -> Void)?
     var onButtonInput: ((ControllerInput, Bool, SiriRemoteSource?) -> Void)?
     var onButtonCancelled: ((ControllerInput) -> Void)?
@@ -320,7 +368,8 @@ final class XiaomiRemoteHIDManager {
     }
 
     private func closeManager() {
-        siriBattery.update(buttons: [])
+        onG10SourcesChange?(.disconnected)
+        accessoryBattery.update(buttons: [])
         stopTouchInputs()
         guard let manager else { return }
         IOHIDManagerRegisterDeviceMatchingCallback(manager, nil, nil)
@@ -379,10 +428,14 @@ final class XiaomiRemoteHIDManager {
         }
         // Adding or removing another remote of the same generation does not
         // change isConnected, but it does change which battery we can show.
-        siriBattery.update(buttons: devices.compactMap { device in
-            guard parsers[ObjectIdentifier(device)]?.profile.adapter == .siriRemote else { return nil }
-            return SiriRemoteSource(device: device)
-        })
+        let buttons: [RemoteAccessoryBattery.Source] = devices.compactMap { device in
+            guard let profile = parsers[ObjectIdentifier(device)]?.profile, profile.usesAccessoryBattery else { return nil }
+            let id = IOHIDDeviceGetProperty(device, kIOHIDPhysicalDeviceUniqueIDKey as CFString) as? String
+            return .init(profile: profile, physicalID: id)
+        }
+        let g10IDs = buttons.filter { $0.profile.adapter == .g10sProBT }.map(\.physicalID)
+        onG10SourcesChange?(RemoteHIDSources(physicalIDs: g10IDs))
+        accessoryBattery.update(buttons: buttons)
         updateProtection()
     }
 
@@ -597,7 +650,8 @@ private func xiaomiRemoteInputReportReceived(
     report: UnsafeMutablePointer<UInt8>,
     reportLength: CFIndex
 ) {
-    guard result == kIOReturnSuccess, reportLength > 0, let context, let sender else { return }
+    guard result == kIOReturnSuccess, type == kIOHIDReportTypeInput, reportLength > 0,
+          let context, let sender else { return }
     let manager = Unmanaged<XiaomiRemoteHIDManager>.fromOpaque(context).takeUnretainedValue()
     guard MainActor.assumeIsolated({ manager.acceptsReport(from: sender) }) else { return }
     let prefix = UnsafeBufferPointer(start: report, count: min(reportLength, 16))

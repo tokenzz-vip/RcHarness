@@ -177,13 +177,13 @@ final class XiaomiRC001Tests: XCTestCase {
                                             profiles: [profile, RemoteProfiles.xiaomiRC003]) { arguments in
             switch arguments.first {
             case "list": return try JSONSerialization.data(withJSONObject: service)
-            case "dump":
-                let entries = current.map { ["Src": $0.source, "Dst": $0.destination] }
-                let record: [String: Any] = ["IORegistryEntryID": 7, "ServiceFilterDebug": [
-                    ["name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": ["UserKeyMapping": entries]],
-                ]]
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": [record]], format: .xml, options: 0)
             case "property":
+                let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
+                XCTAssertEqual(match["LocationID"], 42)
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    return hidMappingProperty(registryID: 7, mappings: current)
+                }
                 let payload = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments.last!.utf8)) as? [String: Any])
                 let entries = try XCTUnwrap(payload["UserKeyMapping"] as? [[String: NSNumber]])
                 current = try entries.map {

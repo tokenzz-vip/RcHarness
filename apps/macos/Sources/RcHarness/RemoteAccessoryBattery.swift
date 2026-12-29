@@ -1,14 +1,18 @@
 import Foundation
 import IOKit.ps
-import SiriRemoteSupport
 import notify
 
 /// The button HID service identifies the remote, but macOS publishes its
 /// charge separately as an accessory power source, even with voice disabled.
 @MainActor
-final class SiriRemoteBattery {
-    var onChange: ((Float?) -> Void)?
-    private var source: SiriRemoteSource?
+final class RemoteAccessoryBattery {
+    struct Source {
+        let profile: RemoteProfile
+        let physicalID: String?
+    }
+
+    var onChange: ((RemoteProfile, Float?) -> Void)?
+    private var source: Source?
     private var tokens: [Int32] = []
     private let read: () -> [[String: Any]]
 
@@ -20,14 +24,14 @@ final class SiriRemoteBattery {
         for token in tokens { notify_cancel(token) }
     }
 
-    func update(buttons: [SiriRemoteSource]) {
-        let next = buttons.count == 1 ? buttons.first : nil
-        guard let next, next.physicalID != nil else {
-            guard source != nil else { return }
+    func update(buttons: [Source]) {
+        guard let next = buttons.first, buttons.allSatisfy({ $0.profile == next.profile }),
+              case .single(.some) = RemoteHIDSources(physicalIDs: buttons.map(\.physicalID)) else {
+            guard let previous = source else { return }
             source = nil
             for token in tokens { notify_cancel(token) }
             tokens.removeAll()
-            onChange?(nil)
+            onChange?(previous.profile, nil)
             return
         }
         if source == nil {
@@ -46,21 +50,30 @@ final class SiriRemoteBattery {
 
     func refresh() {
         guard let source else { return }
-        onChange?(Self.level(for: source, in: read()))
+        onChange?(source.profile, Self.level(for: source, in: read()))
     }
 
-    static func level(for source: SiriRemoteSource, in accessories: [[String: Any]]) -> Float? {
-        guard let id = source.physicalID, SiriRemoteProfile(rawValue: source.productID) != nil else { return nil }
+    static func level(for source: Source, in accessories: [[String: Any]]) -> Float? {
+        let profile = source.profile
+        guard profile.usesAccessoryBattery, let id = source.physicalID, !id.isEmpty,
+              let vendor = profile.vendorID, let product = profile.productID else { return nil }
         let matches = accessories.filter {
             ($0["Accessory Identifier"] as? String)?.caseInsensitiveCompare(id) == .orderedSame
-                && $0[kIOPSVendorIDKey] as? Int == SiriRemoteProfile.vendorID
-                && $0[kIOPSProductIDKey] as? Int == source.productID
+                && $0[kIOPSVendorIDKey] as? Int == vendor
+                && $0[kIOPSProductIDKey] as? Int == product
                 && $0[kIOPSIsPresentKey] as? Bool != false
         }
         guard matches.count == 1, let info = matches.first,
+              !profile.requiresBLEIdentity || profile.matchesBluetoothName(info[kIOPSNameKey] as? String),
               let current = capacity(info[kIOPSCurrentCapacityKey]),
               let maximum = capacity(info[kIOPSMaxCapacityKey]),
-              maximum > 0, (0...maximum).contains(current) else { return nil }
+              maximum > 0, current >= 0 else { return nil }
+        // G10 firmware 0.0.1 reports 114–115 on a 100-point scale. Match
+        // macOS's displayed percentage without accepting invalid byte values.
+        if current > maximum {
+            guard profile.adapter == .g10sProBT, maximum == 100, current < 255 else { return nil }
+            return 1
+        }
         return Float(current) / Float(maximum)
     }
 

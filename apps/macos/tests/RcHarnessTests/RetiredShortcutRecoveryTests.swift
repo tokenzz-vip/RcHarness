@@ -22,16 +22,13 @@ final class RetiredShortcutRecoveryTests: XCTestCase {
                     result.append(try JSONSerialization.data(withJSONObject: record))
                     result.append(0x0A)
                 }
-            case "dump":
-                let records: [[String: Any]] = mappings.map { id, entries in
-                    ["IORegistryEntryID": id, "ServiceFilterDebug": [[
-                        "name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": [
-                            "UserKeyMapping": entries.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                }
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": records], format: .xml, options: 0)
             case "property":
                 let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
                 let id = try XCTUnwrap(match["LocationID"])
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    return hidMappingProperty(registryID: id, mappings: try XCTUnwrap(mappings[id]))
+                }
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])
                 let requested = try XCTUnwrap(body["UserKeyMapping"]).map {
                     RemoteKeyMapping(source: $0["HIDKeyboardModifierMappingSrc"]!, destination: $0["HIDKeyboardModifierMappingDst"]!)

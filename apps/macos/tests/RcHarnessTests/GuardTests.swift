@@ -2,6 +2,24 @@ import XCTest
 @testable import RcHarness
 
 final class GuardTests: XCTestCase {
+    func testScopedMappingReadRequiresExactlyOneMatchingService() throws {
+        let id = 0x10009e91a
+        let header = "RegistryID  Key                   Value\n"
+        let row = "10009e91a   UserKeyMapping   "
+        let mapping = RemoteKeyMapping(source: 0x70000003E, destination: 0xC000000E9)
+        let data = hidMappingProperty(registryID: id, mappings: [mapping])
+        XCTAssertEqual(try RemoteVolumeGuardWorker.decodeMappings(data, registryID: UInt64(id)), [mapping])
+        for empty in ["(null)", "(\n)"] {
+            XCTAssertEqual(try RemoteVolumeGuardWorker.decodeMappings(
+                Data((header + row + empty + "\n").utf8), registryID: UInt64(id)), [])
+        }
+        for invalid in ["", "10009e91b   UserKeyMapping   (null)", row + "(null)\n" + row + "()",
+                        row + "({ HIDKeyboardModifierMappingSrc = 42; })", row + "(invalid)"] {
+            XCTAssertThrowsError(try RemoteVolumeGuardWorker.decodeMappings(
+                Data((header + invalid).utf8), registryID: UInt64(id)))
+        }
+    }
+
     func testVoiceOnlyRestorePreservesAnotherToolsChangesToOrdinaryKeys() {
         let voiceSources = RemoteVolumeSuppression.inactiveVoiceSources(for: RemoteProfiles.xiaomiRC001)
         let original = [RemoteKeyMapping(source: 0x70000003E, destination: 0x700000004),
@@ -38,12 +56,11 @@ final class GuardTests: XCTestCase {
                         "VendorID": xiaomi.vendorID!, "ProductID": xiaomi.productID!, "LocationID": 42,
                         "PrimaryUsagePage": 1, "PrimaryUsage": 6]
                     return try JSONSerialization.data(withJSONObject: service)
-                case "dump":
-                    let record: [String: Any] = ["IORegistryEntryID": 7, "ServiceFilterDebug": [
-                        ["name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": [
-                            "UserKeyMapping": current.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                    return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": [record]], format: .xml, options: 0)
                 case "property":
+                    if arguments[3] == "--get" {
+                        XCTAssertEqual(arguments[4], "UserKeyMapping")
+                        return hidMappingProperty(registryID: 7, mappings: current)
+                    }
                     writes += 1
                     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])
                     current = try XCTUnwrap(body["UserKeyMapping"]).map {
@@ -93,15 +110,13 @@ final class GuardTests: XCTestCase {
                         data.append(try JSONSerialization.data(withJSONObject: record))
                         data.append(0x0A)
                     }
-                case "dump":
-                    let records = current.map { id, mappings in
-                        ["IORegistryEntryID": id, "ServiceFilterDebug": [["name": "com.apple.iokit.hid.IOHIDKeyboardFilter",
-                            "plugin": ["UserKeyMapping": mappings.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                    }
-                    return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": records], format: .xml, options: 0)
                 case "property":
                     let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
                     let id = try XCTUnwrap(match["LocationID"])
+                    if arguments[3] == "--get" {
+                        XCTAssertEqual(arguments[4], "UserKeyMapping")
+                        return hidMappingProperty(registryID: id, mappings: try XCTUnwrap(current[id]))
+                    }
                     writes.append(id)
                     let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])
                     current[id] = try XCTUnwrap(body["UserKeyMapping"]).map {
@@ -144,6 +159,7 @@ final class GuardTests: XCTestCase {
         let original = [RemoteKeyMapping(source: 0x700000052, destination: 0x700000004)]
         var current: [Int: [RemoteKeyMapping]] = [1: original, 2: original]
         var writes: [Int] = []
+        var reads: [Int] = []
         let identity = RemoteVolumeGuardWorker.DeviceIdentity(modelNumber: { _ in profile.model },
             productName: { $0 == 1 || $0 == 2 ? profile.model : nil }, transport: { _ in "Bluetooth Low Energy" })
         let worker = RemoteVolumeGuardWorker(directory: directory, input: pipe.fileHandleForReading,
@@ -177,15 +193,14 @@ final class GuardTests: XCTestCase {
                     data.append(try JSONSerialization.data(withJSONObject: record))
                     data.append(0x0A)
                 }
-            case "dump":
-                let records = current.map { id, mappings in
-                    ["IORegistryEntryID": id, "ServiceFilterDebug": [["name": "com.apple.iokit.hid.IOHIDKeyboardFilter",
-                        "plugin": ["UserKeyMapping": mappings.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                }
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": records], format: .xml, options: 0)
             case "property":
                 let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
                 let id = try XCTUnwrap(match["LocationID"]) - 10
+                if arguments[3] == "--get" {
+                    reads.append(id)
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    return hidMappingProperty(registryID: id, mappings: try XCTUnwrap(current[id]))
+                }
                 writes.append(id)
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])
                 current[id] = try XCTUnwrap(body["UserKeyMapping"]).map {
@@ -198,6 +213,7 @@ final class GuardTests: XCTestCase {
         }
 
         XCTAssertTrue(worker.run())
+        XCTAssertEqual(reads, [1, 1, 1, 1], "Read only the matched keyboard, before and after each write")
         XCTAssertEqual(writes, [1, 1], "Only the keyboard service may receive temporary mappings")
         XCTAssertEqual(current[1], original)
         XCTAssertEqual(current[2], original)
@@ -212,7 +228,6 @@ final class GuardTests: XCTestCase {
         var listCalls = 0
         // LocationID is missing, so the guard can never write a safe mapping.
         let service = Data(#"{"type":"service","IORegistryEntryID":7,"VendorID":10007,"ProductID":12984}"#.utf8)
-        let dump = try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": []], format: .xml, options: 0)
         let worker = RemoteVolumeGuardWorker(
             directory: directory, input: pipe.fileHandleForReading,
             retryMilliseconds: 5, maximumRetryMilliseconds: 40,
@@ -222,7 +237,8 @@ final class GuardTests: XCTestCase {
                 lock.lock(); listCalls += 1; lock.unlock()
                 return service
             }
-            return dump
+            XCTFail("An unidentified service must not trigger a mapping read or write")
+            throw NSError(domain: "unexpectedCommand", code: 1)
         }
         let finished = expectation(description: "guard exits on EOF")
         // The worker is confined to this background thread until it returns.
@@ -267,12 +283,11 @@ final class GuardTests: XCTestCase {
             switch arguments.first {
             case "list":
                 return try JSONSerialization.data(withJSONObject: service)
-            case "dump":
-                let entries = current.map { ["Src": $0.source, "Dst": $0.destination] }
-                let record: [String: Any] = ["IORegistryEntryID": 7, "ServiceFilterDebug": [
-                    ["name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": ["UserKeyMapping": entries]]]]
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": [record]], format: .xml, options: 0)
             case "property":
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    return hidMappingProperty(registryID: 7, mappings: current)
+                }
                 writes += 1
                 if writes == 2 { throw NSError(domain: "transient", code: 1) }
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])

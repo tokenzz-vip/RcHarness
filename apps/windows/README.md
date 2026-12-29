@@ -1,11 +1,11 @@
 # RcHarness Windows x64 开发预览
 
-Windows 版可以为蓝牙遥控器配置快捷键、常用语和组合动作，并按前台应用切换方案。**启用映射后，实体遥控器会向当前窗口发送输入。Windows 原生按键仍可能同时生效。** 已在一台 Chromecast G9N9N 上验证点按收音和微信输入法转写。其他型号和长按收音仍待实测。
+Windows 版可以为蓝牙遥控器配置快捷键、常用语和组合动作，并按前台应用切换方案。**启用映射后，实体遥控器会向当前窗口发送输入。Windows 原生按键仍可能同时生效。** 一台 Chromecast G9N9N 可以点按收音并通过微信输入法出字，但 Windows 未收到普通按键报告。遥控器收音需要另备虚拟声卡。
 
 ## 第一次使用
 
-1. 在 [GitHub Releases](https://github.com/tokenzz-vip/RcHarness/releases) 中查找 `windows-v` 开头的预览版。下载 `RcHarness-windows-x86_64.zip` 和 `SHA256SUMS`。预览程序未签名。可在 PowerShell 运行 `Get-FileHash .\RcHarness-windows-x86_64.zip -Algorithm SHA256`，与同版校验文件核对。
-2. 解压到固定目录，打开 `RcHarness.exe`，在首次设置向导选择型号。完成系统检查后，点「打开蓝牙设置」，按下表配对。连接后按一次方向键或 OK。向导会暂停普通映射，检测期间 Windows 仍可能执行原生按键操作。
+1. 在 [GitHub Releases](https://github.com/tokenzz-vip/RcHarness/releases) 中查找 `windows-v` 开头的预览版。找不到时可[从源码构建](#从源码构建)，直接运行 `target/release/RcHarness.exe`。如有预览包，下载 `RcHarness-windows-x86_64.zip` 和 `SHA256SUMS`。预览程序未签名，可在 PowerShell 运行 `Get-FileHash .\RcHarness-windows-x86_64.zip -Algorithm SHA256`，与同版校验文件核对后解压到固定目录。
+2. 启动 `RcHarness.exe`，在首次设置向导选择型号。完成系统检查后，点「打开蓝牙设置」，按下表配对。连接后按一次方向键或 OK。向导会暂停普通映射，检测期间 Windows 仍可能执行原生按键操作。
 3. 七步向导还会设置麦克风、核对快捷键和试用语音。试用时会向目标窗口发送听写快捷键。确认实际听写结果后，点「开始使用」启用映射。再次运行向导会保留原来的映射开关。
 4. 只想使用按键时，点「稍后设置」进入设置页，核对右上角型号，再点「已暂停」旁的开关启用映射。未完成首次设置前，每次启动会暂停映射并重新进入向导。可从「设置 → 首次使用」或托盘重新进入向导。重启、切换型号或断连后需重新按键检测连接。
 

@@ -9,11 +9,6 @@ enum RemoteAdapter: Equatable {
     var usesATVVVoiceButton: Bool { self == .chromecast }
 }
 
-enum RemoteValidation: String {
-    case voiceVerified = "语音已实测"
-    case hidPreview = "按键适配待实测"
-}
-
 enum SiriRemoteGeneration: Int {
     case second = 2, third, fourth
 
@@ -47,30 +42,33 @@ struct RemoteProfile: Identifiable, Equatable {
     let bluetoothNames: Set<String>
     /// Normalized name fragments matched as substrings.
     let bluetoothNameFragments: [String]
-    /// Physical inputs supported by this remote, also used to size usage rankings.
+    /// Base inputs exported to the shared device catalog.
     let inputs: [ControllerInput]
+    /// The G10 voice key is handled by the Mac client only.
+    var macOSInputs: [ControllerInput] { adapter == .g10sProBT ? inputs + [.options] : inputs }
     var adapter: RemoteAdapter = .xiaomi
     /// Exact IOHID Product strings for models whose VID/PID is not yet captured.
     var hidProductNames: [String] = []
     /// Physical appearance is independent of the shared HID/voice adapter.
     var artwork: RemoteArtwork = .xiaomi2Pro
-    var validation: RemoteValidation?
     /// PnP vendor namespaces observed for this model's exact VID/PID.
     var voicePnPVendorIDSources: Set<UInt8> = [2]
     /// Physical buttons held together to enter Bluetooth pairing mode.
     var pairingButtons: [ControllerInput] = []
     var pairingHint: String = ""
-    /// Firmware emits a distinct command for a hold or handles it locally.
-    var singlePressInputs: Set<ControllerInput> = []
+    /// Limit software gestures when firmware handles a press itself.
+    var triggerOverrides: [ControllerInput: [ButtonTrigger]] = [:]
 
     func supportedTriggers(for input: ControllerInput) -> [ButtonTrigger] {
-        singlePressInputs.contains(input) ? [.single] : input.supportedTriggers
+        triggerOverrides[input] ?? input.supportedTriggers
     }
 
     var modelCaption: String {
         guard case .siriRemote(let generation) = artwork else { return model }
         return "\(model) · \(generation.chargingPort)"
     }
+
+    var modelSubtitle: String? { modelCaption == shortName ? nil : modelCaption }
 
     var siriManagementMatching: [String: Int]? {
         guard adapter == .siriRemote, vendorID == SiriRemoteProfile.vendorID, let productID else { return nil }
@@ -146,9 +144,15 @@ struct RemoteProfile: Identifiable, Equatable {
         return matchesHID(vendorID: vendorID, productID: productID, name: name, transport: transport, modelNumber: model)
     }
 
-    var supportsVoiceInput: Bool { inputs.contains(.options) }
-    var supportsBLEVoice: Bool { !voiceModelNumbers.isEmpty }
-    var supportsVoicePnPIdentity: Bool { adapter == .chromecast && vendorID != nil && productID != nil }
+    var supportsVoiceInput: Bool { macOSInputs.contains(.options) }
+    // G10 reports a short search pulse even when the voice button stays down.
+    var supportsVoiceHold: Bool { adapter != .g10sProBT }
+    var supportsRemoteMicrophone: Bool { supportsBLEVoice || adapter == .siriRemote }
+    var supportsBLEVoice: Bool { adapter == .g10sProBT || !voiceModelNumbers.isEmpty }
+    var usesAccessoryBattery: Bool { adapter == .siriRemote || adapter == .g10sProBT }
+    var supportsVoicePnPIdentity: Bool {
+        (adapter == .chromecast || adapter == .g10sProBT) && vendorID != nil && productID != nil
+    }
 
     func label(for input: ControllerInput) -> String {
         if adapter == .g10sProBT && input == .home { return "主页（长按返回）" }
@@ -201,7 +205,6 @@ enum RemoteProfiles {
         inputs: [.buttonA, .buttonB, .buttonY, .options, .menu, .home, .power,
                  .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .leftShoulder, .rightShoulder],
         artwork: .xiaomi2,
-        validation: .voiceVerified,
         pairingButtons: [.home, .menu],
         pairingHint: "保持同时长按，直到遥控器出现在蓝牙设置的“附近设备”中，再松开并点击“连接”。"
     )
@@ -220,7 +223,6 @@ enum RemoteProfiles {
         bluetoothNameFragments: ["xiaomi bluetooth remote 2", "小米蓝牙遥控器"],
         inputs: [.buttonA, .buttonB, .buttonY, .options, .menu, .home, .power,
                  .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .leftShoulder, .rightShoulder],
-        validation: .voiceVerified,
         pairingButtons: [.home, .menu],
         pairingHint: "保持同时长按，直到遥控器出现在蓝牙设置的“附近设备”中，再松开并点击“连接”。"
     )
@@ -238,7 +240,6 @@ enum RemoteProfiles {
                  .mute, .inputSource, .youtube, .netflix],
         adapter: .chromecast,
         artwork: .chromecast,
-        validation: .voiceVerified,
         voicePnPVendorIDSources: [1, 2],
         pairingButtons: [.buttonB, .home],
         pairingHint: "同时长按约 3 秒，直到指示灯开始闪烁，再在蓝牙设置中选择遥控器并点击“连接”。"
@@ -250,15 +251,18 @@ enum RemoteProfiles {
         id: "g10s-pro-bt", displayName: "G10S PRO BT 飞鼠遥控器",
         shortName: "G10S PRO BT", model: "G10S PRO BT", keyProfilePrefix: "G10-",
         vendorID: 0x620A, productID: 0x0407,
-        voiceModelNumbers: [], supportsVoiceTap: false,
+        voiceModelNumbers: [], supportsVoiceTap: true,
         bluetoothNames: ["g10_remote", "g10-remote", "g10 remote", "g10s pro bt", "g10s-pro-bt", "g10s_pro_bt", "g10s pro"],
         bluetoothNameFragments: [],
         inputs: [.power, .playPause, .dpadUp, .dpadDown, .dpadLeft, .dpadRight, .buttonA,
                  .buttonB, .home, .menu, .pageUp, .pageDown, .rightShoulder, .leftShoulder, .delete, .mute],
-        adapter: .g10sProBT, artwork: .g10sProBT, validation: .hidPreview,
+        adapter: .g10sProBT, artwork: .g10sProBT,
+        voicePnPVendorIDSources: [1],
         pairingButtons: [.buttonA, .buttonB],
         pairingHint: "仅支持蓝牙直连。同时长按 OK 和返回键，待指示灯闪烁后，在 Mac 蓝牙设置中连接 G10_REMOTE。",
-        singlePressInputs: [.buttonB, .home, .menu]
+        // Two Back reports can form a double tap. A hold reports Home instead.
+        // Holding Menu toggles the backlight locally without a HID report.
+        triggerOverrides: [.buttonB: [.single, .double], .home: [.single], .menu: [.single, .double]]
     )
 
     // AppleEmbeddedBluetoothButtons uses the Bluetooth SIG vendor ID.

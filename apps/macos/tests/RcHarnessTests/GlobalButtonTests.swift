@@ -306,19 +306,83 @@ final class GlobalButtonTests: XCTestCase {
         XCTAssertEqual(restored.globalButtons.buttons.compactMap(\.input), [.power, .home])
     }
 
-    func testNewRemotesSeedThreeOrderedGlobalKeysAndRestoreIndependentEdits() throws {
-        func thirdButton(_ remote: RemoteProfile) -> ControllerInput {
+    func testG10MigratesStandaloneHomeOnceEvenWhenAnotherRemoteIsSelected() throws {
+        let remote = RemoteProfiles.g10sProBT
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        model.selectRemoteProfile(remote.id)
+        model.selectRemoteProfile(RemoteProfiles.xiaomiRC003.id)
+        var backup = model.configurationBackup()
+        var previous = try XCTUnwrap(backup.remoteKeyConfigurations?[remote.id])
+        let custom = ButtonMapping(action: .copy)
+        previous.globalButtons.buttons[1] = GlobalButtonEntry(input: .home, single: custom)
+        previous.globalButtons.buttons[2].input = .playPause
+        let edited = try XCTUnwrap(previous.profiles.firstIndex { $0.id != SavedKeyProfile.defaultID })
+        previous.profiles[edited].mapping[.home] = ButtonMapping(action: .paste)
+        backup.remoteKeyConfigurations?[remote.id] = previous
+        try model.applyConfiguration(backup)
+        XCTAssertTrue(model.isGlobalInput(.home), "Xiaomi keeps its own Home binding")
+        model.selectRemoteProfile(remote.id)
+        XCTAssertFalse(model.isGlobalInput(.home))
+        XCTAssertEqual(model.globalButtons.buttons.map(\.input), [.power, nil, .playPause])
+        XCTAssertEqual(model.defaultMapping[.home], custom)
+        XCTAssertEqual(model.profiles[edited].mapping[.home].action, .paste)
+        model.activateProfile(model.defaultProfileID)
+        model.update(ButtonMapping(action: .enter), for: .home, trigger: .single)
+        model.flushPendingWrites()
+        let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        XCTAssertEqual(restored.defaultMapping[.home].action, .enter)
+        XCTAssertFalse(restored.isGlobalInput(.home))
+    }
+
+    func testG10LegacyStartupPreservesExplicitlyDisabledHome() {
+        let globals = GlobalButtonSettings(additionalButtons: [GlobalButtonEntry(input: .home)])
+        SettingsStorage.save(globals, SettingsKeys.Stored.globalButtons, defaults: defaults)
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
+        XCTAssertFalse(model.isGlobalInput(.home))
+        XCTAssertEqual(model.effectiveMapping[.home].action, .disabled)
+        XCTAssertEqual(model.effectiveMapping[.buttonB].action, .escape)
+    }
+
+    func testG10LegacyImportMergesDualAssignmentsAndPreservesRequiredPower() throws {
+        let remote = RemoteProfiles.g10sProBT
+        let home = GlobalButtonEntry(input: .home, single: ButtonMapping(action: .copy))
+        let power = GlobalButtonEntry(input: .power, single: ButtonMapping(action: .paste))
+        let back = GlobalButtonEntry(input: .buttonB, single: ButtonMapping(action: .escape),
+                                     double: ButtonMapping(action: .enter))
+        var backup = SettingsBackup(mapping: .defaults(for: remote, macros: []), profiles: [],
+                                    macros: [], phrases: [], globalButtons: .init(buttons: [home, power, back]))
+        let combined = try PreparedConfiguration(backup, remoteProfile: remote).backup
+        let globals = try XCTUnwrap(combined.globalButtons)
+        XCTAssertEqual(globals.buttons[0], power)
+        XCTAssertEqual(globals.buttons.map(\.input), [.power, nil, .buttonB])
+        let mapping = globals.applying(to: combined.mapping, profile: remote)
+        XCTAssertEqual(mapping[.buttonB], back.single)
+        XCTAssertEqual(mapping[.buttonB, .double], back.double)
+        XCTAssertEqual(mapping[.home], home.single)
+
+        backup.globalButtons = .init(buttons: [home])
+        let migrated = try PreparedConfiguration(backup, remoteProfile: remote).backup
+        XCTAssertEqual(migrated.globalButtons?.input, .power)
+        XCTAssertEqual(migrated.globalButtons?.single.action, .openHarnessSwitcher)
+        XCTAssertEqual(migrated.mapping[.home], home.single)
+        XCTAssertEqual(migrated.remoteKeyConfigurations?[remote.id]?.profiles, migrated.profiles)
+    }
+
+    func testNewRemotesSeedThreeOrderedGlobalSlotsAndRestoreIndependentEdits() throws {
+        func globalInputs(_ remote: RemoteProfile) -> [ControllerInput] {
             switch remote.adapter {
-            case .xiaomi: .buttonY
-            case .chromecast: .inputSource
-            case .siriRemote, .g10sProBT: .playPause
+            case .xiaomi: [.power, .home, .buttonY]
+            case .chromecast: [.power, .home, .inputSource]
+            case .siriRemote: [.power, .home, .playPause]
+            case .g10sProBT: [.power, .buttonB, .menu]
             }
         }
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         for remote in RemoteProfiles.all {
             model.selectRemoteProfile(remote.id)
-            let third = thirdButton(remote)
-            XCTAssertEqual(model.globalButtons.buttons.map(\.input), [.power, .home, third])
+            let inputs = globalInputs(remote)
+            let third = inputs[2]
+            XCTAssertEqual(model.globalButtons.buttons.map(\.input), inputs)
             XCTAssertEqual(model.effectiveMapping[.home].action, .showDesktop)
             XCTAssertEqual(model.effectiveMapping[.home, .double].action, remote.adapter == .g10sProBT ? .disabled : .escape)
             if remote.adapter == .siriRemote || remote.adapter == .g10sProBT {
@@ -327,7 +391,7 @@ final class GlobalButtonTests: XCTestCase {
                 XCTAssertEqual(model.effectiveMapping[.home, .long].action, siri ? .switchToNativeMode : .disabled)
                 XCTAssertEqual(model.effectiveMapping[third].action, .playPause)
                 XCTAssertEqual(model.effectiveMapping[third, .double].action, .switchApplications)
-                XCTAssertEqual(model.effectiveMapping[third, .long].action, .showAllWindows)
+                XCTAssertEqual(model.effectiveMapping[third, .long].action, siri ? .showAllWindows : .disabled)
             } else {
                 XCTAssertEqual(model.effectiveMapping[.home, .long].action, .disabled)
                 XCTAssertEqual(model.effectiveMapping[third].action, .switchApplications)
@@ -341,9 +405,9 @@ final class GlobalButtonTests: XCTestCase {
         let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         for remote in RemoteProfiles.all {
             restored.selectRemoteProfile(remote.id)
-            let third = thirdButton(remote)
-            XCTAssertEqual(restored.globalButtons.buttons.map(\.input), [.power, .home, third])
-            XCTAssertEqual(restored.effectiveMapping[third, .double].action, .paste)
+            let inputs = globalInputs(remote)
+            XCTAssertEqual(restored.globalButtons.buttons.map(\.input), inputs)
+            XCTAssertEqual(restored.effectiveMapping[inputs[2], .double].action, .paste)
         }
     }
 
@@ -359,7 +423,9 @@ final class GlobalButtonTests: XCTestCase {
             model.setGlobalInput(nil, at: 1)
             model.setGlobalInput(nil, at: 2)
             XCTAssertEqual(model.globalButtons.buttons.map(\.input), [.power, nil, nil])
-            XCTAssertEqual(model.globalButtons.buttons[1].single.action, .showDesktop)
+            var unassigned = original.buttons[1]
+            unassigned.input = nil
+            XCTAssertEqual(model.globalButtons.buttons[1], unassigned)
             XCTAssertEqual(model.effectiveMapping[.home], model.mapping[.home])
             expected[remote.id] = model.globalButtons
         }

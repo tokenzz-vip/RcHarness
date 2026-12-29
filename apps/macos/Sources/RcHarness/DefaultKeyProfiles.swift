@@ -51,7 +51,8 @@ extension RemoteMapping {
         mapping[menu] = preset.action(named: preset.menuSingle, macros: macros)
         let menuDouble = profile.adapter == .chromecast
             ? preset.chromecastMenuDouble ?? preset.menuDouble : preset.menuDouble
-        if profile.supportedTriggers(for: menu).contains(.double) {
+        // Preserve immediate Menu presses on G10 until the user assigns a double tap.
+        if profile.adapter != .g10sProBT && profile.supportedTriggers(for: menu).contains(.double) {
             mapping[menu, .double] = preset.action(named: menuDouble, macros: macros)
         }
         if profile.id == RemoteProfiles.xiaomiRC001.id && harnessID == "chatgpt" {

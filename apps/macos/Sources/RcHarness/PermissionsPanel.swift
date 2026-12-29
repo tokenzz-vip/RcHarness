@@ -10,9 +10,9 @@ struct PermissionsPanel: View {
 
     var body: some View {
         SettingsPanel("权限", symbol: "shield.lefthalf.filled", spacing: SettingsStyle.Spacing.controls) {
-            permissionRow("蓝牙", detail: model.remoteProfile.supportsBLEVoice ? "连接遥控器及其语音服务" : "在系统蓝牙设置中配对遥控器",
+            permissionRow("蓝牙", detail: model.requiresBluetoothPermission ? "连接遥控器及其语音服务" : "在系统蓝牙设置中配对遥控器",
                           symbol: "antenna.radiowaves.left.and.right", granted: model.bluetoothGranted,
-                          required: model.remoteProfile.supportsBLEVoice) {
+                          required: model.requiresBluetoothPermission) {
                 openSystemSettings("x-apple.systempreferences:com.apple.BluetoothSettings")
             }
             Divider()
@@ -25,7 +25,7 @@ struct PermissionsPanel: View {
                 _ = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
                 openSystemSettings("x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")
             }
-            if model.remoteProfile.supportsVoiceInput {
+            if model.remoteProfile.supportsRemoteMicrophone {
                 Divider()
                 permissionRow("麦克风", detail: model.useRemoteMicrophone ? "将遥控器语音写入回环设备" : "当前使用目标工具选择的麦克风",
                               symbol: "mic", granted: model.microphoneGranted, required: model.useRemoteMicrophone) {

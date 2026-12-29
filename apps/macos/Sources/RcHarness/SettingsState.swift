@@ -87,6 +87,19 @@ struct GlobalButtonEntry: Codable, Equatable, Identifiable {
     var double: ButtonMapping
     var long: ButtonMapping
 
+    subscript(trigger: ButtonTrigger) -> ButtonMapping {
+        get {
+            switch trigger { case .single: single; case .double: double; case .long: long }
+        }
+        set {
+            switch trigger {
+            case .single: single = newValue
+            case .double: double = newValue
+            case .long: long = newValue
+            }
+        }
+    }
+
     init(id: UUID = UUID(), input: ControllerInput? = nil,
          single: ButtonMapping = ButtonMapping(action: .disabled),
          double: ButtonMapping = ButtonMapping(action: .disabled),
@@ -242,17 +255,15 @@ struct GlobalButtonSettings: Codable, Equatable {
     static func defaults(for profile: RemoteProfile) -> Self {
         if profile.adapter == .siriRemote || profile.adapter == .g10sProBT {
             let siri = profile.adapter == .siriRemote
-            // Siri Remote reserves a held Power for macOS. On G10, Home
-            // is already the firmware's long press of the Back key.
-            var tv = homeButton
-            if siri { tv.long = ButtonMapping(action: .switchToNativeMode) }
-            else { tv.double = ButtonMapping(action: .disabled) }
+            // G10 reports Home as a long press of the physical Back key.
+            var second = siri ? homeButton : GlobalButtonEntry(input: .buttonB, single: ButtonMapping(action: .escape))
+            second.long = ButtonMapping(action: siri ? .switchToNativeMode : .showDesktop)
             return Self(long: ButtonMapping(action: siri ? .disabled : .switchToNativeMode), additionalButtons: [
-                tv,
-                GlobalButtonEntry(input: .playPause, single: ButtonMapping(action: .playPause),
+                second,
+                GlobalButtonEntry(input: siri ? .playPause : .menu, single: ButtonMapping(action: .playPause),
                                   double: ButtonMapping(action: .switchApplications),
                                   long: ButtonMapping(action: .showAllWindows))
-            ], voiceTarget: siri ? .siri : .dictation)
+            ], voiceTarget: siri ? .siri : .dictation, voiceMode: siri ? .hold : .tap)
         }
         let tapShortcut = profile.adapter == .chromecast
             ? VoiceShortcutChoice.pairs.first { $0.keys == [.function, .leftCommand] }!.shortcut
@@ -265,6 +276,37 @@ struct GlobalButtonSettings: Codable, Equatable {
                 long: ButtonMapping(action: .showDesktop))
         ], voiceTapShortcut: tapShortcut, voiceMode: profile.adapter == .chromecast ? .tap : .hold)
             .normalized(for: profile)
+    }
+
+    /// Older G10 settings assigned the firmware Home report on its own.
+    /// Remove that assignment once, keeping edits to the combined key on later loads.
+    mutating func migrateG10Home(for remote: RemoteProfile, profiles: inout [SavedKeyProfile]) {
+        guard remote.adapter == .g10sProBT,
+              let home = buttons.firstIndex(where: { $0.input == .home }) else { return }
+        let action = buttons[home].single
+        if let back = buttons.firstIndex(where: { $0.input == .buttonB }) {
+            buttons[back].long = action
+        } else {
+            for index in profiles.indices {
+                let previous = profiles[index].mapping.buttons[ControllerInput.home.rawValue]
+                if previous == nil || previous?.action == .showDesktop {
+                    profiles[index].mapping[.home] = action
+                }
+            }
+        }
+        buttons[home].input = nil
+        if buttons[home].double.action == .disabled && buttons[home].long.action == .disabled {
+            buttons[home].single = ButtonMapping(action: .escape)
+            buttons[home].long = action
+        }
+        // The first row cannot be empty. Do not assign a former Home action to Power.
+        if home == 0 {
+            if let power = buttons.firstIndex(where: { $0.input == .power }) {
+                buttons.swapAt(0, power)
+            } else {
+                buttons.insert(Self.defaults(for: remote).buttons[0], at: 0)
+            }
+        }
     }
 
     func normalized(for profile: RemoteProfile = RemoteProfiles.xiaomiRC003,
@@ -290,14 +332,15 @@ struct GlobalButtonSettings: Codable, Equatable {
             result.buttons.append(GlobalButtonEntry())
         }
         // Older configurations could assign the ordinary global role to the voice key.
-        if result.buttons[0].input == nil || result.input == .options || !profile.inputs.contains(result.input) {
+        let keys = profile.physicalInputs
+        if result.buttons[0].input == nil || result.input == .options || !keys.contains(result.input) {
             result.input = .power
         }
         var usedInputs: Set<ControllerInput> = [result.input]
         if result.buttons.count > 1 {
             for index in result.buttons.indices.dropFirst() {
                 guard let input = result.buttons[index].input,
-                      input != .options, profile.inputs.contains(input), usedInputs.insert(input).inserted else {
+                      input != .options, keys.contains(input), usedInputs.insert(input).inserted else {
                     result.buttons[index].input = nil
                     continue
                 }
@@ -311,7 +354,8 @@ struct GlobalButtonSettings: Codable, Equatable {
         // The old Fn start/stop-tap switch is unrelated to latch-to-talk.
         result.voiceFnTap = false
         result.voiceTapShortcut = VoiceShortcutChoice.normalized(result.voiceTapShortcut, mode: .tap)
-        if result.voiceMode == nil || !voiceTapAvailable { result.voiceMode = .hold }
+        if !profile.supportsVoiceHold { result.voiceMode = .tap }
+        else if result.voiceMode == nil || !voiceTapAvailable { result.voiceMode = .hold }
         return result
     }
 
@@ -327,15 +371,15 @@ struct GlobalButtonSettings: Codable, Equatable {
         var result = mapping
         for button in settings.buttons {
             guard let input = button.input else { continue }
-            result[input, .single] = button.single
-            result[input, .double] = button.double
-            result[input, .long] = button.long
+            for target in profile.mappingTargets(for: input) {
+                result[target.input, target.trigger] = button[profile.physicalTrigger(for: target)]
+            }
         }
-        // A global entry can move between keys. Preserve the saved gestures,
-        // but never delay a firmware-generated single press to await them.
-        for input in profile.singlePressInputs {
-            result[input, .double] = ButtonMapping(action: .disabled)
-            result[input, .long] = ButtonMapping(action: .disabled)
+        // Mask unsupported gestures without erasing bindings when a global entry moves.
+        for (input, triggers) in profile.triggerOverrides {
+            for trigger in ButtonTrigger.allCases where !triggers.contains(trigger) {
+                result[input, trigger] = ButtonMapping(action: .disabled)
+            }
         }
         for trigger in ButtonTrigger.allCases { result[.options, trigger] = ButtonMapping(action: .disabled) }
         guard profile.supportsVoiceInput else { return result }
@@ -411,6 +455,12 @@ struct RemoteKeyConfiguration: Codable, Equatable {
 
     static func normalized(_ configurations: [String: Self]) -> [String: Self] {
         var result = configurations.mapValues { $0.normalized() }
+        let g10 = RemoteProfiles.g10sProBT
+        if var config = result[g10.id] {
+            config.globalButtons.migrateG10Home(for: g10, profiles: &config.profiles)
+            config.globalButtons = config.globalButtons.normalized(for: g10)
+            result[g10.id] = config
+        }
         // Older backups can also contain tap mode on an inactive Siri Remote.
         for profile in RemoteProfiles.all where profile.adapter == .siriRemote {
             guard let buttons = result[profile.id]?.globalButtons else { continue }

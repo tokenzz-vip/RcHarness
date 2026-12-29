@@ -122,26 +122,23 @@ final class ProjectAuditSuppressionTests: XCTestCase {
                     data.append(try JSONSerialization.data(withJSONObject: record))
                     data.append(0x0A)
                 }
-            case "dump":
-                // Both services have voice-only protection. Before a later model
-                // lookup expands ownership, another utility remaps an ordinary key.
-                if !changedByOtherTool,
-                   current.values.allSatisfy({ $0.contains { $0.source == 0x70000003E && $0.destination == 0 } }) {
-                    current[1]?.removeAll { $0.source == up }
-                    if !removingMapping { current[1]?.append(latest) }
-                    changedByOtherTool = true
-                    resolved = true
-                    try pipe.fileHandleForWriting.write(contentsOf: Data("mapping\n".utf8))
-                }
-                let records: [[String: Any]] = current.map { id, mappings in
-                    ["IORegistryEntryID": id, "ServiceFilterDebug": [[
-                        "name": "com.apple.iokit.hid.IOHIDKeyboardFilter",
-                        "plugin": ["UserKeyMapping": mappings.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                }
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": records], format: .xml, options: 0)
             case "property":
                 let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
                 let id = try XCTUnwrap(match["LocationID"])
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    // Both services have voice-only protection. Before a later model
+                    // lookup expands ownership, another utility remaps an ordinary key.
+                    if !changedByOtherTool,
+                       current.values.allSatisfy({ $0.contains { $0.source == 0x70000003E && $0.destination == 0 } }) {
+                        current[1]?.removeAll { $0.source == up }
+                        if !removingMapping { current[1]?.append(latest) }
+                        changedByOtherTool = true
+                        resolved = true
+                        try pipe.fileHandleForWriting.write(contentsOf: Data("mapping\n".utf8))
+                    }
+                    return hidMappingProperty(registryID: id, mappings: try XCTUnwrap(current[id]))
+                }
                 let body = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[4].utf8)) as? [String: [[String: UInt64]]])
                 let requested = try XCTUnwrap(body["UserKeyMapping"]).map {
                     RemoteKeyMapping(source: $0["HIDKeyboardModifierMappingSrc"]!, destination: $0["HIDKeyboardModifierMappingDst"]!)
@@ -160,7 +157,11 @@ final class ProjectAuditSuppressionTests: XCTestCase {
                 current[id] = requested
                 if isExpansion, failingWrite == 2 { throw NSError(domain: "injectedAfterWrite", code: 2) }
                 return Data()
-            default: throw NSError(domain: "unexpectedCommand", code: 1)
+            default:
+                // A rejected command must also end the retry loop in this open-pipe fixture.
+                try? pipe.fileHandleForWriting.close()
+                XCTFail("Unexpected hidutil command")
+                throw NSError(domain: "unexpectedCommand", code: 1)
             }
         }
         XCTAssertTrue(worker.run())

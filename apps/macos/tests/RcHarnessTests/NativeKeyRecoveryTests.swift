@@ -8,12 +8,15 @@ final class NativeKeyRecoveryTests: XCTestCase {
         var failures: Set<Int> = []
         var ignoreWrites = false
         var duplicateLocation = false
+        var lists = 0
+        var propertyReply: Data?
         var writes: [Int] = []
         var pauses: [TimeInterval] = []
 
         func execute(_ arguments: [String]) throws -> Data {
             switch arguments.first {
             case "list":
+                lists += 1
                 let profile = RemoteProfiles.xiaomiRC003
                 return try mappings.keys.sorted().reduce(into: Data()) { data, id in
                     let service: [String: Any] = ["type": "service", "IORegistryEntryID": id,
@@ -22,16 +25,14 @@ final class NativeKeyRecoveryTests: XCTestCase {
                     data.append(try JSONSerialization.data(withJSONObject: service))
                     data.append(0x0A)
                 }
-            case "dump":
-                let records: [[String: Any]] = mappings.map { id, entries in
-                    ["IORegistryEntryID": id, "ServiceFilterDebug": [
-                        ["name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": [
-                            "UserKeyMapping": entries.map { ["Src": $0.source, "Dst": $0.destination] }]]]]
-                }
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": records], format: .xml, options: 0)
             case "property":
                 let match = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? [String: Int])
                 let id = try XCTUnwrap(match["LocationID"])
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    if let propertyReply { return propertyReply }
+                    return hidMappingProperty(registryID: id, mappings: try XCTUnwrap(mappings[id]))
+                }
                 writes.append(id)
                 if failures.contains(id) { throw NSError(domain: "hidUnavailable", code: id) }
                 if ignoreWrites { return Data() }
@@ -55,13 +56,32 @@ final class NativeKeyRecoveryTests: XCTestCase {
             try JSONSerialization.data(withJSONObject: snapshots).write(to: directory.appendingPathComponent("remote-volume-restore.json"))
         }
 
-        func run(at directory: URL) throws -> Bool {
+        func run(at directory: URL, profile: RemoteProfile = RemoteProfiles.xiaomiRC003) throws -> Bool {
             let pipe = Pipe()
             try pipe.fileHandleForWriting.close()
             return RemoteVolumeGuardWorker(directory: directory, input: pipe.fileHandleForReading,
-                profiles: [RemoteProfiles.xiaomiRC003], retryTiming: .init(pause: { self.pauses.append($0) }),
+                profiles: [profile], retryTiming: .init(pause: { self.pauses.append($0) }),
                 hidutil: execute).run()
         }
+    }
+
+    func testSwitchRecoversOnlyThePreviousFamilyAndRejectsStaleReads() throws {
+        let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: directory) }
+        let hid = HID()
+        try hid.writeJournal(to: directory, ids: [1])
+        for reply in [Data(), hidMappingProperty(registryID: 2, mappings: [])] {
+            hid.propertyReply = reply
+            XCTAssertFalse(try hid.run(at: directory, profile: RemoteProfiles.g10sProBT))
+            XCTAssertTrue(hid.writes.isEmpty)
+        }
+        hid.propertyReply = nil
+        hid.lists = 0
+        XCTAssertTrue(try hid.run(at: directory, profile: RemoteProfiles.g10sProBT))
+        XCTAssertEqual(hid.lists, 1)
+        XCTAssertEqual(hid.writes, [1])
+        XCTAssertEqual(hid.mappings[1], hid.original)
     }
 
     func testNewServiceSharingLocationBlocksRestorationUntilQueryIsUniqueAgain() throws {

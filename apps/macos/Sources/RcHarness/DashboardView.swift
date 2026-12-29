@@ -198,7 +198,7 @@ struct RemoteDashboardView: View {
     }
 
     private func title(for page: SettingsPage) -> String {
-        page == .connection && !model.remoteProfile.supportsVoiceInput ? "连接与按键" : page.title
+        page == .connection && !model.remoteProfile.supportsRemoteMicrophone ? "连接与按键" : page.title
     }
 
     private func navigationButton(_ page: SettingsPage) -> some View {
@@ -247,7 +247,7 @@ struct RemoteDashboardView: View {
                     .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
             } else {
                 if model.operationMode == .mapping {
-                    operationModeBadge
+                    DashboardModeButton(model: model)
                 }
                 mappingToggle
                 deviceCard
@@ -256,24 +256,6 @@ struct RemoteDashboardView: View {
         .padding(.horizontal, SettingsStyle.pagePadding)
         .frame(height: SettingsStyle.pageHeaderHeight)
         .background(SettingsStyle.panelBackground)
-    }
-
-    private var operationModeBadge: some View {
-        let mouseMode = model.mouseModeEnabled
-        return Label(mouseMode ? "鼠标模式" : "按键模式", systemImage: mouseMode ? "cursorarrow" : "keyboard")
-            .font(SettingsStyle.Typography.caption.weight(.medium))
-            .foregroundStyle(mouseMode ? Color.accentColor : .primary.opacity(0.78))
-            .padding(.horizontal, 10)
-            .padding(.vertical, 7)
-            .background(mouseMode ? model.colorMode.selectionBackground : SettingsStyle.subtle,
-                        in: .rect(cornerRadius: SettingsStyle.controlRadius))
-            .overlay {
-                RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
-                    .strokeBorder(mouseMode ? Color.accentColor.opacity(0.35) : SettingsStyle.workspaceDivider)
-            }
-            .fixedSize()
-            .help(mouseMode ? "当前为鼠标模式：遥控器控制光标" : "当前为按键模式：遥控器按键映射为快捷键")
-            .accessibilityLabel(mouseMode ? "当前模式：鼠标模式" : "当前模式：按键模式")
     }
 
     /// Fixed on the trailing side of the header so it never moves with the page title.
@@ -355,6 +337,39 @@ struct RemoteDashboardView: View {
         case .about: AboutPage(model: model)
         case .statistics: StatisticsPage(store: model.usageStore, range: statisticsRange)
         }
+    }
+}
+
+struct DashboardModeButton: View {
+    @ObservedObject var model: RemoteDashboardModel
+    @State private var hovered = false
+
+    var body: some View {
+        let mouseMode = model.mouseModeEnabled
+        let hint = mouseMode ? "切换到按键模式" : "切换到鼠标模式"
+        let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
+        let border = mouseMode ? Color.accentColor.opacity(0.35) : SettingsStyle.workspaceDivider
+        Button(action: model.toggleMouseMode) {
+            Label {
+                Text(mouseMode ? "鼠标模式" : "按键模式")
+            } icon: {
+                Image(systemName: mouseMode ? "cursorarrow" : "keyboard")
+                    .frame(width: 16, height: 16)
+            }
+            .font(SettingsStyle.Typography.caption.weight(.medium))
+            .foregroundStyle(mouseMode ? Color.accentColor : .primary.opacity(0.78))
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .background(mouseMode ? model.colorMode.selectionBackground : SettingsStyle.subtle, in: shape)
+            .overlay { shape.strokeBorder(hovered ? Color.accentColor : border) }
+            .contentShape(shape)
+        }
+        .buttonStyle(.plain)
+        .fixedSize()
+        .onHover { hovered = $0 }
+        .help(hint)
+        .accessibilityLabel(mouseMode ? "当前模式：鼠标模式" : "当前模式：按键模式")
+        .accessibilityHint(hint)
     }
 }
 

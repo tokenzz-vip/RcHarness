@@ -8,6 +8,7 @@ final class ApplicationSwitcherTests: XCTestCase {
     private final class Harness {
         let clock = TestClock()
         let gestures: RemoteGestureController
+        let profile: RemoteProfile
         var mapping = RemoteMapping.defaults
         var events: [CGEvent] = []
         var ordinaryActions: [RemoteAction] = []
@@ -16,7 +17,9 @@ final class ApplicationSwitcherTests: XCTestCase {
             self?.sender.send(mapping, pressed: pressed)
         }
 
-        init(input: ControllerInput = .home, trigger: ButtonTrigger = .single) {
+        init(input: ControllerInput = .home, trigger: ButtonTrigger = .single,
+             profile: RemoteProfile = RemoteProfiles.xiaomiRC003) {
+            self.profile = profile
             gestures = RemoteGestureController(schedule: clock.schedule)
             mapping[input] = ButtonMapping(action: .disabled)
             mapping[input, trigger] = ButtonMapping(action: .switchApplications)
@@ -25,7 +28,7 @@ final class ApplicationSwitcherTests: XCTestCase {
                 if mapping.action == .switchApplications {
                     if pressed {
                         self.gestures.cancel()
-                        self.switcher.present(input: input)
+                        self.switcher.present(input: profile.physicalInput(for: input))
                     }
                 } else {
                     if pressed { self.ordinaryActions.append(mapping.action) }
@@ -35,7 +38,7 @@ final class ApplicationSwitcherTests: XCTestCase {
         }
 
         func route(_ input: ControllerInput, _ pressed: Bool) {
-            if !switcher.handle(input, pressed: pressed) {
+            if !switcher.handle(profile.physicalInput(for: input), pressed: pressed) {
                 gestures.handle(input, pressed: pressed, mapping: mapping)
             }
         }
@@ -48,6 +51,89 @@ final class ApplicationSwitcherTests: XCTestCase {
         var tabDowns: [CGEvent] {
             events.filter { $0.type == .keyDown && $0.getIntegerValueField(.keyboardEventKeycode) == 0x30 }
         }
+    }
+
+    func testG10BackAndHomeContinueTheSameNativeSwitcherSession() {
+        for opening in [ControllerInput.home, .buttonB] {
+            let h = Harness(input: opening, profile: RemoteProfiles.g10sProBT)
+            h.tap(opening)
+            let next: ControllerInput = opening == .home ? .buttonB : .home
+            h.route(next, true)
+            XCTAssertTrue(h.switcher.isPresented)
+            XCTAssertEqual(h.tabDowns.count, 2)
+            h.clock.advance(ApplicationSwitcherController.repeatDelay)
+            XCTAssertEqual(h.tabDowns.count, 3)
+            h.route(next, false)
+            h.clock.advance(ApplicationSwitcherController.confirmationDelay)
+            XCTAssertFalse(h.switcher.isPresented)
+            XCTAssertEqual(h.tabDowns.count, 3)
+            XCTAssertTrue(h.ordinaryActions.isEmpty)
+            XCTAssertEqual(h.events.last?.flags, [])
+        }
+    }
+
+    func testG10VoiceReleaseClearsSwitcherAfterForegroundChangeOrTimeout() {
+        for foregroundChanged in [true, false] {
+            let h = Harness(profile: RemoteProfiles.g10sProBT)
+            var router = RcHarnessApp.TapVoiceRouter()
+            var voiceEdges: [Bool] = []
+            func voiceKey(_ pressed: Bool) {
+                if router.routesToVoice(.options, pressed: pressed, profile: h.profile,
+                                        voiceMode: .tap, applicationSwitcherPresented: h.switcher.isPresented) {
+                    voiceEdges.append(pressed)
+                } else {
+                    XCTAssertTrue(h.switcher.handle(.options, pressed: pressed))
+                }
+            }
+            h.tap(.home)
+            voiceKey(true)
+            if foregroundChanged { h.switcher.confirm() }
+            else { h.clock.advance(ApplicationSwitcherController.confirmationDelay) }
+            XCTAssertFalse(h.switcher.isPresented)
+            voiceKey(false)
+            XCTAssertTrue(voiceEdges.isEmpty)
+
+            voiceKey(true)
+            voiceKey(false)
+            XCTAssertEqual(voiceEdges, [true, false])
+            // The next tap emits a logical press and release through the same switcher.
+            XCTAssertFalse(h.switcher.handle(.options, pressed: true))
+            XCTAssertFalse(h.switcher.handle(.options, pressed: false))
+        }
+    }
+
+    func testG10VoiceReleaseStaysWithVoiceWhenSwitcherOpensMidPress() {
+        let h = Harness(profile: RemoteProfiles.g10sProBT)
+        var router = RcHarnessApp.TapVoiceRouter()
+        XCTAssertTrue(router.routesToVoice(.options, pressed: true, profile: h.profile,
+                                           voiceMode: .tap, applicationSwitcherPresented: h.switcher.isPresented))
+        h.tap(.home)
+        XCTAssertTrue(h.switcher.isPresented)
+        XCTAssertTrue(router.routesToVoice(.options, pressed: false, profile: h.profile,
+                                           voiceMode: .tap, applicationSwitcherPresented: h.switcher.isPresented))
+        XCTAssertFalse(router.routesToVoice(.options, pressed: true, profile: h.profile,
+                                            voiceMode: .tap, applicationSwitcherPresented: h.switcher.isPresented))
+    }
+
+    func testOpeningSwitcherWhileHoldingVoiceStopDoesNotSwallowNextPress() {
+        let h = Harness(input: .menu, trigger: .double, profile: RemoteProfiles.g10sProBT)
+        var stopInputs = Set<ControllerInput>()
+        func upArrow(pressed: Bool) -> Bool {
+            let consumed = h.switcher.handle(.dpadUp, pressed: pressed)
+            return RcHarnessApp.TapVoiceRouter.consumes(.dpadUp, pressed: pressed,
+                                                        switcherConsumed: consumed, stopInputs: &stopInputs)
+        }
+        XCTAssertFalse(upArrow(pressed: true))
+        stopInputs.insert(.dpadUp)
+        h.tap(.menu)
+        h.tap(.menu)
+        XCTAssertTrue(h.switcher.isPresented)
+        XCTAssertTrue(upArrow(pressed: false))
+        XCTAssertTrue(stopInputs.isEmpty)
+        h.clock.advance(ApplicationSwitcherController.confirmationDelay)
+        XCTAssertFalse(h.switcher.isPresented)
+        XCTAssertFalse(upArrow(pressed: true))
+        XCTAssertFalse(upArrow(pressed: false))
     }
 
     func testFirstPressOpensNativeSwitcherAndConfirmsOnlyAfterIdle() {

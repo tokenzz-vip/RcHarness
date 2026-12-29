@@ -173,15 +173,18 @@ final class SetupFlowTests: XCTestCase {
         reach(.complete, flow: model.setup)
         model.isConnected = true
         model.isConnected = false
+        XCTAssertEqual(model.setup.step, .remote)
         XCTAssertTrue(model.setup.testedInputs.isEmpty)
         XCTAssertFalse(model.setup.voiceTestSucceeded)
         XCTAssertFalse(model.setup.toolConfigured)
 
-        model.setup.goBack(to: .test)
+        model.isConnected = true
+        reach(.test, flow: model.setup)
         model.setup.observeVoice(.started)
         model.setup.observeSamples(100)
         model.setup.observeVoice(.ended)
         model.setup.transcriptConfirmed = true
+        XCTAssertTrue(model.setup.voiceTestSucceeded)
         model.outputUID = "different-receiver"
         XCTAssertFalse(model.setup.voiceTestSucceeded)
         XCTAssertFalse(model.setup.transcriptConfirmed)
@@ -254,52 +257,156 @@ final class SetupFlowTests: XCTestCase {
         XCTAssertTrue(model.setupReadiness.audio)
     }
 
-    func testButtonOnlySetupSkipsAudioAndRequiresFreshInputAtCompletion() {
+    func testG10SetupRequiresConnectionAndConfirmedTapTrialWithRemoteAudio() {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
         let flow = model.setup
-        XCTAssertEqual(flow.steps, [.welcome, .permissions, .remote, .complete])
-        XCTAssertFalse(flow.allowsVoiceCapture)
+        XCTAssertEqual(flow.steps, SetupStep.allCases)
+        XCTAssertEqual(model.voiceMode, .tap)
+        XCTAssertTrue(model.useRemoteMicrophone)
+        XCTAssertTrue(flow.allowsVoiceCapture)
         flow.present()
+        XCTAssertFalse(flow.allowsVoiceCapture)
         flow.advance(model.setupReadiness)
-        XCTAssertFalse(flow.canContinue(model.setupReadiness))
         model.inputGranted = true
         model.accessibilityGranted = true
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        model.bluetoothGranted = true
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        model.microphoneGranted = true
         flow.advance(model.setupReadiness)
         XCTAssertEqual(flow.step, .remote)
+
         model.setConnected(true)
+        XCTAssertTrue(flow.consumes(.options, pressed: true))
+        XCTAssertTrue(flow.testedInputs.isEmpty)
+        XCTAssertTrue(flow.consumes(.dpadUp, pressed: true))
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        model.setConnected(false)
+        model.setConnected(true)
+        model.voiceReady = true
         XCTAssertFalse(flow.canContinue(model.setupReadiness))
         XCTAssertTrue(flow.consumes(.dpadUp, pressed: true))
         flow.advance(model.setupReadiness)
-        XCTAssertEqual(flow.step, .complete)
-        XCTAssertEqual(flow.previousStep, .remote)
-        flow.goBack(to: .test)
-        XCTAssertEqual(flow.step, .complete)
-
-        model.setConnected(false)
-        model.setConnected(true)
+        XCTAssertEqual(flow.step, .audio)
         XCTAssertFalse(flow.canContinue(model.setupReadiness))
-        flow.goBack(to: .remote)
-        XCTAssertTrue(flow.consumes(.buttonA, pressed: true))
+        model.outputUID = "loopback"
+        model.outputDevices = [RemoteAudioDevice(id: model.outputUID, name: "Test receiver")]
         flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .voice)
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        flow.toolConfigured = true
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .test)
+        XCTAssertTrue(flow.allowsVoiceCapture)
+        XCTAssertFalse(flow.consumes(.options, pressed: true))
+        flow.observeVoice(.started)
+        flow.observeVoice(.ended)
+        XCTAssertFalse(flow.voiceTestSucceeded)
+        flow.observeVoice(.started)
+        flow.observeSamples(160)
+        flow.observeVoice(.ended)
+        XCTAssertTrue(flow.voiceTestSucceeded)
+        XCTAssertFalse(flow.canContinue(model.setupReadiness))
+        flow.transcriptConfirmed = true
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .complete)
+        XCTAssertEqual(flow.previousStep, .test)
         flow.advance(model.setupReadiness)
         XCTAssertFalse(flow.isPresented)
-        XCTAssertFalse(flow.allowsVoiceCapture)
+        XCTAssertTrue(flow.allowsVoiceCapture)
         XCTAssertTrue(SetupFlow(defaults: defaults).completed)
     }
 
-    func testSwitchingBetweenButtonOnlyAndVoiceProfilesRestoresTheirSetupSteps() {
-        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
-        reach(.test, flow: model.setup)
-        model.selectRemoteProfile(RemoteProfiles.g10sProBT.id)
-        XCTAssertEqual(model.setup.step, .remote)
-        XCTAssertFalse(model.setup.steps.contains(.voice))
-        XCTAssertTrue(model.setup.testedInputs.isEmpty)
-        XCTAssertFalse(model.setup.allowsVoiceCapture)
-        model.selectRemoteProfile(RemoteProfiles.googleG9N9N.id)
+    func testG10SetupRejectsHoldWithoutInvalidatingTapTrial() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
+        let flow = model.setup
+        reach(.complete, flow: flow)
+        XCTAssertEqual(flow.steps, SetupStep.allCases)
+        XCTAssertFalse(model.remoteProfile.supportsVoiceHold)
+        model.voiceMode = .hold
+        XCTAssertEqual(model.voiceMode, .tap)
+        XCTAssertTrue(flow.toolConfigured)
+        XCTAssertTrue(flow.voiceTestSucceeded)
+        XCTAssertTrue(flow.transcriptConfirmed)
+    }
+
+    func testG10DisconnectAfterButtonCheckRequiresANewPressBeforeVoiceSetup() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
+        let flow = model.setup
+        model.inputGranted = true
+        model.accessibilityGranted = true
+        model.bluetoothGranted = true
+        model.microphoneGranted = true
+        model.outputUID = "loopback"
+        model.outputDevices = [RemoteAudioDevice(id: model.outputUID, name: "Test receiver")]
+        model.setConnected(true)
+        model.voiceReady = true
+
+        for step in [SetupStep.audio, .voice, .test, .complete] {
+            reach(step, flow: flow)
+            model.setConnected(false)
+            XCTAssertEqual(flow.step, .remote)
+            XCTAssertFalse(flow.allowsVoiceCapture)
+            XCTAssertFalse(flow.toolConfigured)
+            XCTAssertFalse(flow.transcriptConfirmed)
+            XCTAssertFalse(flow.voiceTestSucceeded)
+
+            // The BLE voice link can stay ready while the HID interface reconnects.
+            model.setConnected(true)
+            XCTAssertTrue(model.setupReadiness.ready)
+            XCTAssertTrue(flow.consumes(.options, pressed: true))
+            XCTAssertTrue(flow.consumes(.dpadUp, pressed: false))
+            XCTAssertFalse(flow.canContinue(model.setupReadiness))
+            XCTAssertTrue(flow.consumes(.dpadUp, pressed: true))
+            flow.advance(model.setupReadiness)
+            XCTAssertEqual(flow.step, .audio)
+        }
+    }
+
+    func testG10HostMicrophoneTrialNeedsOnlyButtonConnectionAndShortcutSession() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults, remoteProfile: RemoteProfiles.g10sProBT)
+        let flow = model.setup
+        flow.present()
+        flow.advance(model.setupReadiness)
+        model.inputGranted = true
+        model.accessibilityGranted = true
         model.useRemoteMicrophone = false
-        XCTAssertEqual(model.setup.steps, SetupStep.allCases)
-        XCTAssertTrue(model.setup.consumes(.buttonA, pressed: true))
-        model.setup.advance(ready)
-        XCTAssertEqual(model.setup.step, .audio)
+        XCTAssertEqual(model.voiceMode, .tap)
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .remote)
+        model.setConnected(true)
+        XCTAssertTrue(flow.consumes(.dpadRight, pressed: true))
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .audio)
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .voice)
+        flow.toolConfigured = true
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .test)
+        flow.observeVoice(.started)
+        flow.observeVoice(.ended)
+        // Returning from the dictation app refreshes both optional permissions.
+        model.bluetoothGranted = false
+        model.microphoneGranted = false
+        XCTAssertTrue(flow.voiceTestSucceeded)
+        flow.transcriptConfirmed = true
+        flow.advance(model.setupReadiness)
+        XCTAssertEqual(flow.step, .complete)
+        flow.advance(model.setupReadiness)
+        XCTAssertTrue(flow.completed)
+    }
+
+    func testSwitchingVoiceProfilesKeepsAllStepsAndRequiresANewConnectionCheck() {
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        for profile in [RemoteProfiles.g10sProBT, RemoteProfiles.googleG9N9N] {
+            reach(.test, flow: model.setup)
+            model.selectRemoteProfile(profile.id)
+            XCTAssertEqual(model.setup.steps, SetupStep.allCases)
+            XCTAssertEqual(model.setup.step, .remote)
+            XCTAssertTrue(model.setup.testedInputs.isEmpty)
+            XCTAssertFalse(model.setup.toolConfigured)
+            XCTAssertFalse(model.setup.allowsVoiceCapture)
+            XCTAssertFalse(model.setup.canContinue(ready))
+        }
     }
 }

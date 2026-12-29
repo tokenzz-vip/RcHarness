@@ -3,6 +3,288 @@ import XCTest
 
 @MainActor
 final class GoogleVoiceTapTests: XCTestCase {
+    // G10 firmware 0.0.1: AC Search, a reason-3 response to MIC_OPEN, then
+    // a headerless frame 75 ms after key down. Release does not end capture.
+    func testG10OpensOnKeyDownAndKeepsTheFirstFrameUntilNextTap() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        XCTAssertEqual(h.commands, [[0x0A, 1, 0, 0, 3, 3]])
+        h.voice.receiveTapButton(pressed: true)
+        XCTAssertEqual(h.commands.last, [0x0C, 0])
+        XCTAssertEqual(h.keys, [true])
+        h.clock.advance(0.044)
+        h.start(session: 1, reason: 3)
+        h.clock.advance(0.031)
+        h.voice.receiveAudio(Data(repeating: 0x17, count: 128))
+        XCTAssertEqual(h.output.samples, 256)
+        h.clock.advance(0.075)
+        h.voice.receiveTapButton(pressed: false)
+        h.clock.advance(1.1)
+        XCTAssertEqual(h.keys, [true, false])
+        XCTAssertEqual(h.buttons, [true, false])
+        h.voice.receiveTapButton(pressed: true)
+        h.voice.receiveTapButton(pressed: false)
+        XCTAssertEqual(h.commands.last, [0x0D, 1])
+        h.voice.receiveAudio(Data(repeating: 0x17, count: 128))
+        h.clock.advance(0.435)
+        h.stop(reason: 2)
+        h.output.drain()
+        h.clock.advance(0.25)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+        XCTAssertEqual(h.output.samples, 512)
+        XCTAssertTrue(h.failures.isEmpty)
+        XCTAssertTrue(h.session.isIdle)
+    }
+
+    func testG10NativeStartMergesSearchAndSecondNativeStartClosesLatestSession() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 3, reason: 3)
+        h.voice.receiveTapButton(pressed: true)
+        h.voice.receiveTapButton(pressed: false)
+        h.start(session: 3, reason: 3)
+        h.voice.receiveAudio(Data(repeating: 0x17, count: 128))
+        h.clock.advance(0.6)
+        XCTAssertEqual(h.buttons, [true, false])
+        XCTAssertEqual(h.commands.count, 1)
+        h.start(session: 4, reason: 3)
+        XCTAssertEqual(h.commands.last, [0x0D, 4])
+        h.clock.advance(0.55)
+        h.output.drain()
+        h.clock.advance(0.3)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+        XCTAssertTrue(h.session.isIdle)
+    }
+
+    func testG10LateStopAfterSecondNativePressDoesNotBlockNextDictation() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 1, reason: 3)
+        h.audio()
+        h.clock.advance(0.6)
+        h.start(session: 2, reason: 3)
+        h.output.drain()
+        h.clock.advance(0.434)
+        XCTAssertTrue(h.session.isIdle)
+        h.stop(reason: 2)
+        h.clock.advance(0.796)
+        h.start(session: 3, reason: 3)
+        h.audio()
+        XCTAssertEqual(h.commands.dropFirst(), [[0x0D, 2]])
+        XCTAssertEqual(h.keys, [true, false, true, false, true])
+        XCTAssertEqual(h.output.samples, 512)
+    }
+
+    func testG10HostStopDrainsBeforeALateFirmwareReply() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 8, reason: 3)
+        for _ in 0..<161 {
+            h.audio()
+            h.clock.advance(0.016)
+        }
+        XCTAssertTrue(h.session.finishToggle(waitForStreamEnd: true))
+        h.voice.releaseRemappedPress()
+        XCTAssertEqual(h.commands.last, [0x0D, 8])
+        h.clock.advance(0.13)
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.output.samples, 41_216)
+        h.output.drain()
+        h.clock.advance(0.3)
+        XCTAssertTrue(h.session.isIdle)
+        h.stop(reason: 2)
+        h.clock.advance(1)
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+    }
+
+    func testG10StopKeepsSplitFramesAndBoundsContinuousTraffic() {
+        for continuous in [false, true] {
+            let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+            h.start(session: 1, reason: 3)
+            h.audio()
+            h.clock.advance(0.6)
+            h.voice.receiveTapButton(pressed: true)
+            h.voice.receiveTapButton(pressed: false)
+            if continuous {
+                for _ in 0..<31 { h.clock.advance(0.016); h.audio() }
+                XCTAssertEqual(h.output.samples, 32 * 256)
+                XCTAssertEqual(h.output.ends, 0)
+                h.clock.advance(0.005)
+            } else {
+                let half = Data(repeating: 0x17, count: 64)
+                h.clock.advance(0.1)
+                h.voice.receiveAudio(half)
+                h.clock.advance(0.16)
+                XCTAssertEqual(h.output.ends, 0, "Never discard a partial frame on the quiet timer")
+                h.voice.receiveAudio(half)
+                h.clock.advance(0.1)
+                XCTAssertEqual(h.output.ends, 0)
+                XCTAssertEqual(h.output.samples, 512)
+                h.clock.advance(0.03)
+            }
+            XCTAssertEqual(h.output.ends, 1)
+            let samples = h.output.samples
+            h.audio()
+            h.output.drain()
+            h.clock.advance(1)
+            XCTAssertEqual(h.output.samples, samples)
+            XCTAssertEqual(h.keys, [true, false, true, false])
+        }
+    }
+
+    func testG10HIDStopBeforeNativeReplacementNeverMixesTwoStreams() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 8, reason: 3)
+        h.audio()
+        h.clock.advance(0.6)
+        h.voice.receiveTapButton(pressed: true)
+        h.voice.receiveTapButton(pressed: false)
+        h.audio()
+        h.clock.advance(0.04)
+        h.start(session: 9, reason: 3)
+        h.audio()
+        XCTAssertEqual(h.commands.suffix(2), [[0x0D, 8], [0x0D, 9]])
+        XCTAssertEqual(h.output.samples, 512)
+        XCTAssertEqual(h.output.ends, 1)
+        h.output.drain()
+        h.clock.advance(0.435)
+        h.stop(reason: 2)
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+    }
+
+    func testG10EarlierCloseReplyCannotStopTheNextHIDPress() {
+        for reply in [true, false] {
+            let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+            h.start(session: 1, reason: 3)
+            h.audio()
+            h.clock.advance(0.6)
+            h.start(session: 2, reason: 3)
+            h.output.drain()
+            h.clock.advance(0.3)
+            h.voice.receiveTapButton(pressed: true)
+            h.voice.receiveTapButton(pressed: false)
+            XCTAssertEqual(h.commands.last, [0x0D, 2])
+            h.clock.advance(0.134)
+            if reply { h.stop(reason: 2) }
+            else { h.clock.advance(0.07) }
+            XCTAssertEqual(h.commands.last, [0x0C, 0])
+            h.start(session: 3, reason: 3)
+            h.audio()
+            h.clock.advance(0.3)
+            XCTAssertEqual(h.output.samples, 512)
+            XCTAssertEqual(h.output.ends, 1)
+            XCTAssertEqual(h.keys, [true, false, true, false, true, false])
+            h.voice.stop()
+        }
+    }
+
+    func testG10DeferredOpenIsCancelledOnLossOfTheButtonInterface() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 1, reason: 3)
+        h.audio()
+        h.clock.advance(0.6)
+        h.start(session: 2, reason: 3)
+        h.output.drain()
+        h.clock.advance(0.3)
+        h.voice.receiveTapButton(pressed: true)
+        h.voice.receiveTapButton(pressed: false)
+        h.voice.setG10Sources(.disconnected)
+        h.voice.setG10Sources(.single("remote-a"))
+        h.stop(reason: 2)
+        h.clock.advance(1)
+        XCTAssertEqual(h.commands.last, [0x0D, 2])
+        XCTAssertEqual(h.keys, [true, false, true, false])
+        XCTAssertTrue(h.session.isIdle)
+    }
+
+    func testG10MissingAudioClosesMicrophoneAndRejectsLateStart() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.voice.receiveTapButton(pressed: true)
+        h.voice.receiveTapButton(pressed: false)
+        h.start(session: 9, reason: 3)
+        h.clock.advance(1.6)
+        XCTAssertEqual(h.commands.last, [0x0D, 9])
+        XCTAssertEqual(h.failures.count, 1)
+        XCTAssertFalse(h.failures.contains { $0.contains("长按") })
+        h.start(session: 10, reason: 3)
+        XCTAssertEqual(h.commands.last, [0x0D, 10])
+        h.clock.advance(0.3)
+        XCTAssertTrue(h.session.isIdle)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+    }
+
+    func testG10RejectsHoldAndKeepsTapActiveUntilTheSecondNativePress() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.voice.setVoiceMode(.hold)
+        XCTAssertEqual(h.voice.voiceMode, .tap)
+        h.start(session: 43, reason: 3)
+        for _ in 0..<800 {
+            h.voice.receiveAudio(Data(repeating: 0, count: 128))
+            h.clock.advance(0.016)
+        }
+        h.voice.setVoiceMode(.hold, allowTap: true)
+        XCTAssertEqual(h.keys, [true, false])
+        XCTAssertFalse(h.session.isIdle)
+        XCTAssertEqual(h.commands, [[0x0A, 1, 0, 0, 3, 3]])
+        h.start(session: 44, reason: 3)
+        XCTAssertEqual(h.commands.last, [0x0D, 44])
+        h.output.drain()
+        h.clock.advance(0.3)
+        XCTAssertEqual(h.keys, [true, false, true, false])
+        XCTAssertTrue(h.session.isIdle)
+    }
+
+    func testG10KeepsBLEAcrossHIDLossButRejectsLateSearchStartAndAudio() {
+        let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        h.start(session: 1, reason: 3)
+        h.audio()
+        h.voice.setG10Sources(.disconnected)
+        XCTAssertEqual(h.commands.last, [0x0D, 1])
+        h.clock.advance(2)
+        let buttons = h.buttons, keys = h.keys
+        h.search()
+        h.voice.receiveTapButton(pressed: true)
+        h.start(session: 2, reason: 3)
+        h.audio()
+        XCTAssertEqual(h.commands.dropFirst(), [[0x0D, 1], [0x0D, 2]])
+        XCTAssertEqual(h.buttons, buttons)
+        XCTAssertEqual(h.keys, keys)
+        XCTAssertEqual(h.output.samples, 256)
+        XCTAssertTrue(h.session.isIdle)
+        XCTAssertTrue(h.voice.isReady)
+        h.voice.setG10Sources(.single("remote-a"))
+        h.voice.receiveTapButton(pressed: true)
+        XCTAssertEqual(h.commands.last, [0x0C, 0])
+    }
+
+    func testG10RejectsUnsolicitedAudioWhenTapIsUnavailable() {
+        for rejection in 0..<4 {
+            let h = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+            switch rejection {
+            case 0: h.voice.canStartCapture = { false }
+            case 1: h.acceptPress = false
+            case 2: h.voice.enabled = false
+            default: h.voice.setRemoteAudioEnabled(false)
+            }
+            h.start(session: 8, reason: 3)
+            h.audio()
+            h.clock.advance(2)
+            XCTAssertEqual(h.commands.dropFirst(), [[0x0D, 8]])
+            XCTAssertTrue(h.session.isIdle)
+            XCTAssertTrue(h.keys.isEmpty)
+            XCTAssertEqual(h.output.samples, 0)
+        }
+    }
+
+    func testG10TapErrorsNeverRecommendDisabledHoldMode() {
+        let incompatible = Harness(model: 0xFF, profile: RemoteProfiles.g10sProBT)
+        let refused = Harness(model: 3, profile: RemoteProfiles.g10sProBT)
+        refused.search()
+        refused.voice.receiveControl(Data([0x0C, 0x0F, 0x01]))
+        for h in [incompatible, refused] {
+            XCTAssertEqual(h.failures.count, 1)
+            XCTAssertFalse(h.failures.contains { $0.contains("长按") })
+        }
+    }
+
     func testTapWithHostMicrophoneUsesHIDOnlyAndDoesNotWaitForRemoteAudio() {
         let h = Harness(profile: RemoteProfiles.xiaomiRC003)
         h.routeRemoteAudio = false
@@ -502,7 +784,7 @@ final class GoogleVoiceTapTests: XCTestCase {
     }
 
     func testXiaomiCannotEnableTapAndGoogleHoldKeepsItsOriginalWireAndKeyEdges() {
-        for profile in RemoteProfiles.all {
+        for profile in RemoteProfiles.all where profile.supportsVoiceHold {
             let clock = TestClock()
             var commands: [[UInt8]] = [], buttons: [Bool] = []
             let voice = XiaomiRemoteVoice(profile: profile, schedule: clock.schedule, now: { clock.time },
@@ -546,9 +828,23 @@ final class GoogleVoiceTapTests: XCTestCase {
         lazy var voice = XiaomiRemoteVoice(profile: RemoteProfiles.googleG9N9N, schedule: clock.schedule,
             now: { [unowned self] in self.clock.time }, commandWriter: { [weak self] in self?.commands.append($0) })
 
+        private let frameBytes: Int
         init(model: UInt8 = 0, profile: RemoteProfile = RemoteProfiles.googleG9N9N) {
+            frameBytes = profile.adapter == .g10sProBT ? 128 : 160
+            let id = UUID()
+            let connection = profile.requiresBLEIdentity ? RemoteVoiceConnectionController(
+                profile: profile, defaults: .standard,
+                transport: .init(retrieve: { _ in false }, connected: { [.init(id: id, name: "G10_REMOTE")] },
+                    scan: {}, stopScan: {}, connect: { _ in }, disconnect: { _ in }),
+                schedule: clock.schedule, now: { [unowned self] in self.clock.time }) : nil
             voice = XiaomiRemoteVoice(profile: profile, schedule: clock.schedule,
-                now: { [unowned self] in self.clock.time }, commandWriter: { [weak self] in self?.commands.append($0) })
+                now: { [unowned self] in self.clock.time }, connection: connection,
+                commandWriter: { [weak self] in self?.commands.append($0) })
+            if let connection {
+                voice.setG10Sources(.single("remote-a"))
+                voice.start()
+                connection.setPoweredOn(true)
+            }
             voice.setVoiceMode(.tap, allowTap: profile.adapter == .xiaomi)
             voice.onCaptureFailure = { [weak self] in self?.failures.append($0) }
             voice.canStartCapture = { [unowned self] in self.session.isIdle }
@@ -568,12 +864,12 @@ final class GoogleVoiceTapTests: XCTestCase {
             voice.onStreamEvent = { [unowned self] in self.session.handle($0) }
             voice.onSamples = { [unowned self] in self.session.append($0) }
             voice.requestCapabilities()
-            voice.receiveControl(Data([0x0B, 1, 0, 2, model, 0, 160]))
+            voice.receiveControl(Data([0x0B, 1, 0, 2, model, 0, UInt8(frameBytes)]))
         }
         func search() { voice.receiveControl(Data([0x08])) }
         func start(session: UInt8 = 0, reason: UInt8 = 0) { voice.receiveControl(Data([0x04, reason, 2, session])) }
         func stop(reason: UInt8 = 0) { voice.receiveControl(Data([0x00, reason])) }
-        func audio() { voice.receiveAudio(Data(repeating: 0x17, count: 160)) }
+        func audio() { voice.receiveAudio(Data(repeating: 0x17, count: frameBytes)) }
     }
 
     @MainActor
@@ -583,7 +879,7 @@ final class GoogleVoiceTapTests: XCTestCase {
         func prepareForPress() {}
         func begin() { begins += 1 }
         func append(_ pcm: [Int16]) { samples += pcm.count }
-        func end() { ends += 1 }
+        func end(onTailPlayed: (() -> Void)?) { ends += 1 }
         func stop() { drain() }
         func releaseWhenFinished(completion: @escaping () -> Void) { self.completion = completion }
         func drain() {

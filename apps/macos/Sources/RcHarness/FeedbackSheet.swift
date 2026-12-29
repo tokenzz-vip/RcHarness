@@ -46,7 +46,7 @@ struct FeedbackSheet: View {
             "辅助功能：\(model.accessibilityGranted ? "已授权" : "未授权")",
             "输入监控：\(model.inputGranted ? "已授权" : "未授权")"
         ]
-        if model.remoteProfile.supportsVoiceInput {
+        if model.remoteProfile.supportsRemoteMicrophone {
             lines.append("蓝牙：\(model.bluetoothGranted ? "已授权" : "未授权")")
             lines.append("麦克风：\(model.microphoneGranted ? "已授权" : "未授权")")
             lines.append(model.remoteProfile.supportsBLEVoice
@@ -54,7 +54,7 @@ struct FeedbackSheet: View {
                          : "Siri 键：\(model.voiceTarget.title)，遥控器麦克风：\(model.voiceReady ? "已授权" : "未启用")")
             lines.append("虚拟麦克风：\(model.microphoneInstalled ? "已安装" : "未安装")")
         } else {
-            lines.append("遥控器输入：HID 按键，暂不支持语音输入")
+            lines.append("遥控器输入：HID 按键，语音键触发快捷键，使用听写工具选择的麦克风")
         }
         return lines.joined(separator: "\n")
     }

@@ -332,6 +332,43 @@ final class InputAndAudioTests: XCTestCase {
         }
     }
 
+    func testInterruptionAtPreparationCompletionKeepsFirstSpeechUntilReplacementDrains() async {
+        let clock = TestClock()
+        let interrupted = Playback()
+        let replacement = Playback()
+        var prepared: ((Result<Void, Error>) -> Void)?
+        interrupted.prepareHandler = { prepared = $0 }
+        var creations = 0
+        let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: {
+            creations += 1
+            return creations == 1 ? interrupted : replacement
+        })
+        output.prepareForPress()
+        output.begin()
+        output.append([1, 2])
+        var releases = 0
+        output.releaseWhenFinished { releases += 1 }
+
+        interrupted.isInterrupted = true
+        prepared?(.success(()))
+        output.append([3, 4])
+        clock.advance(0.05)
+        XCTAssertNil(output.failure)
+        XCTAssertEqual(output.state, .streaming)
+        XCTAssertEqual(creations, 2)
+        XCTAssertTrue(interrupted.packets.isEmpty)
+        XCTAssertEqual(replacement.packets, [[1, 2], [3, 4]])
+        XCTAssertEqual(releases, 0)
+
+        output.end()
+        replacement.completeAll()
+        await drainMainQueue()
+        clock.advance(0.05)
+        XCTAssertEqual(output.deliveredSamples, 4)
+        XCTAssertEqual(output.state, .idle)
+        XCTAssertEqual(releases, 1)
+    }
+
     func testPreparationRequiresAHealthyPlayerAndReleasesVoiceKeyOnFailure() {
         let playback = Playback()
         var prepared: ((Result<Void, Error>) -> Void)?
@@ -510,6 +547,69 @@ final class InputAndAudioTests: XCTestCase {
         XCTAssertEqual(output.queuedSamples, 0)
     }
 
+    func testG10ReadsOnlyAnUnambiguousClientOfTheSelectedReceiver() {
+        typealias Client = AudioDeviceCatalog.InputClient
+        let weChat = AudioDeviceCatalog.InputProcess(id: 1, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+        let other = AudioDeviceCatalog.InputProcess(id: 2, bundleID: VoiceInputTool.doubao.bundleIdentifier)
+        let secondWeChat = AudioDeviceCatalog.InputProcess(id: 3, bundleID: weChat.bundleID)
+        let builtIn = Client(process: secondWeChat, running: true, devices: [11])
+        let receiver = Client(process: other, running: true, devices: [22])
+        let idle = Client(process: weChat, running: false, devices: [])
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [builtIn, receiver]), .recording(other))
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [builtIn]), .idle([]))
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [idle]), .idle([weChat]))
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [idle, builtIn]), .idle([]))
+        let both = Client(process: weChat, running: true, devices: [11, 22])
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [both]), .unknown)
+        let concurrent = Client(process: weChat, running: true, devices: [22])
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [concurrent, receiver]), .unknown)
+        let helper = Client(process: secondWeChat, running: true, devices: [22])
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [concurrent, helper]), .unknown)
+        let unconfirmed = Client(process: weChat, running: true, devices: [])
+        XCTAssertEqual(AudioDeviceCatalog.inputActivity(device: 22, clients: [unconfirmed]), .unknown)
+    }
+
+    func testG10PrewarmsOnceOnReconnectAndNeverWhenDisabled() {
+        let playback = Playback()
+        let output = RemoteMicrophoneOutput(makePlayback: { playback })
+        output.setEnabled(false)
+        output.warmUp()
+        XCTAssertEqual(playback.startCount, 0)
+        output.setEnabled(true)
+        output.warmUp()
+        output.warmUp()
+        output.begin()
+        XCTAssertEqual(playback.startCount, 1)
+        output.stop()
+        output.warmUp()
+        output.begin()
+        XCTAssertEqual(playback.startCount, 2)
+    }
+
+    func testG10PlaybackCanCoverAMainQueueStallWithoutLosingTheTail() async {
+        let playback = Playback(), clock = TestClock()
+        let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: { playback })
+        output.schedulesBufferedSpeech = true
+        output.prepareForPress()
+        output.begin()
+        let packets = (0..<23).map { Array(repeating: Int16($0), count: 256) }
+        for packet in packets { output.append(packet) }
+        let scheduled = playback.packets.flatMap { $0 }.count
+        XCTAssertGreaterThanOrEqual(scheduled, 16_000 * 300 / 1000)
+        XCTAssertLessThanOrEqual(scheduled, 16_000 * 320 / 1000)
+        var releases = 0
+        output.releaseWhenFinished { releases += 1 }
+        output.end()
+        for _ in 0..<8 {
+            playback.completeAll()
+            await drainMainQueue()
+        }
+        clock.advance(0.06)
+        XCTAssertEqual(playback.packets.flatMap { $0 }, packets.flatMap { $0 })
+        XCTAssertEqual(output.droppedSamples, 0)
+        XCTAssertEqual(releases, 1)
+    }
+
     func testSmallPacketBurstUsesCatchUpBudgetWithoutDroppingAudio() {
         let playback = Playback()
         let output = RemoteMicrophoneOutput(makePlayback: { playback })
@@ -615,6 +715,67 @@ final class InputAndAudioTests: XCTestCase {
         clock.advance(0.05)
         XCTAssertEqual(output.state, .idle)
         output.stop()
+    }
+
+    func testShortUtteranceSurvivesSlowRecoveryOnEitherSideOfStreamEnd() async {
+        for endFirst in [true, false] {
+            let clock = TestClock()
+            let interrupted = Playback()
+            let replacement = Playback()
+            replacement.startupDelay = 1.5
+            let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: {
+                interrupted.isInterrupted ? replacement : interrupted
+            })
+            output.prepareForPress()
+            output.begin()
+            output.append([1, 2])
+            var releases = 0
+            output.releaseWhenFinished { releases += 1 }
+            if endFirst { output.end() }
+            interrupted.isInterrupted = true
+            interrupted.onInterruption?()
+            if !endFirst { output.end() }
+            interrupted.completeAll()
+            await drainMainQueue()
+
+            clock.advance(1.6)
+            XCTAssertEqual(output.state, .draining)
+            XCTAssertEqual(replacement.packets, [[1, 2]])
+            XCTAssertEqual(output.deliveredSamples, 0)
+            XCTAssertEqual(releases, 0)
+            replacement.completeAll()
+            await drainMainQueue()
+            clock.advance(6)
+            XCTAssertNil(output.failure)
+            XCTAssertEqual(output.state, .idle)
+            XCTAssertEqual(output.deliveredSamples, 2)
+            XCTAssertEqual(releases, 1)
+        }
+    }
+
+    func testRecoveredPlayerStillHasADrainDeadlineAfterPreparation() {
+        let clock = TestClock()
+        let interrupted = Playback()
+        let replacement = Playback()
+        replacement.startupDelay = 1.5
+        let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: {
+            interrupted.isInterrupted ? replacement : interrupted
+        })
+        output.prepareForPress()
+        output.begin()
+        output.append(Array(repeating: 1, count: 1_600))
+        output.end()
+        var releases = 0
+        output.releaseWhenFinished { releases += 1 }
+        interrupted.isInterrupted = true
+        interrupted.onInterruption?()
+        // 50 ms recovery delay + 1.5 s preparation + 1.1 s playback budget.
+        clock.advance(2.64)
+        XCTAssertEqual(output.state, .draining)
+        XCTAssertEqual(releases, 0)
+        clock.advance(0.02)
+        XCTAssertEqual(output.state, .failed("遥控器音频输出超时"))
+        XCTAssertEqual(releases, 1)
     }
 
     func testStopDuringRecoveryCancelsReplacementAndReleasesVoiceKeyOnce() async throws {
@@ -792,6 +953,37 @@ final class InputAndAudioTests: XCTestCase {
         XCTAssertEqual(replacement.packets, [[7, 8]])
         XCTAssertNil(output.failure)
         output.stop()
+    }
+
+    func testLateDeviceHealthFailureCannotRestartAPlayerReusedAfterDrain() async throws {
+        let playback = Playback()
+        let clock = TestClock()
+        var healthReply: ((Bool) -> Void)?
+        playback.healthHandler = { healthReply = $0 }
+        let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: { playback })
+        output.begin()
+        output.append([1])
+        output.audioDevicesChanged()
+        let reply = try XCTUnwrap(healthReply)
+        output.end()
+        playback.completeAll()
+        await drainMainQueue()
+        clock.advance(0.05)
+        XCTAssertEqual(output.state, .idle)
+
+        output.begin()
+        output.append([7, 8])
+        reply(false)
+        clock.advance(0.1)
+        XCTAssertEqual(playback.startCount, 1)
+        XCTAssertEqual(playback.packets, [[1], [7, 8]])
+        XCTAssertEqual(output.queuedSamples, 2)
+        output.end()
+        playback.completeAll()
+        await drainMainQueue()
+        clock.advance(0.05)
+        XCTAssertEqual(output.deliveredSamples, 2)
+        XCTAssertEqual(output.state, .idle)
     }
 
     func testIdleDeviceChangeDiscardsWarmPlayerAndNextPressCreatesAnother() {

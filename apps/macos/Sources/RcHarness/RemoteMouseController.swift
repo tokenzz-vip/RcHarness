@@ -11,6 +11,7 @@ final class RemoteMouseController {
 
     private let sender: SystemEventSender
     private let speed: () -> Int
+    private let nativeDragButton: () -> CGMouseButton?
     private let tapAction: (SiriTapRegion) -> RemoteAction?
     private let schedule: RemoteVoiceSessionController.Scheduler
     private var directions: Set<ControllerInput> = []
@@ -22,10 +23,12 @@ final class RemoteMouseController {
     private var pendingTap: DispatchWorkItem?
 
     init(sender: SystemEventSender, speed: @escaping () -> Int,
+         nativeDragButton: @escaping () -> CGMouseButton? = { nil },
          tapAction: @escaping (SiriTapRegion) -> RemoteAction? = { _ in nil },
          schedule: @escaping RemoteVoiceSessionController.Scheduler = RemoteVoiceSessionController.mainQueue) {
         self.sender = sender
         self.speed = speed
+        self.nativeDragButton = nativeDragButton
         self.tapAction = tapAction
         self.schedule = schedule
     }
@@ -166,7 +169,8 @@ final class RemoteMouseController {
         let length = hypot(CGFloat(vector.x), CGFloat(vector.y))
         if length > 0 {
             let step = CGFloat(speed()) / (2 * length)
-            sender.moveCursor(dx: CGFloat(vector.x) * step, dy: CGFloat(vector.y) * step)
+            sender.moveCursor(dx: CGFloat(vector.x) * step, dy: CGFloat(vector.y) * step,
+                              nativeDragButton: nativeDragButton())
         }
         movement = schedule(0.02) { [weak self] in self?.move() }
     }

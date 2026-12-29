@@ -49,6 +49,12 @@ final class RemoteMicrophoneOutput {
     // this to four packets while the output catches up.
     private static let maximumScheduledBuffers = 2
     private static let catchUpScheduledBuffers = 4
+    // G10 can already have a few hundred milliseconds of speech when the
+    // receiver starts. Give the player that headroom without waiting for more
+    // input. Four 16 ms packets alone cannot cover a delayed main-queue reply.
+    var schedulesBufferedSpeech = false
+    private static let bufferedSpeechLimit = 16_000 * 320 / 1000
+    private static let bufferedPacketLimit = 20
     private static let maximumRecoveryAttempts = 2
     private let makePlayback: () throws -> RemoteMicrophonePlayback
     private let schedule: Scheduler
@@ -74,6 +80,10 @@ final class RemoteMicrophoneOutput {
     private var startReleaseTimeout: DispatchWorkItem?
     private var drainTimeout: DispatchWorkItem?
     private var drainCompletion: DispatchWorkItem?
+    private var onTailPlayed: (() -> Void)?
+    private var beganAt: TimeInterval = 0
+    private var drainBeganAt: TimeInterval = 0
+    private var firstScheduledMS: Int?
     private(set) var deliveredSamples = 0
     private(set) var droppedSamples = 0
     private(set) var enabled = true
@@ -144,7 +154,7 @@ final class RemoteMicrophoneOutput {
     }
 
     func warmUp() {
-        guard playback == nil, !accepting, !draining else { return }
+        guard enabled, playback == nil, !accepting, !draining else { return }
         failure = nil
         do {
             try createPlayback()
@@ -164,6 +174,8 @@ final class RemoteMicrophoneOutput {
             stop()
         }
         generation += 1
+        beganAt = ProcessInfo.processInfo.systemUptime
+        firstScheduledMS = nil
         queuedSamples = 0
         deliveredSamples = 0
         droppedSamples = 0
@@ -227,7 +239,12 @@ final class RemoteMicrophoneOutput {
         let capacity = bufferedPCM.count >= PCMBacklog.catchUpThreshold
             && bufferedPCM.packets.allSatisfy { $0.count <= PCMBacklog.catchUpThreshold }
             ? Self.catchUpScheduledBuffers : Self.maximumScheduledBuffers
-        while scheduledPCM.count < capacity, let pcm = bufferedPCM.popFirst() {
+        while let next = bufferedPCM.packets.first {
+            let queuedInPlayer = queuedSamples - bufferedPCM.count
+            let canRunAhead = schedulesBufferedSpeech && next.count <= PCMBacklog.catchUpThreshold
+                && queuedInPlayer + next.count <= Self.bufferedSpeechLimit
+                && scheduledPCM.count < Self.bufferedPacketLimit
+            guard scheduledPCM.count < capacity || canRunAhead, let pcm = bufferedPCM.popFirst() else { break }
             let current = generation
             let currentPlayback = playbackGeneration
             nextScheduledID &+= 1
@@ -247,14 +264,17 @@ final class RemoteMicrophoneOutput {
                     self.queuedSamples -= pcm.count
                     self.deliveredSamples += pcm.count
                     self.scheduleBufferedAudio()
-                    self.completeDrainIfReady()
+                    self.updateDrain()
                 }
             }
-            let scheduled = playback.schedule(pcm, completion: completion)
-            guard !scheduled else { continue }
-            if playback.isInterrupted { recoverPlayback() }
-            else { fail("无法写入遥控器音频") }
-            return
+            guard playback.schedule(pcm, completion: completion) else {
+                if playback.isInterrupted { recoverPlayback() }
+                else { fail("无法写入遥控器音频") }
+                return
+            }
+            if firstScheduledMS == nil {
+                firstScheduledMS = Int((ProcessInfo.processInfo.systemUptime - beganAt) * 1000)
+            }
         }
     }
 
@@ -280,7 +300,13 @@ final class RemoteMicrophoneOutput {
                 switch result {
                 case .success:
                     guard self.playback?.isReady == true else {
-                        self.fail("遥控器音频设备尚未就绪")
+                        // A configuration change can interrupt the newly started
+                        // graph before its completion reaches the main queue.
+                        if self.accepting || self.draining, self.playback?.isInterrupted == true {
+                            self.recoverPlayback()
+                        } else {
+                            self.fail("遥控器音频设备尚未就绪")
+                        }
                         return
                     }
                     do { try self.playback?.flush() }
@@ -288,8 +314,9 @@ final class RemoteMicrophoneOutput {
                     let elapsedMS = Int((ProcessInfo.processInfo.systemUptime - preparationStartedAt) * 1000)
                     AudioDiagnostics.log("[RcHarness] Xiaomi voice output ready generation=\(self.generation) prepare_ms=\(elapsedMS) pending=\(self.queuedSamples)")
                     if self.accepting { self.state = .streaming }
+                    else if !self.draining { self.state = .idle }
                     self.scheduleBufferedAudio()
-                    self.completeDrainIfReady()
+                    self.updateDrain()
                 case .failure(let error):
                     self.fail(error.localizedDescription)
                 }
@@ -321,9 +348,12 @@ final class RemoteMicrophoneOutput {
         guard !preparing else { return }
         guard let playback else { return }
         guard accepting || draining else { stop(); return }
-        let current = playbackGeneration
+        // A normal drain keeps this player warm for the next press.
+        let current = generation
+        let currentPlayback = playbackGeneration
         playback.checkHealth { [weak self] healthy in
-            guard let self, self.playbackGeneration == current, !healthy else { return }
+            guard let self, self.generation == current,
+                  self.playbackGeneration == currentPlayback, !healthy else { return }
             self.recoverPlayback()
         }
     }
@@ -341,6 +371,8 @@ final class RemoteMicrophoneOutput {
         discardPlayback()
         bufferedPCM.prepend(scheduledPCM.map(\.pcm))
         scheduledPCM.removeAll()
+        drainTimeout?.cancel()
+        drainTimeout = nil
         drainCompletion?.cancel()
         drainCompletion = nil
         let current = generation
@@ -350,7 +382,7 @@ final class RemoteMicrophoneOutput {
             do {
                 try self.createPlayback()
                 self.scheduleBufferedAudio()
-                self.completeDrainIfReady()
+                self.updateDrain()
             } catch {
                 self.fail(error.localizedDescription)
             }
@@ -432,35 +464,45 @@ final class RemoteMicrophoneOutput {
         }
     }
 
-    func end() {
+    func end(onTailPlayed: (() -> Void)? = nil) {
         guard accepting, !draining else { return }
+        self.onTailPlayed = onTailPlayed
         releaseTimeout?.cancel()
         releaseTimeout = nil
         draining = true
         accepting = false
         state = .draining
-        let current = generation
-        // Startup audio is played at its original rate. Give the retained
-        // sentence time to drain instead of cutting it off after one second.
-        let drainBudget = 1 + Double(queuedSamples) / 16_000 + (preparing ? 5 : 0)
-        drainTimeout = schedule(drainBudget) { [weak self] in
-            guard let self, self.generation == current else { return }
-            self.failure = "遥控器音频输出超时"
-            self.stop()
-        }
-        completeDrainIfReady()
+        drainBeganAt = ProcessInfo.processInfo.systemUptime
+        AudioDiagnostics.log("[RcHarness] voice output drain pending_samples=\(queuedSamples)")
+        updateDrain()
     }
 
-    private func completeDrainIfReady() {
-        guard draining, !preparing, queuedSamples == 0, recoveryWork == nil, startupWork == nil,
+    private func updateDrain() {
+        // Preparation has its own deadline. Only charge playback time once
+        // the original or replacement graph can play the remaining samples.
+        guard draining, !preparing, recoveryWork == nil, startupWork == nil,
               drainCompletion == nil else { return }
         let current = generation
+        let currentPlayback = playbackGeneration
+        if queuedSamples > 0 {
+            guard drainTimeout == nil else { return }
+            drainTimeout = schedule(1 + Double(queuedSamples) / 16_000) { [weak self] in
+                guard let self, self.generation == current, self.playbackGeneration == currentPlayback,
+                      self.draining, self.queuedSamples > 0 else { return }
+                self.fail("遥控器音频输出超时")
+            }
+            return
+        }
+        drainTimeout?.cancel()
+        drainTimeout = nil
         // Allow the virtual input to consume the final output buffers.
         drainCompletion = schedule(0.05) { [weak self] in
-            guard let self, self.generation == current else { return }
-            AudioDiagnostics.log("[RcHarness] Xiaomi voice output played_samples=\(self.deliveredSamples) dropped_samples=\(self.droppedSamples) pending=0")
+            guard let self, self.generation == current, self.playbackGeneration == currentPlayback else { return }
+            let drainMS = Int((ProcessInfo.processInfo.systemUptime - self.drainBeganAt) * 1000)
+            AudioDiagnostics.log("[RcHarness] Xiaomi voice output played_samples=\(self.deliveredSamples) dropped_samples=\(self.droppedSamples) pending=0 first_scheduled_ms=\(self.firstScheduledMS ?? -1) drain_ms=\(drainMS)")
             self.finishSession()
         }
+        onTailPlayed?()
     }
 
     func prepareForPress() {
@@ -499,6 +541,7 @@ final class RemoteMicrophoneOutput {
 
     private func finishSession() {
         accepting = false
+        onTailPlayed = nil
         releaseTimeout?.cancel()
         releaseTimeout = nil
         drainTimeout?.cancel()

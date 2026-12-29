@@ -58,7 +58,7 @@ final class SiriRemoteGuardTests: XCTestCase {
         var physicalID: String? = "test-remote"
         var matches = [7]
         var writes: [[RemoteKeyMapping]] = []
-        var dumps = 0
+        var reads = 0
         var loseIdentityAfterWrite = false
 
         init() { current = original }
@@ -76,18 +76,16 @@ final class SiriRemoteGuardTests: XCTestCase {
                     data.append(try JSONSerialization.data(withJSONObject: service))
                     data.append(0x0A)
                 }
-            case "dump":
-                dumps += 1
-                let entries = current.map { ["Src": $0.source, "Dst": $0.destination] }
-                let record: [String: Any] = ["IORegistryEntryID": 7, "ServiceFilterDebug": [
-                    ["name": "com.apple.iokit.hid.IOHIDKeyboardFilter", "plugin": ["UserKeyMapping": entries]]
-                ]]
-                return try PropertyListSerialization.data(fromPropertyList: ["ServiceRecords": [record]], format: .xml, options: 0)
             case "property":
                 var expected = profile.hidMatching[0]
                 expected["PhysicalDeviceUniqueID"] = "test-remote"
                 let query = try JSONSerialization.jsonObject(with: Data(arguments[2].utf8)) as? NSDictionary
                 XCTAssertEqual(query, expected as NSDictionary)
+                if arguments[3] == "--get" {
+                    XCTAssertEqual(arguments[4], "UserKeyMapping")
+                    reads += 1
+                    return hidMappingProperty(registryID: 7, mappings: current)
+                }
                 let body = try JSONDecoder().decode([String: [[String: UInt64]]].self, from: Data(arguments[4].utf8))
                 current = try XCTUnwrap(body["UserKeyMapping"]).map {
                     RemoteKeyMapping(source: $0["HIDKeyboardModifierMappingSrc"]!, destination: $0["HIDKeyboardModifierMappingDst"]!)
@@ -95,7 +93,9 @@ final class SiriRemoteGuardTests: XCTestCase {
                 writes.append(current)
                 if loseIdentityAfterWrite { physicalID = nil }
                 return Data()
-            default: throw NSError(domain: "unexpectedCommand", code: 1)
+            default:
+                XCTFail("Unexpected hidutil command")
+                throw NSError(domain: "unexpectedCommand", code: 1)
             }
         }
 
@@ -124,17 +124,17 @@ final class SiriRemoteGuardTests: XCTestCase {
         XCTAssertEqual(buttons.writes, [RemoteVolumeSuppression.suppress(buttons.original, sources: sources), buttons.original])
     }
 
-    func testExclusiveSiriButtonsSkipSystemWideDumpsAndKeyWrites() throws {
+    func testExclusiveSiriButtonsSkipKeyMappingReadsAndWrites() throws {
         let buttons = Buttons()
         XCTAssertTrue(try buttons.run(in: temporaryDirectory(), commands: "mapping\nexclusiveSiri\n"))
-        XCTAssertEqual(buttons.dumps, 0)
+        XCTAssertEqual(buttons.reads, 0)
         XCTAssertTrue(buttons.writes.isEmpty)
     }
 
     func testSharedFallbackStillVerifiesAndRestoresTheOriginalMapping() throws {
         let buttons = Buttons()
         XCTAssertTrue(try buttons.run(in: temporaryDirectory(), commands: "exclusiveSiri\nmapping\n"))
-        XCTAssertEqual(buttons.dumps, 4)
+        XCTAssertEqual(buttons.reads, 4)
         XCTAssertEqual(buttons.writes.count, 2)
         XCTAssertEqual(buttons.current, buttons.original)
     }
@@ -145,6 +145,7 @@ final class SiriRemoteGuardTests: XCTestCase {
             buttons.physicalID = physicalID
             buttons.matches = matches
             XCTAssertTrue(try buttons.run(in: temporaryDirectory()))
+            XCTAssertEqual(buttons.reads, 0)
             XCTAssertTrue(buttons.writes.isEmpty)
         }
     }

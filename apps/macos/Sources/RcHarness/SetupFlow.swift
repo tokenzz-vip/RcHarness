@@ -55,16 +55,24 @@ final class SetupFlow: ObservableObject {
     @Published private(set) var voiceEnded = false
     @Published var toolConfigured = false
     @Published var transcriptConfirmed = false
-    var usesRemoteMicrophone = true
-    var supportsVoiceInput = true {
+    var usesRemoteMicrophone = true {
         didSet {
-            if oldValue != supportsVoiceInput, step.index > SetupStep.remote.index {
-                step = .remote
-            }
+            guard oldValue != usesRemoteMicrophone else { return }
+            toolConfigured = false
+            resetVoiceTest()
         }
     }
+    private(set) var includesVoiceSteps = true
+
+    func configure(for profile: RemoteProfile, useRemoteMicrophone: Bool) {
+        usesRemoteMicrophone = useRemoteMicrophone
+        includesVoiceSteps = profile.supportsRemoteMicrophone
+        // A new remote needs its own button check even if the steps match.
+        goBack(to: .remote)
+    }
+
     var steps: [SetupStep] {
-        supportsVoiceInput ? SetupStep.allCases : [.welcome, .permissions, .remote, .complete]
+        includesVoiceSteps ? SetupStep.allCases : [.welcome, .permissions, .remote, .complete]
     }
     var previousStep: SetupStep? { steps.last { $0.index < step.index } }
     private let defaults: UserDefaults
@@ -104,7 +112,7 @@ final class SetupFlow: ObservableObject {
         switch step {
         case .welcome: true
         case .permissions: readiness.permissions
-        case .complete where !supportsVoiceInput, .remote:
+        case .complete where !includesVoiceSteps, .remote:
             readiness.permissions && readiness.remote && !testedInputs.isEmpty
         case .audio: readiness.permissions && readiness.remote && readiness.audio
         case .voice: readiness.ready && toolConfigured
@@ -140,7 +148,7 @@ final class SetupFlow: ObservableObject {
         return !(step == .test && input == .options)
     }
 
-    var allowsVoiceCapture: Bool { supportsVoiceInput && (!isPresented || step == .test) }
+    var allowsVoiceCapture: Bool { !isPresented || step == .test }
     var voiceTestSucceeded: Bool { voiceStarted && (!usesRemoteMicrophone || voiceSamplesReceived) && voiceEnded }
 
     func observeVoice(_ event: RemoteVoiceStreamEvent) {
@@ -186,10 +194,11 @@ final class SetupFlow: ObservableObject {
 
 extension RemoteDashboardModel {
     var setupReadiness: SetupReadiness {
-        SetupReadiness(
-            permissions: (!remoteProfile.supportsBLEVoice || bluetoothGranted) && inputGranted && accessibilityGranted
-                && (!useRemoteMicrophone || microphoneGranted),
-            remote: isConnected && (!useRemoteMicrophone || voiceReady),
+        let voicePermissions = (!requiresBluetoothPermission || bluetoothGranted)
+            && (!useRemoteMicrophone || microphoneGranted)
+        return SetupReadiness(
+            permissions: inputGranted && accessibilityGranted && (!setup.includesVoiceSteps || voicePermissions),
+            remote: isConnected && (!setup.includesVoiceSteps || !useRemoteMicrophone || voiceReady),
             audio: !useRemoteMicrophone || (outputDevices.contains { $0.id == outputUID }
                 && (outputUID != RemoteMicrophoneOutput.deviceUID || (microphoneInstalled && !microphoneUpdateAvailable))
                 && !microphoneOperationInProgress),

@@ -40,7 +40,7 @@
 
 ## 构建与发布
 
-从仓库根目录执行 `cd apps/macos` 或 `cd apps/windows`，分别按[Mac 构建说明](../README.md#macos-构建与验证)和[Windows 构建说明](../apps/windows/README.md)操作。SwiftPM 和 Cargo 各自维护锁文件、缓存和产物。历史测量记录中没有前缀的 Swift 路径和命令以 `apps/macos` 为工作目录。
+从仓库根目录开始，按 [macOS 开发指南](macos-development.md)或 [Windows 构建说明](../apps/windows/README.md#从源码构建)进入相应目录。SwiftPM 和 Cargo 各自维护锁文件、缓存和产物。历史测量记录中没有前缀的 Swift 路径和命令以 `apps/macos` 为工作目录。
 
 - `ci-macos.yml` 与 `ci-windows.yml` 按路径触发。修改共享数据、图片或许可证时两端都运行。
 - [macOS 发布](../.github/workflows/release.yml)沿用 `v*` 标签和原工作流文件名，保持 Sparkle 构建号的连续性。手动重试发布旧标签时，工作流会检查该标签的 SwiftPM 工程位置。签名和更新源详见[发布说明](app-updates.md)。

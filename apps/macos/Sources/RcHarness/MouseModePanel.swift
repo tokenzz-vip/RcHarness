@@ -74,12 +74,10 @@ struct MouseModePanel: View {
                     .frame(minWidth: 26, alignment: .trailing)
                     .accessibilityHidden(true)
             }
-            Button(model.mouseModeEnabled ? "退出鼠标模式" : "进入鼠标模式") {
-                model.onSetMouseMode?(!model.mouseModeEnabled)
-            }
-            .disabled(model.operationMode != .mapping)
-            .help("启用遥控器映射后可进入鼠标模式")
-            .frame(maxWidth: .infinity, alignment: .trailing)
+            Button(model.mouseModeEnabled ? "退出鼠标模式" : "进入鼠标模式", action: model.toggleMouseMode)
+                .disabled(model.operationMode != .mapping)
+                .help("启用遥控器映射后可进入鼠标模式")
+                .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .font(SettingsStyle.Typography.body)
     }

@@ -17,7 +17,7 @@ enum RemoteVolumeSuppression {
 
     static func sources(for profile: RemoteProfile) -> [UInt64] {
         if profile.adapter == .xiaomi || profile.adapter == .chromecast { return sources }
-        return RemoteHIDUsages.bindings(for: profile).map(\.source).sorted()
+        return RemoteHIDUsages.suppressedSources(for: profile)
     }
 
     /// Inactive Xiaomi remotes still send a system F5/voice shortcut. Consume
@@ -252,9 +252,13 @@ final class RemoteVolumeGuardWorker {
         command.arguments = arguments
         let output = Pipe()
         command.standardOutput = output
+        // This worker runs in its own process. Wake on exit without the run
+        // loop polling delay of waitUntilExit between short hidutil calls.
+        let finished = DispatchSemaphore(value: 0)
+        command.terminationHandler = { _ in finished.signal() }
         try command.run()
         let data = output.fileHandleForReading.readDataToEndOfFile()
-        command.waitUntilExit()
+        finished.wait()
         guard command.terminationStatus == 0 else {
             throw NSError(domain: "RemoteVolumeHID", code: Int(command.terminationStatus))
         }
@@ -345,27 +349,36 @@ final class RemoteVolumeGuardWorker {
             || (usagePage == 0x0C && usage == 0x01)
     }
 
-    private func mappingsByService() throws -> [UInt64: [RemoteKeyMapping]] {
-        let data = try hidutil(["dump", "services", "-f", "xml"])
-        let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any]
-        guard let records = plist?["ServiceRecords"] as? [[String: Any]] else {
-            throw NSError(domain: "RemoteVolumeHID.invalidDump", code: 1)
+    // A system-wide service dump stalls unrelated pointer devices. Use the same
+    // unique service query for acquisition, readback and recovery.
+    private func readMappings(query: String, registryID: UInt64) throws -> [RemoteKeyMapping] {
+        let data = try hidutil(["property", "--matching", query, "--get", "UserKeyMapping"])
+        return try Self.decodeMappings(data, registryID: registryID)
+    }
+
+    static func decodeMappings(_ data: Data, registryID: UInt64) throws -> [RemoteKeyMapping] {
+        // hidutil prints a table header, a hexadecimal ID and one OpenStep
+        // array. A missing, replaced or ambiguous service must never be
+        // mistaken for a device with an empty mapping.
+        let fields = String(decoding: data, as: UTF8.self).split(maxSplits: 5, whereSeparator: \.isWhitespace)
+        guard fields.count == 6, fields.prefix(3).elementsEqual(["RegistryID", "Key", "Value"]),
+              UInt64(fields[3], radix: 16) == registryID, fields[4] == "UserKeyMapping" else {
+            throw NSError(domain: "RemoteVolumeHID.unresolvedService", code: 1)
         }
-        var result: [UInt64: [RemoteKeyMapping]] = [:]
-        for record in records {
-            guard let id = record["IORegistryEntryID"] as? NSNumber,
-                  let filters = record["ServiceFilterDebug"] as? [[String: Any]],
-                  let keyboard = filters.first(where: { $0["name"] as? String == "com.apple.iokit.hid.IOHIDKeyboardFilter" }),
-                  let plugin = keyboard["plugin"] as? [String: Any],
-                  let entries = plugin["UserKeyMapping"] as? [[String: Any]] else { continue }
-            result[id.uint64Value] = try entries.map { entry in
-                guard let src = entry["Src"] as? NSNumber, let dst = entry["Dst"] as? NSNumber else {
-                    throw NSError(domain: "RemoteVolumeHID.invalidMapping", code: 1)
-                }
-                return RemoteKeyMapping(source: src.uint64Value, destination: dst.uint64Value)
+        let value = fields[5].trimmingCharacters(in: .whitespacesAndNewlines)
+        if value == "(null)" { return [] }
+        guard !value.contains("UserKeyMapping"), value.first == "(", value.last == ")",
+              let entries = try PropertyListSerialization.propertyList(from: Data(value.utf8), format: nil)
+                as? [[String: String]] else {
+            throw NSError(domain: "RemoteVolumeHID.invalidMapping", code: 1)
+        }
+        return try entries.map { entry in
+            guard let source = entry["HIDKeyboardModifierMappingSrc"].flatMap(UInt64.init),
+                  let destination = entry["HIDKeyboardModifierMappingDst"].flatMap(UInt64.init) else {
+                throw NSError(domain: "RemoteVolumeHID.invalidMapping", code: 1)
             }
+            return RemoteKeyMapping(source: source, destination: destination)
         }
-        return result
     }
 
     private func write(_ mappings: [RemoteKeyMapping], query: String) throws {
@@ -434,11 +447,9 @@ final class RemoteVolumeGuardWorker {
             }
         }
         guard !pending.isEmpty else { return !targets.isEmpty }
-        let mappings = try mappingsByService()
         for target in pending {
             let device = target.device
-            guard let id = device["IORegistryEntryID"] as? NSNumber,
-                  let current = mappings[id.uint64Value] else { continue }
+            guard let id = device["IORegistryEntryID"] as? NSNumber else { continue }
             let locationKey = device["LocationID"] == nil ? "IORegistryEntryID" : "LocationID"
             let keys = ["VendorID", "ProductID", locationKey, "PrimaryUsagePage", "PrimaryUsage"]
             var matching: [String: UInt64] = [:]
@@ -447,6 +458,7 @@ final class RemoteVolumeGuardWorker {
             // or cannot distinguish multiple services.
             guard matching.count == keys.count,
                   let query = try serviceQuery(matching, registryID: id.uint64Value, services: candidates) else { continue }
+            let current = try readMappings(query: query, registryID: id.uint64Value)
             let existing = snapshots.firstIndex { $0.registryID == id.uint64Value }
             var baseline = current
             if let existing {
@@ -469,7 +481,7 @@ final class RemoteVolumeGuardWorker {
             try save(snapshots, journal: journal)
             let suppressed = RemoteVolumeSuppression.suppress(baseline, sources: target.sources)
             try write(suppressed, query: query)
-            guard Set(try mappingsByService()[id.uint64Value] ?? []) == Set(suppressed) else {
+            guard Set(try readMappings(query: query, registryID: id.uint64Value)) == Set(suppressed) else {
                 throw NSError(domain: "RemoteVolumeHID.suppressionNotApplied", code: 1)
             }
             if let index = snapshots.firstIndex(where: { $0.registryID == id.uint64Value }) {
@@ -488,12 +500,19 @@ final class RemoteVolumeGuardWorker {
 
     private func restore(_ snapshots: inout [RemoteVolumeSnapshot], journal: URL, only registryIDs: Set<UInt64>? = nil) throws {
         guard !snapshots.isEmpty else { return }
-        // A previous guard may have owned another selected model. Recovery
-        // must include those devices even though new suppression is scoped.
-        let recoveryProfiles = profiles + RemoteProfiles.all.filter { candidate in !profiles.contains { $0.id == candidate.id } }
+        // A previous guard may have owned a different model. Only enumerate
+        // families recorded in the journal, retaining all matches within each
+        // family for the uniqueness check (including both Xiaomi models).
+        let recoveryProfiles = (profiles + RemoteProfiles.all).filter { profile in
+            guard let vendor = profile.vendorID, let product = profile.productID else { return true }
+            return snapshots.contains { snapshot in
+                (registryIDs?.contains(snapshot.registryID) ?? true)
+                    && snapshot.matching["VendorID"] == UInt64(vendor)
+                    && snapshot.matching["ProductID"] == UInt64(product)
+            }
+        }
         // Recovery must still find pointer services touched by older builds.
         let connected = try services(profiles: recoveryProfiles, includeNonSuppressible: true)
-        let current = try mappingsByService()
         var firstFailure: Error?
         // Commit one successful restoration at a time, so retries touch only
         // unresolved services. Retain a snapshot unless both write and readback
@@ -502,16 +521,14 @@ final class RemoteVolumeGuardWorker {
             if let registryIDs, !registryIDs.contains(snapshot.registryID) { continue }
             do {
                 if connected.contains(where: { ($0["IORegistryEntryID"] as? NSNumber)?.uint64Value == snapshot.registryID }) {
-                    guard let mappings = current[snapshot.registryID] else {
-                        throw NSError(domain: "RemoteVolumeHID.missingKeyboardFilter", code: 1)
-                    }
-                    let restored = RemoteVolumeSuppression.restore(mappings, original: snapshot.original,
-                        sources: snapshot.sources ?? RemoteVolumeSuppression.sources)
                     guard let query = try serviceQuery(snapshot.matching, registryID: snapshot.registryID, services: connected) else {
                         throw NSError(domain: "RemoteVolumeHID.unresolvedService", code: 1)
                     }
+                    let mappings = try readMappings(query: query, registryID: snapshot.registryID)
+                    let restored = RemoteVolumeSuppression.restore(mappings, original: snapshot.original,
+                        sources: snapshot.sources ?? RemoteVolumeSuppression.sources)
                     try write(restored, query: query)
-                    guard let verified = try mappingsByService()[snapshot.registryID], Set(verified) == Set(restored) else {
+                    guard Set(try readMappings(query: query, registryID: snapshot.registryID)) == Set(restored) else {
                         throw NSError(domain: "RemoteVolumeHID.restoreNotApplied", code: 1)
                     }
                     Log.suppression.info("Native mapped keys restored service=\(snapshot.registryID)")

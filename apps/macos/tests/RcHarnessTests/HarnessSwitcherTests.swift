@@ -18,7 +18,7 @@ final class HarnessSwitcherTests: XCTestCase {
 
         pressSiri()
         var stops = 0
-        RcHarnessApp.releaseSiriKey(applicationSwitcher: applications, phrasePicker: phrases,
+        RcHarnessApp.releaseVoiceKey(applicationSwitcher: applications, phrasePicker: phrases,
                                     harnessSwitcher: harnesses) { stops += 1 }
         XCTAssertEqual(stops, 1)
         harnesses.handle(.power, pressed: true)
@@ -203,6 +203,28 @@ final class HarnessSwitcherTests: XCTestCase {
         XCTAssertFalse(model.handle(.buttonA, pressed: true))
         XCTAssertFalse(model.handle(.buttonA, pressed: false))
         XCTAssertEqual(activated, [20])
+    }
+
+    func testG10BackAndHomeContinueTheSameRunningAppList() {
+        for profile in [RemoteProfiles.g10sProBT, RemoteProfiles.xiaomiRC003] {
+            for opening in [ControllerInput.home, .buttonB] {
+                let clock = TestClock()
+                let model = HarnessSwitcherModel(schedule: clock.schedule)
+                var activated: [Int32] = []
+                model.onConfirm = { activated.append($0.id) }
+                let trigger = profile.physicalInput(for: opening)
+                let next = profile.physicalInput(for: opening == .home ? .buttonB : .home)
+                XCTAssertFalse(model.handle(trigger, pressed: true))
+                model.present(items: items, frontmostProcessID: 10, triggerInput: trigger)
+                XCTAssertTrue(model.handle(trigger, pressed: false))
+                XCTAssertTrue(model.handle(next, pressed: true))
+                XCTAssertTrue(model.handle(next, pressed: false))
+                let shared = profile.adapter == .g10sProBT
+                XCTAssertEqual(model.isPresented, shared)
+                clock.advance(HarnessSwitcherModel.confirmationDelay)
+                XCTAssertEqual(activated, shared ? [20] : [])
+            }
+        }
     }
 
     func testTriggerKeyRepeatsSelectionAndAutoConfirmsAfterTwoSecondsOfIdle() {

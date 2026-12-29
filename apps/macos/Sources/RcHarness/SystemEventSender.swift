@@ -99,6 +99,13 @@ final class SystemEventSender {
         }
     }
 
+    // The originating login session is no longer active. Release only the
+    // local ownership of its modifiers, without posting into another session.
+    func forgetVoiceTrigger(_ mapping: ButtonMapping) {
+        guard let shortcut = mapping.shortcutForVoice else { return }
+        sendShortcut(shortcut, pressed: false, postRelease: false)
+    }
+
     func send(_ mapping: ButtonMapping, pressed: Bool) {
         switch mapping.action {
         case .enter: heldKey(VirtualKey.returnKey, flags: [], pressed: pressed)
@@ -240,14 +247,15 @@ final class SystemEventSender {
         movePointer(CGPoint(x: current.x + x, y: current.y + y))
     }
 
-    func moveCursor(dx: CGFloat, dy: CGFloat) {
+    func moveCursor(dx: CGFloat, dy: CGFloat, nativeDragButton: CGMouseButton? = nil) {
         let current = cursorLocation()
         let location = CGPoint(x: current.x + dx, y: current.y + dy)
         let type: CGEventType
         let button: CGMouseButton
-        if heldMouseButtons[CGMouseButton.left.rawValue] != nil {
+        let native = heldMouseButtons.isEmpty ? nativeDragButton : nil
+        if heldMouseButtons[CGMouseButton.left.rawValue] != nil || native == .left {
             (type, button) = (.leftMouseDragged, .left)
-        } else if heldMouseButtons[CGMouseButton.right.rawValue] != nil {
+        } else if heldMouseButtons[CGMouseButton.right.rawValue] != nil || native == .right {
             (type, button) = (.rightMouseDragged, .right)
         } else {
             (type, button) = (.mouseMoved, .left)
@@ -286,7 +294,7 @@ final class SystemEventSender {
 
     /// Voice holds need independent key edges; ordinary recorded macros still
     /// tap by calling both edges together above.
-    func sendShortcut(_ shortcut: RecordedShortcut, pressed: Bool) {
+    func sendShortcut(_ shortcut: RecordedShortcut, pressed: Bool, postRelease: Bool = true) {
         if let codes = shortcut.modifierKeyCodes {
             guard let choice = VoiceShortcutChoice.matching(shortcut, mode: .tap) else { return }
             let usesFunction = codes.contains(VirtualKey.function)
@@ -297,7 +305,8 @@ final class SystemEventSender {
                 return (key, flags)
             }
             for (key, flags) in pressed ? keys : Array(keys.reversed()) {
-                heldKey(key.keyCode, flags: flags, pressed: pressed, source: usesFunction ? functionKeySource : nil)
+                heldKey(key.keyCode, flags: flags, pressed: pressed, source: usesFunction ? functionKeySource : nil,
+                        postRelease: postRelease)
             }
             return
         }
@@ -306,14 +315,14 @@ final class SystemEventSender {
         if usesFunction {
             guard let functionKeySource else { return }
             let downFlags = isFunction ? CGEventFlags(rawValue: shortcut.modifiers).union(.maskSecondaryFn) : CGEventFlags(rawValue: shortcut.modifiers)
-            heldKey(shortcut.keyCode, flags: downFlags, pressed: pressed, source: functionKeySource)
+            heldKey(shortcut.keyCode, flags: downFlags, pressed: pressed, source: functionKeySource, postRelease: postRelease)
         } else {
-            heldKey(shortcut.keyCode, flags: CGEventFlags(rawValue: shortcut.modifiers), pressed: pressed)
+            heldKey(shortcut.keyCode, flags: CGEventFlags(rawValue: shortcut.modifiers), pressed: pressed, postRelease: postRelease)
         }
     }
 
     private func heldKey(_ code: CGKeyCode, flags: CGEventFlags, pressed: Bool,
-                         source: CGEventSource? = nil) {
+                         source: CGEventSource? = nil, postRelease: Bool = true) {
         let flags = flags.union(VirtualKey.modifierDeviceFlags[code] ?? [])
         let identity = HeldKey(keyCode: code, flags: flags.rawValue, usesFunctionSource: source != nil)
         if pressed {
@@ -338,6 +347,7 @@ final class SystemEventSender {
             else { heldKeys[identity] = count - 1; return }
             guard !heldKeys.keys.contains(where: { $0.keyCode == code }) else { return }
             let usesFunctionSource = keyUsesFunctionSource.removeValue(forKey: code) ?? false
+            guard postRelease else { return }
             key(code, flags: [], pressed: false, source: usesFunctionSource ? functionKeySource : nil)
         }
     }

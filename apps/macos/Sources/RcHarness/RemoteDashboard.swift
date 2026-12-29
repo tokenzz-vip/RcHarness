@@ -23,7 +23,11 @@ final class RemoteDashboardModel: ObservableObject {
     @Published private(set) var permissionsNavigationRequest: UUID?
     @Published private(set) var noticeNavigationRequest: ActionNotice.NavigationRequest?
     @Published var isConnected = false {
-        didSet { if oldValue && !isConnected { setup.resetEvidence() } }
+        didSet {
+            guard oldValue && !isConnected else { return }
+            setup.resetEvidence()
+            setup.goBack(to: .remote)
+        }
     }
     @Published private(set) var connectedRemoteProfileIDs: Set<String> = []
     @Published var operationMode: ControllerOperationMode = .mapping
@@ -187,16 +191,26 @@ final class RemoteDashboardModel: ObservableObject {
     var useRemoteMicrophone: Bool {
         get { remoteProfile.adapter == .siriRemote || (remoteProfile.supportsBLEVoice && prefersRemoteMicrophone) }
         set {
-            guard remoteProfile.supportsBLEVoice, newValue != prefersRemoteMicrophone else { return }
-            prefersRemoteMicrophone = newValue
-            defaults.set(useRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
-            setup.usesRemoteMicrophone = useRemoteMicrophone
+            guard updateMicrophonePreference(newValue) else { return }
             let normalized = globalButtons.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
             if normalized != globalButtons { globalButtons = normalized }
             onVoiceTriggerChange?()
         }
     }
-    var voiceTapAvailable: Bool { remoteProfile.supportsBLEVoice && (remoteProfile.supportsVoiceTap || !useRemoteMicrophone) }
+    private func updateMicrophonePreference(_ enabled: Bool) -> Bool {
+        guard remoteProfile.supportsBLEVoice, enabled != prefersRemoteMicrophone else { return false }
+        prefersRemoteMicrophone = enabled
+        defaults.set(enabled, forKey: SettingsKeys.useRemoteMicrophone)
+        setup.usesRemoteMicrophone = enabled
+        return true
+    }
+    var requiresBluetoothPermission: Bool {
+        // G10 sends the voice key over HID. Only its microphone needs CoreBluetooth.
+        remoteProfile.supportsBLEVoice && (remoteProfile.adapter != .g10sProBT || useRemoteMicrophone)
+    }
+    var voiceTapAvailable: Bool {
+        remoteProfile.voiceTapAvailable(usingRemoteMicrophone: useRemoteMicrophone)
+    }
     var voiceTarget: VoiceKeyTarget {
         get { globalButtons.voiceTarget }
         set {
@@ -256,10 +270,10 @@ final class RemoteDashboardModel: ObservableObject {
         didSet { if !accessibilityGranted { setup.resetVoiceTest() } }
     }
     @Published var microphoneGranted = false {
-        didSet { if !microphoneGranted { setup.resetVoiceTest() } }
+        didSet { if useRemoteMicrophone && !microphoneGranted { setup.resetVoiceTest() } }
     }
     @Published var bluetoothGranted = false {
-        didSet { if !bluetoothGranted { setup.resetVoiceTest() } }
+        didSet { if requiresBluetoothPermission && !bluetoothGranted { setup.resetVoiceTest() } }
     }
 
     let live = RemoteLiveStatus()
@@ -335,8 +349,7 @@ final class RemoteDashboardModel: ObservableObject {
         themeMode = defaults.string(forKey: SettingsKeys.themeMode).flatMap(AppThemeMode.init(rawValue:)) ?? .system
         colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
-        setup.usesRemoteMicrophone = useRemoteMicrophone
-        setup.supportsVoiceInput = remoteProfile.supportsVoiceInput
+        setup.configure(for: remoteProfile, useRemoteMicrophone: useRemoteMicrophone)
         if remoteProfile.adapter == .siriRemote { voiceStatus = "遥控器麦克风未启用" }
         defaults.set(prefersRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
@@ -361,13 +374,17 @@ final class RemoteDashboardModel: ObservableObject {
             normalizeProfiles(migrateLegacy: remoteKeyConfigurations.isEmpty && legacyBindings && hasSavedConfiguration,
                               defaultMapping: remoteKeyConfigurations.isEmpty && hasLegacyGlobalSettings
                                   ? legacyDefaultMapping : .defaults(for: remoteProfile, macros: macros))
-            restoreKeySelection()
-            globalButtons = remoteConfiguration?.globalButtons
+            var savedGlobals = remoteConfiguration?.globalButtons
                 ?? (!remoteKeyConfigurations.isEmpty ? .defaults(for: remoteProfile) : reader.load(GlobalButtonSettings.self, SettingsKeys.Stored.globalButtons))
+            if remoteKeyConfigurations.isEmpty && remoteProfile.adapter == .g10sProBT {
+                savedGlobals?.migrateG10Home(for: remoteProfile, profiles: &profiles)
+            }
+            restoreKeySelection()
+            let globals = savedGlobals
                 ?? (hasLegacyGlobalSettings
                     ? .migrating(self.mapping, voiceFnTap: defaults.bool(forKey: SettingsKeys.voiceFnTap))
                     : .defaults(for: remoteProfile))
-            globalButtons = globalButtons.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
+            globalButtons = globals.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
             mouseSettings = mouseSettings.normalized(for: remoteProfile, globals: globalButtons)
             isRestoringRemoteConfiguration = false
             settingsWrites.save(globalButtons, SettingsKeys.Stored.globalButtons)
@@ -401,10 +418,8 @@ final class RemoteDashboardModel: ObservableObject {
     func setConnected(_ connected: Bool) {
         isConnected = connected
         if !connected {
-            if remoteProfile.adapter == .siriRemote {
-                siriService.cancelInstallation()
-                reportedBatteryLevel = nil
-            }
+            if remoteProfile.adapter == .siriRemote { siriService.cancelInstallation() }
+            if remoteProfile.usesAccessoryBattery { reportedBatteryLevel = nil }
             live.pressedInputs.removeAll()
             setStreaming(false)
         }
@@ -443,14 +458,13 @@ final class RemoteDashboardModel: ObservableObject {
                 siriAudio = SiriAudioSettings.load(for: profile, defaults: defaults)
                 applySiriAudio()
             }
-            setup.usesRemoteMicrophone = useRemoteMicrophone
-            setup.supportsVoiceInput = profile.supportsVoiceInput
+            setup.configure(for: profile, useRemoteMicrophone: useRemoteMicrophone)
             restoreRemoteKeyConfiguration(remoteKeyConfigurations[profile.id])
             normalizeProfiles(migrateLegacy: false, defaultMapping: .defaults(for: profile, macros: macros))
             restoreKeySelection()
             globalButtons = globalButtons.normalized(for: profile, voiceTapAvailable: voiceTapAvailable)
             isRestoringRemoteConfiguration = false
-            if !profile.inputs.contains(selectedInput) { selectedInput = .buttonA }
+            if !profile.macOSInputs.contains(selectedInput) { selectedInput = .buttonA }
             defaults.set(profile.id, forKey: SettingsKeys.selectedRemoteProfileID)
             // The legacy unscoped key must not be reused after a profile switch;
             // profile-scoped keys retain each model's remembered peripheral.
@@ -520,14 +534,16 @@ final class RemoteDashboardModel: ObservableObject {
         setVoiceStatus(status.detail, ready: status == .liveReady)
     }
 
-    func setSiriBatteryLevel(_ level: Float?) {
-        guard remoteProfile.adapter == .siriRemote, isConnected, reportedBatteryLevel != level else { return }
+    func setAccessoryBatteryLevel(_ level: Float?, for profile: RemoteProfile) {
+        guard profile.id == remoteProfile.id, remoteProfile.usesAccessoryBattery,
+              isConnected, reportedBatteryLevel != level else { return }
         reportedBatteryLevel = level
     }
 
     func setVoice(status: String, ready: Bool, battery: Float?) {
         setVoiceStatus(status, ready: ready)
-        if reportedBatteryLevel != battery { reportedBatteryLevel = battery }
+        // A G10 voice status change must not overwrite the accessory battery.
+        if !remoteProfile.usesAccessoryBattery, reportedBatteryLevel != battery { reportedBatteryLevel = battery }
     }
 
     private func setVoiceStatus(_ status: String, ready: Bool) {
@@ -567,7 +583,8 @@ final class RemoteDashboardModel: ObservableObject {
     var effectiveMapping: RemoteMapping { globalButtons.applying(to: mapping, profile: remoteProfile, voiceTapAvailable: voiceTapAvailable) }
 
     func isGlobalInput(_ input: ControllerInput) -> Bool {
-        globalButtons.buttons.contains { $0.input == input }
+        let key = remoteProfile.physicalInput(for: input)
+        return globalButtons.buttons.contains { $0.input == key }
     }
 
     func setMouseSettings(_ settings: RemoteMouseSettings) {
@@ -585,14 +602,14 @@ final class RemoteDashboardModel: ObservableObject {
         let assignedElsewhere = Set(globalButtons.buttons.enumerated().compactMap { offset, button in
             offset == index ? nil : button.input
         })
-        return remoteProfile.inputs.filter { $0 != .options && !assignedElsewhere.contains($0) }
+        return remoteProfile.physicalInputs.filter { $0 != .options && !assignedElsewhere.contains($0) }
     }
 
     func setGlobalInput(_ input: ControllerInput?, at index: Int) {
         guard globalButtons.buttons.indices.contains(index) else { return }
         guard index > 0 || input != nil else { return }
         if let input {
-            guard input != .options, remoteProfile.inputs.contains(input),
+            guard input != .options, remoteProfile.physicalInputs.contains(input),
                   !globalButtons.buttons.enumerated().contains(where: { $0.offset != index && $0.element.input == input }) else { return }
         }
         var settings = globalButtons
@@ -614,26 +631,27 @@ final class RemoteDashboardModel: ObservableObject {
         globalButtons = settings.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
     }
 
-    func setGlobalButtons(_ settings: GlobalButtonSettings) {
+    func setGlobalButtons(_ settings: GlobalButtonSettings, useRemoteMicrophone: Bool? = nil) {
+        // Normalize for the chosen source and notify the audio pipeline once.
+        let sourceChanged = useRemoteMicrophone.map(updateMicrophonePreference) ?? false
         let normalized = settings.normalized(for: remoteProfile, voiceTapAvailable: voiceTapAvailable)
-        guard normalized != globalButtons else { return }
-        setup.resetEvidence()
-        globalButtons = normalized
+        if normalized != globalButtons {
+            setup.resetEvidence()
+            globalButtons = normalized
+        } else if !sourceChanged { return }
         onVoiceTriggerChange?()
     }
 
     func update(_ value: ButtonMapping, for input: ControllerInput, trigger: ButtonTrigger) {
         guard remoteProfile.supportedTriggers(for: input).contains(trigger) else { return }
+        let key = remoteProfile.physicalInput(for: input)
         if input == .options {
             guard remoteProfile.supportsVoiceInput, trigger == .single, value.shortcutForVoice != nil else { return }
             if globalButtons.voice != value { setup.resetEvidence() }
             globalButtons.voice = value
-        } else if let index = globalButtons.buttons.firstIndex(where: { $0.input == input }) {
-            switch trigger {
-            case .single: globalButtons.buttons[index].single = value
-            case .double: globalButtons.buttons[index].double = value
-            case .long: globalButtons.buttons[index].long = value
-            }
+        } else if let index = globalButtons.buttons.firstIndex(where: { $0.input == key }) {
+            let target = MappingTarget(input: input, trigger: trigger)
+            globalButtons.buttons[index][remoteProfile.physicalTrigger(for: target)] = value
         } else {
             mapping[input, trigger] = value
             persistMapping()
@@ -655,13 +673,14 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func openButtonEditor(_ input: ControllerInput, trigger: ButtonTrigger = .single) {
-        guard remoteProfile.inputs.contains(input) else { return }
+        guard remoteProfile.macOSInputs.contains(input) else { return }
         selectedInput = input
-        selectedTrigger = remoteProfile.supportedTriggers(for: input).contains(trigger) ? trigger : .single
+        let target = MappingTarget(input: input, trigger: trigger)
+        selectedTrigger = remoteProfile.displayedTargets(for: input).contains(target) ? trigger : .single
         editorVisible = true
     }
     func saveMappingEditor(_ draft: MappingEditorDraft) -> Bool {
-        guard draft.remoteID == remoteProfile.id,
+        guard draft.remoteProfile.id == remoteProfile.id,
               draft.isGlobal == isGlobalInput(draft.input),
               draft.input == .options || draft.isGlobal || draft.profileID == selectedProfileID else {
             postNotice("当前遥控器或按键方案已切换，请取消后重新编辑。", level: .warning)
@@ -682,11 +701,12 @@ final class RemoteDashboardModel: ObservableObject {
                 if draft.voiceTapShortcut != draft.originalVoiceTapShortcut {
                     settings.voiceTapShortcut = draft.voiceTapShortcut
                 }
-                setGlobalButtons(settings)
+                let source: Bool? = draft.useRemoteMicrophone == draft.originalUseRemoteMicrophone
+                    ? nil : draft.useRemoteMicrophone
+                setGlobalButtons(settings, useRemoteMicrophone: source)
             } else {
-                for trigger in remoteProfile.supportedTriggers(for: draft.input)
-                    where draft.mapping[draft.input, trigger] != draft.originalMapping[draft.input, trigger] {
-                    update(draft.mapping[draft.input, trigger], for: draft.input, trigger: trigger)
+                for target in draft.changedTargets {
+                    update(draft.mapping[target.input, target.trigger], for: target.input, trigger: target.trigger)
                 }
             }
         }
@@ -1266,6 +1286,7 @@ final class RemoteDashboardModel: ObservableObject {
     func uninstallMicrophone() { onUninstallMicrophone?() }
     func rescan() { postNotice("正在重新连接遥控器", level: .information); onRescan?() }
     func toggleMode() { onToggleMode?() }
+    func toggleMouseMode() { onSetMouseMode?(!mouseModeEnabled) }
     func refreshDevices(forceReload: Bool = false) {
         let devices = (forceReload ? AudioDeviceCatalog.shared.reload() : AudioDeviceCatalog.shared.devices())
             .filter(\.isLoopback)
@@ -1368,7 +1389,6 @@ final class RemoteDashboardModel: ObservableObject {
         [
             "RcHarness \(AppInfo.version) (\(AppInfo.build))",
             "RemoteModel=\(remoteProfile.model)",
-            remoteProfile.validation.map { "Validation=\($0.rawValue)" },
             "Bluetooth=\(bluetoothGranted)",
             "InputMonitoring=\(inputGranted)",
             "Accessibility=\(accessibilityGranted)",
@@ -1380,7 +1400,7 @@ final class RemoteDashboardModel: ObservableObject {
             "AudioOutput=\(audioOutputState)",
             "MicrophoneComponent=\(microphoneInstalled)\(microphoneUpdateAvailable ? " (update available)" : "")",
             voiceDiagnostics
-        ].compactMap { $0 }.joined(separator: "\n")
+        ].joined(separator: "\n")
     }
     func copy(_ text: String) { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(text, forType: .string) }
 }

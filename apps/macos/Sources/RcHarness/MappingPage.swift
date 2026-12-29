@@ -6,21 +6,6 @@ enum ActionFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 }
 
-private extension RemoteProfile {
-    // Firmware reports two distinct usages for short and long presses on Back.
-    func mappingLabel(for input: ControllerInput) -> String {
-        adapter == .g10sProBT && input == .home ? input.label : label(for: input)
-    }
-
-    func triggerTitle(_ trigger: ButtonTrigger, for input: ControllerInput) -> String {
-        if adapter == .g10sProBT {
-            if input == .buttonB { return "短按返回" }
-            if input == .home { return "长按返回" }
-        }
-        return trigger.title
-    }
-}
-
 struct MappingLayout {
     static let directionInputs: [ControllerInput] = [.dpadUp, .dpadDown, .dpadLeft, .dpadRight]
     static let directionCardHeight: CGFloat = 72
@@ -37,7 +22,7 @@ struct MappingLayout {
     private static let artworkLabelSpace: CGFloat = 24
 
     var leftInputs: [ControllerInput] {
-        if profile.adapter == .g10sProBT { return [.power, .playPause, .home, .pageUp, .pageDown, .delete] }
+        if profile.adapter == .g10sProBT { return [.power, .playPause, .buttonB, .pageUp, .pageDown, .delete] }
         if profile.adapter == .siriRemote { return [.buttonA, .buttonB, .playPause, .mute] }
         if profile.adapter == .chromecast {
             return [.buttonA, .buttonB, .home, .youtube, .power]
@@ -45,7 +30,7 @@ struct MappingLayout {
         return [.power, .buttonB, .home, .menu]
     }
     var rightInputs: [ControllerInput] {
-        if profile.adapter == .g10sProBT { return [.buttonA, .buttonB, .menu, .rightShoulder, .leftShoulder, .mute] }
+        if profile.adapter == .g10sProBT { return [.buttonA, .menu, .rightShoulder, .options, .leftShoulder, .mute] }
         if profile.adapter == .siriRemote { return [.power, .options, .home, .rightShoulder, .leftShoulder] }
         if profile.adapter == .chromecast {
             return [.rightShoulder, .leftShoulder, .options, .mute, .netflix, .inputSource]
@@ -133,15 +118,10 @@ struct MappingPage: View {
 /// Share the remote diagram and mapping labels with the read-only shortcuts panel.
 @MainActor
 struct MappingCanvas: View {
-    private struct TriggerFocus: Hashable {
-        let input: ControllerInput
-        let trigger: ButtonTrigger
-    }
-
     @ObservedObject var model: RemoteDashboardModel
     @ObservedObject var live: RemoteLiveStatus
     var readOnly = false
-    @FocusState private var focusedTrigger: TriggerFocus?
+    @FocusState private var focusedTrigger: MappingTarget?
     @FocusState private var focusedArtworkInput: ControllerInput?
     @State private var hoveredCardInput: ControllerInput?
     @State private var hoveredArtworkInput: ControllerInput?
@@ -151,10 +131,14 @@ struct MappingCanvas: View {
         return hoveredArtworkInput ?? hoveredCardInput ?? focusedArtworkInput ?? focusedTrigger?.input
     }
 
+    private var physicalPresses: Set<ControllerInput> {
+        Set(live.pressedInputs.map(model.remoteProfile.physicalInput))
+    }
+
     private var emphasizedInputs: Set<ControllerInput> {
         RemoteArtworkView.highlightedInputs(
-            pressed: live.pressedInputs,
-            preview: previewInput
+            pressed: physicalPresses,
+            preview: previewInput.map(model.remoteProfile.physicalInput)
         )
     }
 
@@ -196,7 +180,7 @@ struct MappingCanvas: View {
                     MappingConnectors(
                         layout: layout,
                         emphasizedInputs: emphasizedInputs,
-                        pressedInputs: live.pressedInputs
+                        pressedInputs: physicalPresses
                     )
                 }
                 .frame(height: layout.diagramHeight)
@@ -250,8 +234,13 @@ struct MappingCanvas: View {
         hoveredArtworkInput = nil
     }
 
+    private func pointerAction(for input: ControllerInput) -> RemoteAction? {
+        guard readOnly, model.mouseModeEnabled, !model.isGlobalInput(input) else { return nil }
+        return model.mouseSettings.pointerAction(for: input, mapping: model.effectiveMapping)
+    }
+
     private func mappingCard(_ input: ControllerInput, height: CGFloat) -> some View {
-        let pressed = live.pressedInputs.contains(input)
+        let pressed = physicalPresses.contains(input)
         let emphasized = emphasizedInputs.contains(input)
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
         let background = emphasized ? model.colorMode.selectionBackground : SettingsStyle.panelBackground
@@ -262,8 +251,7 @@ struct MappingCanvas: View {
                 summaryCard(input, title: model.remoteProfile.adapter == .siriRemote
                             ? (model.voiceTarget == .siri ? "唤起 Siri" : "语音输入 · " + title) : title,
                             badge: "全局", height: height)
-            } else if readOnly, model.mouseModeEnabled, !model.isGlobalInput(input),
-                      let pointerAction = model.mouseSettings.pointerAction(for: input, mapping: model.effectiveMapping) {
+            } else if !model.remoteProfile.hasDualLegends(input), let pointerAction = pointerAction(for: input) {
                 summaryCard(input, title: pointerAction.label, badge: "鼠标模式", height: height)
             } else {
                 mappingButton(input, height: height)
@@ -312,7 +300,7 @@ struct MappingCanvas: View {
             } else {
                 Button { model.openButtonEditor(input) } label: { label }
                     .buttonStyle(.plain)
-                    .focused($focusedTrigger, equals: TriggerFocus(input: input, trigger: .single))
+                    .focused($focusedTrigger, equals: MappingTarget(input: input, trigger: .single))
             }
         }
         .help(title)
@@ -328,14 +316,17 @@ struct MappingCanvas: View {
                     .accessibilityHidden(true)
                 Spacer(minLength: 0)
                 if model.isGlobalInput(input) { globalButtonScopeLabel }
-                LivePressIndicator(live: live, input: input)
+                if !model.remoteProfile.hasDualLegends(input) { LivePressIndicator(live: live, input: input) }
             }
             .font(SettingsStyle.Typography.caption)
-            let triggers = model.remoteProfile.supportedTriggers(for: input)
+            // A pointer click replaces both taps. Home and backlight remain independent.
+            let targets = model.remoteProfile.displayedTargets(for: input).filter { target in
+                target.trigger != .double || pointerAction(for: target.input) == nil
+            }
             HStack(spacing: 0) {
-                ForEach(triggers) { trigger in
-                    triggerCell(input, trigger: trigger, height: height)
-                    if trigger != triggers.last {
+                ForEach(targets, id: \.self) { target in
+                    triggerCell(target, height: height)
+                    if target != targets.last {
                         Rectangle()
                             .fill(SettingsStyle.workspaceDivider)
                             .frame(width: 1)
@@ -352,22 +343,33 @@ struct MappingCanvas: View {
         .frame(height: height, alignment: .top)
     }
 
-    private func triggerCell(_ input: ControllerInput, trigger: ButtonTrigger, height: CGFloat) -> some View {
-        let mapping = model.effectiveMapping[input, trigger]
-        let focus = TriggerFocus(input: input, trigger: trigger)
+    private func triggerCell(_ target: MappingTarget, height: CGFloat) -> some View {
+        let input = target.input
+        let shared = model.remoteProfile.hasDualLegends(input)
+        let hardwareAction = model.remoteProfile.hardwareAction(for: target)
+        let pointer = shared && target.trigger == .single ? pointerAction(for: input) : nil
+        let mapping = pointer.map { ButtonMapping(action: $0) } ?? model.effectiveMapping[input, target.trigger]
         let inputLabel = model.remoteProfile.mappingLabel(for: input)
-        let triggerTitle = model.remoteProfile.triggerTitle(trigger, for: input)
-        let title = model.mappingTitle(mapping)
+        let triggerTitle = model.remoteProfile.triggerTitle(for: target)
+        let title = hardwareAction ?? model.mappingTitle(mapping)
         // The floating overview can be narrower than the settings window.
         // Its taller direction cards can fit two lines of compact action text.
         let overviewDirection = readOnly && MappingLayout.directionInputs.contains(input)
         let allowsExtraLine = height >= 76
         let detail = allowsExtraLine ? cardDetail(mapping.action) : nil
         let label = VStack(alignment: .leading, spacing: 2) {
-            Text(triggerTitle)
-                .foregroundStyle(SettingsStyle.secondaryText)
-                .lineLimit(1)
-            if mapping.action == .disabled {
+            HStack(spacing: 4) {
+                Text(triggerTitle)
+                    .foregroundStyle(SettingsStyle.secondaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(shared ? 0.82 : 1)
+                if shared && target.trigger == .single { LivePressIndicator(live: live, input: input) }
+            }
+            if let hardwareAction {
+                Label(hardwareAction, systemImage: "lock")
+                    .fontWeight(.semibold)
+                    .lineLimit(1)
+            } else if mapping.action == .disabled {
                 Image(systemName: readOnly ? "minus" : "plus")
                     .font(.system(size: 10, weight: .medium))
                     .foregroundStyle(.secondary)
@@ -398,9 +400,9 @@ struct MappingCanvas: View {
             if readOnly {
                 label.accessibilityElement(children: .ignore)
             } else {
-                Button { model.openButtonEditor(input, trigger: trigger) } label: { label }
-                    .buttonStyle(MappingTriggerButtonStyle(isFocused: focusedTrigger == focus))
-                    .focused($focusedTrigger, equals: focus)
+                Button { model.openButtonEditor(input, trigger: target.trigger) } label: { label }
+                    .buttonStyle(MappingTriggerButtonStyle(isFocused: focusedTrigger == target))
+                    .focused($focusedTrigger, equals: target)
                     .focusEffectDisabled()
             }
         }
@@ -557,9 +559,13 @@ struct MappingEditorSheet: View {
     }
 
     private var editedMapping: Binding<ButtonMapping> {
-        let trigger = draft.trigger
-        return Binding(get: { draft.mapping[draft.input, trigger] },
-                       set: { draft.mapping[draft.input, trigger] = $0 })
+        let target = draft.selection
+        return Binding(get: { draft.mapping[target.input, target.trigger] },
+                       set: { draft.mapping[target.input, target.trigger] = $0 })
+    }
+
+    private var hardwareAction: String? {
+        model.remoteProfile.hardwareAction(for: draft.selection)
     }
 
     var body: some View {
@@ -595,10 +601,12 @@ struct MappingEditorSheet: View {
                     .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 VStack(alignment: .leading, spacing: 5) {
                     let triggerTitle = draft.input == .options ? "语音模式"
-                        : model.remoteProfile.triggerTitle(draft.trigger, for: draft.input)
-                    Text("\(model.remoteProfile.mappingLabel(for: draft.input)) · \(triggerTitle)")
+                        : model.remoteProfile.triggerTitle(for: draft.selection)
+                    let key = model.remoteProfile.mappingLabel(for: draft.input)
+                    Text(model.remoteProfile.hasDualLegends(draft.input) ? key : "\(key) · \(triggerTitle)")
                         .font(SettingsStyle.Typography.dialogTitle)
-                    Text(draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和应用生效" :
+                    Text(hardwareAction != nil ? "遥控器内置功能" :
+                         draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和应用生效" :
                          draft.isGlobal ? "全局按键 · 对当前遥控器的所有方案和应用生效" : "按键方案：\(draft.mappingName)")
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 }
@@ -617,7 +625,7 @@ struct MappingEditorSheet: View {
             }
             Divider()
             HStack {
-                if draft.input != .options {
+                if draft.input != .options && hardwareAction == nil {
                     Button("清除动作") {
                         editedMapping.wrappedValue = ButtonMapping(action: .disabled)
                     }
@@ -632,7 +640,7 @@ struct MappingEditorSheet: View {
                 Button("取消", role: .cancel) { model.editorVisible = false }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("mapping-editor-cancel")
-                Button("保存") {
+                Button(hardwareAction != nil && draft.changedTargets.isEmpty ? "完成" : "保存") {
                     if model.saveMappingEditor(draft) { model.editorVisible = false }
                 }
                     .accessibilityIdentifier("mapping-editor-save")
@@ -665,46 +673,42 @@ struct MappingEditorSheet: View {
                     } else if draft.input == .options {
                         Text("两种模式分别绑定快捷键，请与语音工具的设置保持一致。")
                             .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
-                        if model.remoteProfile.supportsBLEVoice {
-                            HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
-                                Toggle("使用遥控器麦克风", isOn: $model.useRemoteMicrophone)
-                                    .toggleStyle(.switch)
-                                Text(model.useRemoteMicrophone
-                                     ? "开启后使用遥控器麦克风，语音工具请选择 RcHarness 遥控器麦克风。"
-                                     : "关闭后使用其他麦克风，需在语音工具内做调整。")
-                                    .font(.caption).foregroundStyle(.secondary)
-                                    .fixedSize(horizontal: false, vertical: true)
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        voiceModeCard(.hold, title: "长按模式", detail: model.useRemoteMicrophone ? "按住说话，松手结束。尾音排空后释放快捷键。" : "按住说话，松手结束。", shortcut: $draft.voiceHoldShortcut)
+                        if model.remoteProfile.supportsBLEVoice { remoteMicrophoneToggle }
+                        voiceModeCard(.hold, title: "长按模式", detail: holdDetail, shortcut: $draft.voiceHoldShortcut)
                         voiceModeCard(.tap, title: "点按模式", detail: "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", shortcut: $draft.voiceTapShortcut)
-                        if !model.voiceTapAvailable {
-                            Text("使用遥控器麦克风时，\(model.remoteProfile.shortName) 仅支持长按模式。关闭后可使用点按模式。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            Text("点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音；不兼容时可切回长按模式。")
-                                .font(.caption).foregroundStyle(.secondary)
-                        }
+                        Text(voiceModeHint)
+                            .font(.caption).foregroundStyle(.secondary)
                     } else {
-                        let triggers = model.remoteProfile.supportedTriggers(for: draft.input)
-                        if triggers.count > 1 {
+                        let targets = model.remoteProfile.displayedTargets(for: draft.input)
+                        if targets.count > 1 {
                             MappingEditorField("触发方式") {
-                                Picker("触发方式", selection: $draft.trigger) {
-                                    ForEach(triggers) { trigger in Text(trigger.title).tag(trigger) }
+                                Picker("触发方式", selection: $draft.selection) {
+                                    ForEach(targets, id: \.self) { target in
+                                        Text(model.remoteProfile.triggerTitle(for: target)).tag(target)
+                                    }
                                 }
                                 .pickerStyle(.segmented)
                             }
                         }
-                        MappingEditorField("动作分类") {
-                            Picker("动作分类", selection: $actionFilter) {
-                                ForEach(ActionFilter.allCases) { Text($0.rawValue).tag($0) }
+                        if let hardwareAction {
+                            MappingEditorField("执行动作") {
+                                Label(hardwareAction, systemImage: "lock")
+                                    .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            .pickerStyle(.segmented)
+                            Text("长按可开关遥控器的按键背光。Mac 收不到长按信号，无法自定义此动作。")
+                                .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+                                .fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            MappingEditorField("动作分类") {
+                                Picker("动作分类", selection: $actionFilter) {
+                                    ForEach(ActionFilter.allCases) { Text($0.rawValue).tag($0) }
+                                }
+                                .pickerStyle(.segmented)
+                            }
+                            ActionMappingEditor(value: editedMapping, model: model, filter: actionFilter,
+                                                onChooseKeyboard: { keyboardShortcut = $0 })
+                                .id(draft.selection)
                         }
-                        ActionMappingEditor(value: editedMapping, model: model, filter: actionFilter,
-                                            onChooseKeyboard: { keyboardShortcut = $0 })
-                            .id(draft.trigger)
                     }
                 }
             .padding(.horizontal, SettingsStyle.pagePadding)
@@ -712,15 +716,44 @@ struct MappingEditorSheet: View {
             .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    private var remoteMicrophoneToggle: some View {
+        HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
+            Toggle("使用遥控器麦克风", isOn: $draft.useRemoteMicrophone)
+                .toggleStyle(.switch)
+            Text(draft.useRemoteMicrophone
+                 ? "请在输入法或听写工具中选择与「连接」页相同的接收设备。"
+                 : "请在输入法或听写工具中选择 Mac 上的麦克风。")
+                .font(.caption).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
     private var editorHeight: CGFloat {
+        if hardwareAction != nil { return 320 }
         if draft.input == .options, draft.voiceTarget == .siri { return 300 }
         if draft.input == .options, model.remoteProfile.adapter == .siriRemote { return 480 }
         if draft.input == .options { return 560 }
         return editedMapping.wrappedValue.action == .macro ? 460 : 420
     }
 
+    private var holdDetail: String {
+        guard draft.useRemoteMicrophone else { return "按住说话，松手结束。" }
+        return "按住说话，松手结束。尾音排空后释放快捷键。"
+    }
+
+    private var voiceModeHint: String {
+        if !model.remoteProfile.supportsVoiceHold {
+            return "\(model.remoteProfile.shortName) 无法可靠报告松手，语音键仅支持点按模式。"
+        }
+        if !draft.voiceTapAvailable {
+            return "使用遥控器麦克风时，\(model.remoteProfile.shortName) 仅支持长按模式。关闭后可使用点按模式。"
+        }
+        return "点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。"
+    }
+
     private func voiceModeCard(_ mode: VoiceTriggerMode, title: String, detail: String, shortcut: Binding<RecordedShortcut>) -> some View {
-        let unavailable = mode == .tap && !model.voiceTapAvailable
+        let unavailable = mode == .tap ? !draft.voiceTapAvailable : !model.remoteProfile.supportsVoiceHold
         return VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
             HStack {
                 Button { draft.voiceMode = mode } label: {
@@ -733,7 +766,7 @@ struct MappingEditorSheet: View {
                 if unavailable { Text("此遥控器不可用").font(.caption).foregroundStyle(.secondary) }
             }
             Text(detail).font(.caption).foregroundStyle(.secondary)
-            if !unavailable || model.remoteProfile.adapter != .siriRemote {
+            if !unavailable || model.remoteProfile.supportsBLEVoice {
                 VoiceShortcutPicker(mode: mode, shortcut: shortcut)
                 Text(mode == .hold ? "选择一个按键。" : "选择一个按键，或两个不同按键的组合。")
                     .font(.caption).foregroundStyle(.secondary)

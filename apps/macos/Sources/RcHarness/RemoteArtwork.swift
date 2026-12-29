@@ -68,14 +68,14 @@ struct RemoteArtworkView: View {
 
     static func markerPositions(for artwork: RemoteArtwork) -> [ControllerInput: CGPoint] {
         if artwork == .g10sProBT {
-            // The two legends on the shared Home/Back key open separate mappings.
+            // The Home and Back legends share one physical key.
             func point(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x / 320, y: y / 1024) }
             return [
                 .power: point(99, 90), .playPause: point(99, 151), .buttonA: point(160, 289),
                 .dpadUp: point(160, 209), .dpadDown: point(160, 369),
                 .dpadLeft: point(80, 289), .dpadRight: point(240, 289),
-                .home: point(66, 429), .buttonB: point(110, 429), .menu: point(225, 429),
-                .pageUp: point(75, 505), .pageDown: point(75, 595),
+                .buttonB: point(96, 429), .menu: point(225, 429),
+                .pageUp: point(75, 505), .pageDown: point(75, 595), .options: point(160, 550),
                 .rightShoulder: point(245, 505), .leftShoulder: point(245, 595),
                 .delete: point(118, 670), .mute: point(202, 670)
             ]
@@ -124,14 +124,10 @@ struct RemoteArtworkView: View {
             for input: ControllerInput in [.power, .playPause, .pageUp, .pageDown, .delete] {
                 positions[input]?.x -= 22 / 320
             }
-            for input: ControllerInput in [.buttonA, .menu, .rightShoulder, .leftShoulder, .mute] {
+            for input: ControllerInput in [.buttonA, .menu, .rightShoulder, .options, .leftShoulder, .mute] {
                 positions[input]?.x += 22 / 320
             }
-            // Stagger the two right-hand leaders on the same physical row.
-            positions[.buttonB]?.x += 16 / 320
-            positions[.buttonB]?.y -= 14 / 1024
-            positions[.menu]?.y += 14 / 1024
-            positions[.home]?.x -= 16 / 320
+            positions[.buttonB]?.x -= 46 / 320
             return positions
         }
         if case .siriRemote = artwork {
@@ -230,7 +226,8 @@ struct RemoteArtworkView: View {
                 let radius = 44 * scale
                 return Path(ellipseIn: CGRect(x: point.x - radius, y: point.y - radius,
                                               width: 2 * radius, height: 2 * radius))
-            case .home, .buttonB: size = CGSize(width: 42, height: 44)
+            case .buttonB: size = CGSize(width: 110, height: 46)
+            case .options: size = CGSize(width: 72, height: 158)
             case .pageUp, .pageDown, .rightShoulder, .leftShoulder: size = CGSize(width: 68, height: 72)
             case .delete, .mute: size = CGSize(width: 68, height: 64)
             case .menu: size = CGSize(width: 110, height: 46)
@@ -324,8 +321,9 @@ struct RemoteArtworkView: View {
     var body: some View {
         GeometryReader { proxy in
             let bounds = Self.artworkBounds(in: proxy.size, artwork: profile.artwork)
+            let physicalPresses = Set(pressedInputs.map(profile.physicalInput))
             let highlights = Self.highlightedInputs(
-                pressed: pressedInputs, preview: highlightedInput
+                pressed: physicalPresses, preview: highlightedInput.map(profile.physicalInput)
             )
             ZStack {
                 if let image = RemoteDashboardAssets.image(for: profile.artwork) {
@@ -339,10 +337,10 @@ struct RemoteArtworkView: View {
                         .font(.system(size: 100))
                         .foregroundStyle(.secondary)
                 }
-                ForEach(profile.inputs, id: \.self) { input in
+                ForEach(profile.physicalInputs, id: \.self) { input in
                     let outline = Self.controlOutline(for: input, in: bounds, artwork: profile.artwork)
                     if highlights.contains(input) {
-                        let pressed = pressedInputs.contains(input)
+                        let pressed = physicalPresses.contains(input)
                         outline
                             .fill(Color.accentColor.opacity(pressed ? 0.24 : 0.10))
                             .overlay {
@@ -363,8 +361,8 @@ struct RemoteArtworkView: View {
                         .focused(focusedInput ?? $localFocusedInput, equals: input)
                         .frame(width: buttonBounds.width, height: buttonBounds.height)
                         .position(x: buttonBounds.midX, y: buttonBounds.midY)
-                        .help("点击编辑\(profile.label(for: input))")
-                        .accessibilityLabel(profile.label(for: input))
+                        .help("点击编辑\(profile.mappingLabel(for: input))")
+                        .accessibilityLabel(profile.mappingLabel(for: input))
                         .accessibilityHint("编辑此按键的动作")
                     }
                 }

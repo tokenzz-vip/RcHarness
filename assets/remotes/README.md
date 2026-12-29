@@ -2,7 +2,7 @@
 
 ## G10S PRO BT
 
-`controller-dashboard-g10s-pro-bt.png` 为项目自绘的 320 × 1024 透明 PNG。外形和键位参考[实拍对比](https://remote.zfdang.com/device.html)与[按键说明](https://manuals.plus/ae/1005006488809389)。主页与返回共用一个实体键，图中两个符号分别打开对应的映射。飞鼠开关和麦克风仅作位置示意。
+`controller-dashboard-g10s-pro-bt.png` 为项目自绘的 320 × 1024 透明 PNG。外形和键位参考[实拍对比](https://remote.zfdang.com/device.html)与[按键说明](https://manuals.plus/ae/1005006488809389)。方向盘下方左侧为「返回 / 主页」，右侧为「菜单 / 背光」。macOS 版点击任一整颗键可查看短按、双击和长按。长按背光由遥控器控制，其他动作可编辑。点击中间的麦克风键可设置听写快捷键。飞鼠开关仅作位置示意。
 
 ## Apple Siri Remote 第 2、3、4 代
 

@@ -4,12 +4,36 @@ import XCTest
 final class RemoteTests: XCTestCase {
     @MainActor
     func testTapVoiceKeepsBLEAndHIDEventsOnOneCoordinator() {
-        XCTAssertTrue(RcHarnessApp.shouldRouteTapThroughRemoteVoice(
-            input: .options, voiceMode: .tap, applicationSwitcherPresented: false))
-        XCTAssertFalse(RcHarnessApp.shouldRouteTapThroughRemoteVoice(
-            input: .buttonA, voiceMode: .tap, applicationSwitcherPresented: false))
-        XCTAssertFalse(RcHarnessApp.shouldRouteTapThroughRemoteVoice(
-            input: .options, voiceMode: .tap, applicationSwitcherPresented: true))
+        var router = RcHarnessApp.TapVoiceRouter()
+        for profile in [RemoteProfiles.googleG9N9N, RemoteProfiles.xiaomiRC003] {
+            XCTAssertTrue(router.routesToVoice(.options, pressed: true, profile: profile,
+                                               voiceMode: .tap, applicationSwitcherPresented: false))
+            XCTAssertFalse(router.routesToVoice(.buttonA, pressed: true, profile: profile,
+                                                voiceMode: .tap, applicationSwitcherPresented: false))
+            XCTAssertFalse(router.routesToVoice(.options, pressed: false, profile: profile,
+                                                voiceMode: .tap, applicationSwitcherPresented: true))
+            XCTAssertFalse(router.routesToVoice(.options, pressed: true, profile: profile,
+                                                voiceMode: .tap, applicationSwitcherPresented: true))
+            XCTAssertTrue(router.routesToVoice(.options, pressed: false, profile: profile,
+                                               voiceMode: .tap, applicationSwitcherPresented: false))
+            XCTAssertFalse(router.routesToVoice(.options, pressed: true, profile: profile,
+                                                voiceMode: .hold, applicationSwitcherPresented: false))
+        }
+    }
+
+    @MainActor
+    func testG10CannotStartTapCaptureUntilMacIsAwakeAndUserSessionIsActive() {
+        let profile = RemoteProfiles.g10sProBT
+        for sleeping in [true, false] {
+            for inactive in [true, false] {
+                XCTAssertEqual(RcHarnessApp.TapVoiceRouter.allowsCapture(for: profile, sleeping: sleeping,
+                                                                        sessionInactive: inactive),
+                               !sleeping && !inactive)
+            }
+        }
+        for other in [RemoteProfiles.googleG9N9N, RemoteProfiles.xiaomiRC003] {
+            XCTAssertTrue(RcHarnessApp.TapVoiceRouter.allowsCapture(for: other, sleeping: true, sessionInactive: true))
+        }
     }
 
     func testCancelledAndStoppedVoiceEventsCannotRestartTheOldRecording() {

@@ -101,7 +101,7 @@ final class MacrosLayoutTests: XCTestCase {
         XCTAssertEqual(model.page, .mapping)
         XCTAssertTrue(model.editorVisible)
         let draft = MappingEditorDraft(model: model)
-        XCTAssertEqual(draft.mapping[draft.input, draft.trigger].referenceID, macro.id.uuidString)
+        XCTAssertEqual(draft.mapping[draft.input, draft.selection.trigger].referenceID, macro.id.uuidString)
         XCTAssertEqual(model.effectiveMapping, original)
         model.editorVisible = false
         await flushUI()

@@ -46,8 +46,10 @@ final class RemoteArtworkTests: XCTestCase {
                 let layout = MappingLayout(size: size, profile: profile)
                 let positions = RemoteArtworkView.connectorPositions(for: profile.artwork)
                 let allInputs = layout.leftInputs + layout.rightInputs + MappingLayout.directionInputs
-                XCTAssertEqual(Set(allInputs), Set(profile.inputs))
-                XCTAssertEqual(allInputs.count, profile.inputs.count)
+                XCTAssertEqual(Set(allInputs), Set(profile.physicalInputs))
+                XCTAssertEqual(allInputs.count, profile.physicalInputs.count)
+                let logicalInputs = allInputs.flatMap { profile.mappingTargets(for: $0).map(\.input) }
+                XCTAssertEqual(Set(logicalInputs), Set(profile.macOSInputs))
                 for inputs in [layout.leftInputs, layout.rightInputs] {
                     for (upper, lower) in zip(inputs, inputs.dropFirst()) {
                         let upperPoint = try XCTUnwrap(positions[upper])
@@ -60,7 +62,7 @@ final class RemoteArtworkTests: XCTestCase {
                     XCTAssertTrue(layout.rightInputs.contains(.inputSource), "Input source must connect from its own side")
                     XCTAssertEqual(layout.leftInputs.last, .power)
                 }
-                for input in profile.inputs {
+                for input in profile.physicalInputs {
                     let point = try XCTUnwrap(positions[input])
                     let bounds = CGRect(origin: .zero, size: CGSize(width: layout.remoteWidth, height: layout.remoteHeight))
                     XCTAssertEqual(RemoteArtworkView.input(at: CGPoint(x: point.x * bounds.width, y: point.y * bounds.height),
@@ -71,7 +73,13 @@ final class RemoteArtworkTests: XCTestCase {
     }
 
     func testG10sSharesHomeAndBackKeyAndLeavesHardwareSwitchesAlone() throws {
-        let artwork = RemoteProfiles.g10sProBT.artwork
+        let profile = RemoteProfiles.g10sProBT
+        let artwork = profile.artwork
+        XCTAssertEqual(profile.physicalInputs.count, 16)
+        XCTAssertFalse(profile.physicalInputs.contains(.home))
+        XCTAssertEqual(profile.physicalInput(for: .home), .buttonB)
+        XCTAssertEqual(profile.physicalInput(for: .buttonB), .buttonB)
+        XCTAssertEqual(RemoteProfiles.googleG9N9N.physicalInput(for: .home), .home)
         let data = try Data(contentsOf: TestPaths.remoteArtwork.appendingPathComponent(artwork.assetName))
         let image = try XCTUnwrap(NSBitmapImageRep(data: data))
         let bounds = CGRect(x: 0, y: 0, width: image.pixelsWide, height: image.pixelsHigh)
@@ -81,10 +89,13 @@ final class RemoteArtworkTests: XCTestCase {
         func hit(_ x: CGFloat, _ y: CGFloat) -> ControllerInput? {
             RemoteArtworkView.input(at: CGPoint(x: x, y: y), in: bounds, artwork: artwork)
         }
-        XCTAssertEqual(hit(66, 429), .home)
+        XCTAssertEqual(hit(66, 429), .buttonB)
+        XCTAssertEqual(hit(88, 429), .buttonB)
         XCTAssertEqual(hit(110, 429), .buttonB)
         XCTAssertNil(hit(223, 151), "The air mouse switch belongs to the hardware")
-        XCTAssertNil(hit(160, 550), "Microphone has no mapping")
+        XCTAssertEqual(hit(160, 550), .options)
+        XCTAssertEqual(hit(160, 495), .options)
+        XCTAssertEqual(hit(160, 605), .options)
     }
 
     func testPhysicalPressesOverridePreviewWithoutChangingTheOpenEditor() {
@@ -119,7 +130,7 @@ final class RemoteArtworkTests: XCTestCase {
             for size in [CGSize(width: 80, height: 316), CGSize(width: 180, height: 520),
                          CGSize(width: 260, height: 1100)] {
                 let bounds = RemoteArtworkView.artworkBounds(in: size, artwork: profile.artwork)
-                for input in profile.inputs {
+                for input in profile.physicalInputs {
                     for positions in [RemoteArtworkView.markerPositions(for: profile.artwork),
                                       RemoteArtworkView.connectorPositions(for: profile.artwork)] {
                         let point = try XCTUnwrap(positions[input])

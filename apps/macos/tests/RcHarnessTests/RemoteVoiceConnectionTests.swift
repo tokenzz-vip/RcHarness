@@ -8,12 +8,302 @@ final class RemoteVoiceConnectionTests: XCTestCase {
         var remembered: Set<UUID> = []
         var connections: [UUID] = []
         var disconnections: [UUID] = []
+        var lookups = 0
         var scans = 0
         var transport: RemoteVoiceConnectionController.Transport {
-            .init(retrieve: { self.remembered.contains($0) }, connected: { self.candidates },
+            .init(retrieve: { self.remembered.contains($0) }, connected: { self.lookups += 1; return self.candidates },
                   scan: { self.scans += 1 }, stopScan: {},
                   connect: { self.connections.append($0) }, disconnect: { self.disconnections.append($0) })
         }
+    }
+
+    func testG10DoesNotAttachVoiceBeforeButtonsAreAvailable() {
+        let clock = TestClock(), radio = Radio()
+        let id = UUID()
+        radio.candidates = [.init(id: id, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        connection.start()
+        connection.setPoweredOn(true)
+        clock.advance(5)
+        XCTAssertTrue(radio.connections.isEmpty, "A system BLE candidate can precede the actual HID interface")
+        XCTAssertEqual(radio.lookups, 0)
+        connection.setG10Sources(.single("remote-a"))
+        connection.handshakeSucceeded(id)
+        XCTAssertEqual(radio.connections, [id])
+
+        // Replay the ordering observed on G10. BLE drops before HID, then the
+        // system lists the BLE peripheral while it is still restoring HID.
+        connection.failed(id)
+        clock.advance(0.06)
+        connection.setG10Sources(.disconnected)
+        clock.advance(4.09)
+        XCTAssertEqual(radio.lookups, 1)
+        XCTAssertNil(connection.remoteID)
+        connection.setG10Sources(.single("remote-a"))
+        XCTAssertEqual(radio.connections, [id, id])
+        connection.handshakeSucceeded(id)
+        connection.setG10Sources(.disconnected)
+        connection.setG10Sources(.single("remote-a"))
+        clock.advance(20)
+        XCTAssertEqual(radio.connections, [id, id], "HID alone must not recycle a healthy voice link")
+        XCTAssertEqual(radio.disconnections, [id])
+        connection.stop()
+    }
+
+    func testG10FailedHandshakeDoesNotBindHIDToAStalePeripheral() {
+        let clock = TestClock(), radio = Radio()
+        let stale = UUID(), current = UUID()
+        radio.candidates = [.init(id: stale, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        connection.setG10Sources(.single("remote-b"))
+        connection.start()
+        connection.setPoweredOn(true)
+        XCTAssertEqual(radio.connections, [stale], "An unambiguous startup should still connect immediately")
+        connection.failed(stale)
+        radio.candidates = [.init(id: current, name: "G10_REMOTE")]
+        clock.advance(1)
+        XCTAssertEqual(radio.connections, [stale, current])
+        connection.handshakeSucceeded(current)
+        XCTAssertTrue(connection.validateG10Capture())
+
+        // A failed reconnect must retain the now-confirmed association.
+        connection.failed(current)
+        radio.candidates = [.init(id: stale, name: "G10_REMOTE")]
+        clock.advance(5)
+        XCTAssertNil(connection.remoteID)
+        radio.candidates = [.init(id: current, name: "G10_REMOTE")]
+        clock.advance(2)
+        XCTAssertEqual(radio.connections, [stale, current, current])
+        connection.stop()
+    }
+
+    func testG10WaitsForAStablePairAfterStartingWithMultipleHIDRemotes() {
+        let clock = TestClock(), radio = Radio()
+        let stale = UUID(), current = UUID()
+        radio.candidates = [.init(id: stale, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        connection.setG10Sources(.ambiguous)
+        connection.start()
+        connection.setPoweredOn(true)
+        connection.setG10Sources(.single("remote-b"))
+        XCTAssertTrue(radio.connections.isEmpty)
+        radio.candidates = [.init(id: current, name: "G10_REMOTE")]
+        clock.advance(2)
+        XCTAssertTrue(radio.connections.isEmpty, "The first single BLE entry belonged to another remote")
+        clock.advance(2)
+        XCTAssertEqual(radio.connections, [current])
+        connection.handshakeSucceeded(current)
+        XCTAssertTrue(connection.validateG10Capture())
+        connection.stop()
+    }
+
+    func testG10RejectsAmbiguousHIDAndWaitsForTheRemainingRemotesBLE() {
+        let clock = TestClock(), radio = Radio()
+        let a = RemoteVoiceConnectionController.Candidate(id: UUID(), name: "G10_REMOTE")
+        let b = RemoteVoiceConnectionController.Candidate(id: UUID(), name: "G10_REMOTE")
+        radio.candidates = [a, a]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        var commands: [[UInt8]] = [], buttons: [Bool] = []
+        let voice = XiaomiRemoteVoice(profile: RemoteProfiles.g10sProBT,
+            schedule: clock.schedule, now: { clock.time }, connection: connection,
+            commandWriter: { commands.append($0) })
+        voice.onVoiceButtonInput = { buttons.append($0) }
+        func ready() {
+            voice.requestCapabilities()
+            voice.receiveControl(Data([0x0B, 1, 0, 2, 3, 0, 128]))
+        }
+        voice.setG10Sources(.init(physicalIDs: ["remote-A"]))
+        voice.start()
+        connection.setPoweredOn(true)
+        ready()
+        voice.receiveControl(Data([0x04, 3, 2, 5]))
+        voice.setG10Sources(.init(physicalIDs: ["remote-A", "remote-a"]))
+        XCTAssertEqual(commands.count, 1)
+        XCTAssertTrue(voice.isReady)
+        XCTAssertEqual(buttons, [true, false])
+
+        // The HID callback for B precedes any change in CoreBluetooth's list.
+        voice.setG10Sources(.init(physicalIDs: ["remote-A", "remote-B"]))
+        XCTAssertEqual(commands.last, [0x0D, 5])
+        XCTAssertEqual(radio.disconnections, [a.id])
+        XCTAssertFalse(voice.isReady)
+        voice.receiveTapButton(pressed: true)
+        voice.receiveControl(Data([0x08]))
+        voice.receiveControl(Data([0x04, 3, 2, 6]))
+        XCTAssertEqual(commands.last, [0x0D, 6])
+        XCTAssertEqual(buttons, [true, false])
+        clock.advance(3)
+        voice.setG10Sources(.init(physicalIDs: ["remote-B"]))
+        clock.advance(2)
+        XCTAssertNil(connection.remoteID)
+        XCTAssertEqual(radio.connections, [a.id])
+        radio.candidates = [b]
+        clock.advance(2)
+        XCTAssertEqual(radio.connections, [a.id, b.id])
+        ready()
+        voice.receiveTapButton(pressed: true)
+        XCTAssertEqual(commands.last, [0x0C, 0])
+        XCTAssertEqual(buttons, [true, false, true, false])
+        voice.stop()
+    }
+
+    func testG10ChecksForAnotherBLECandidateBeforeCaptureAndRecoversAfterRemoval() {
+        let clock = TestClock(), radio = Radio()
+        let id = UUID()
+        radio.candidates = [.init(id: id, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        connection.setG10Sources(.single("remote-a"))
+        connection.start()
+        connection.setPoweredOn(true)
+        connection.handshakeSucceeded(id)
+        radio.candidates.append(.init(id: UUID(), name: "G10_REMOTE"))
+        XCTAssertFalse(connection.validateG10Capture())
+        XCTAssertNil(connection.remoteID)
+        radio.candidates.removeLast()
+        clock.advance(2)
+        XCTAssertEqual(radio.connections, [id, id])
+        connection.handshakeSucceeded(id)
+        XCTAssertTrue(connection.validateG10Capture())
+        connection.stop()
+    }
+
+    func testG10HIDChangesRespectVoiceBackoffAndStop() {
+        let clock = TestClock(), radio = Radio()
+        let id = UUID()
+        radio.candidates = [.init(id: id, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        connection.setG10Sources(.single("remote-a"))
+        connection.start()
+        connection.setPoweredOn(true)
+        connection.failed(id)
+        connection.setG10Sources(.disconnected)
+        connection.setG10Sources(.single("remote-a"))
+        XCTAssertEqual(radio.connections, [id])
+        clock.advance(1)
+        XCTAssertEqual(radio.connections, [id, id])
+        connection.rejected(id, message: "身份不匹配")
+        connection.setG10Sources(.disconnected)
+        clock.advance(5)
+        connection.setG10Sources(.single("remote-a"))
+        XCTAssertEqual(radio.connections, [id, id])
+        connection.stop()
+        connection.setG10Sources(.disconnected)
+        connection.setG10Sources(.single("remote-a"))
+        clock.advance(40)
+        XCTAssertEqual(radio.connections, [id, id])
+    }
+
+    func testG10UsesTapFromStartupAndIgnoresLegacyHoldWithoutReconnecting() {
+        let clock = TestClock(), radio = Radio()
+        let id = UUID()
+        radio.candidates = [.init(id: id, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        var commands: [[UInt8]] = []
+        let voice = XiaomiRemoteVoice(profile: RemoteProfiles.g10sProBT,
+            schedule: clock.schedule, now: { clock.time }, connection: connection,
+            commandWriter: { commands.append($0) })
+        XCTAssertEqual(voice.voiceMode, .tap)
+        voice.setG10Sources(.single("remote-a"))
+        voice.start()
+        connection.setPoweredOn(true)
+        voice.requestCapabilities()
+        voice.receiveControl(Data([0x0B, 1, 0, 2, 3, 0, 128]))
+        for mode in [VoiceTriggerMode.hold, .tap] {
+            voice.setVoiceMode(mode)
+            XCTAssertTrue(voice.isReady)
+            XCTAssertEqual(voice.voiceMode, .tap)
+            XCTAssertEqual(RemoteProfiles.g10sProBT.voiceCapabilitiesRequest(mode: mode), [0x0A, 1, 0, 0, 3, 3])
+        }
+        XCTAssertEqual(radio.connections, [id])
+        XCTAssertTrue(radio.disconnections.isEmpty)
+        XCTAssertEqual(commands, [[0x0A, 1, 0, 0, 3, 3]])
+        voice.stop()
+    }
+
+    func testG10HostMicrophoneNeedsOnlyHIDAndReenablingRestoresVoice() {
+        let clock = TestClock(), radio = Radio()
+        let id = UUID()
+        radio.candidates = [.init(id: id, name: "G10_REMOTE")]
+        let connection = RemoteVoiceConnectionController(profile: RemoteProfiles.g10sProBT, defaults: .standard,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        let voice = XiaomiRemoteVoice(profile: RemoteProfiles.g10sProBT,
+            schedule: clock.schedule, now: { clock.time }, connection: connection,
+            commandWriter: { _ in XCTFail("No remote microphone command expected") })
+        var keys: [Bool] = []
+        voice.onVoiceButtonInput = { keys.append($0) }
+        voice.setRemoteAudioEnabled(false)
+        voice.setVoiceMode(.hold, allowTap: true)
+        XCTAssertEqual(voice.voiceMode, .tap)
+        voice.setG10Sources(.single("remote-a"))
+        voice.start()
+        connection.setPoweredOn(true)
+        voice.receiveTapButton(pressed: true)
+        voice.receiveTapButton(pressed: false)
+        clock.advance(1)
+        voice.receiveTapButton(pressed: true)
+        voice.receiveTapButton(pressed: false)
+        XCTAssertEqual(keys, [true, false, true, false])
+        XCTAssertEqual(radio.lookups, 0)
+        voice.setRemoteAudioEnabled(true)
+        connection.setPoweredOn(true)
+        XCTAssertEqual(radio.connections, [id])
+        voice.setRemoteAudioEnabled(false)
+        XCTAssertEqual(radio.disconnections, [id])
+        voice.setG10Sources(.disconnected)
+        voice.setG10Sources(.single("remote-a"))
+        clock.advance(30)
+        XCTAssertEqual(radio.lookups, 1)
+        voice.stop()
+        voice.setRemoteAudioEnabled(true)
+        connection.setPoweredOn(true)
+        XCTAssertEqual(radio.connections, [id], "A suspended voice service must stay suspended")
+    }
+
+    func testG10WaitsForOneNamedConnectedPeripheralEvenWithACachedUUID() {
+        let profile = RemoteProfiles.g10sProBT
+        let clock = TestClock(), radio = Radio()
+        let suite = "RcHarness.VoiceConnection." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = UUID(), second = UUID()
+        defaults.set(first.uuidString, forKey: SettingsKeys.voicePeripheralUUID(profileID: profile.id))
+        defaults.set(second.uuidString, forKey: SettingsKeys.voicePeripheralUUID)
+        radio.remembered = [first, second]
+        radio.candidates = [.init(id: UUID(), name: "T1-Remote"), .init(id: UUID(), name: nil),
+                            .init(id: UUID(), name: "hid_mouse"), .init(id: UUID(), name: "Chromecast Remote")]
+        let connection = RemoteVoiceConnectionController(profile: profile, defaults: defaults,
+            transport: radio.transport, schedule: clock.schedule, now: { clock.time })
+        var statuses: [String] = []
+        connection.onStatus = { statuses.append($0) }
+        connection.setG10Sources(.single("remote-a"))
+        connection.start()
+        connection.setPoweredOn(true)
+        connection.discovered(.init(id: second, name: nil), hasVoiceService: true)
+        connection.discovered(.init(id: first, name: "G10_REMOTE"), hasVoiceService: true)
+        XCTAssertTrue(radio.connections.isEmpty, "An advertisement or cached ID cannot establish a live G10")
+        XCTAssertEqual(radio.scans, 0)
+        radio.candidates.append(.init(id: first, name: "G10_REMOTE"))
+        radio.candidates.append(.init(id: second, name: "G10_REMOTE"))
+        clock.advance(10)
+        XCTAssertTrue(radio.connections.isEmpty, "A remembered UUID cannot resolve two matching G10s")
+        XCTAssertEqual(statuses.count, 2, "Do not repeat the same status while waiting")
+        radio.candidates.removeLast()
+        clock.advance(2)
+        XCTAssertTrue(radio.connections.isEmpty, "No confirmed pair yet; recheck the remaining candidate")
+        clock.advance(2)
+        XCTAssertEqual(radio.connections, [first])
+        connection.handshakeSucceeded(first)
+        clock.advance(30)
+        XCTAssertEqual(connection.remoteID, first)
+        XCTAssertEqual(defaults.string(forKey: SettingsKeys.voicePeripheralUUID), second.uuidString)
+        connection.stop()
     }
 
     func testConnectedGoogleRemoteBypassesStaleScopedAndLegacyCache() {
@@ -251,6 +541,43 @@ final class RemoteVoiceConnectionTests: XCTestCase {
 }
 
 final class RemoteVoiceIdentityTests: XCTestCase {
+    func testG10RequiresBothTheConnectedNameAndCapturedPnPIdentity() {
+        let profile = RemoteProfiles.g10sProBT
+        let pnp = Data([1, 0x0A, 0x62, 0x07, 0x04, 0, 0])
+        for pnpFirst in [false, true] {
+            var identity = RemoteVoiceIdentity(profile: profile)
+            identity.receiveModel("hid_mouse")
+            XCTAssertFalse(identity.confirmed)
+            XCTAssertFalse(identity.rejected)
+            if pnpFirst { identity.receivePnP(pnp) }
+            else { identity.receiveName(" G10_REMOTE ") }
+            XCTAssertFalse(identity.confirmed)
+            XCTAssertFalse(identity.rejected)
+            if pnpFirst { identity.receiveName("G10_REMOTE") }
+            else { identity.receivePnP(pnp) }
+            XCTAssertTrue(identity.confirmed)
+            XCTAssertFalse(identity.rejected)
+        }
+
+        for name in [nil, "T1-Remote", "hid_mouse", "G10_REMOTE Keyboard"] as [String?] {
+            var identity = RemoteVoiceIdentity(profile: profile)
+            identity.receiveName(name)
+            identity.receiveModel("hid_mouse")
+            identity.receivePnP(pnp)
+            XCTAssertFalse(identity.confirmed)
+            XCTAssertTrue(identity.rejected)
+        }
+        for invalid in [pnp.dropLast(), Data([0, 0x0A, 0x62, 0x07, 0x04, 0, 0]),
+                        Data([1, 0x0B, 0x62, 0x07, 0x04, 0, 0]), Data([1, 0x0A, 0x62, 0x08, 0x04, 0, 0])] {
+            var identity = RemoteVoiceIdentity(profile: profile)
+            identity.receiveName("G10_REMOTE")
+            identity.receiveModel("hid_mouse")
+            identity.receivePnP(invalid)
+            XCTAssertFalse(identity.confirmed)
+            XCTAssertTrue(identity.rejected)
+        }
+    }
+
     func testChromecastPnPAndModelRepliesMayCompleteInEitherOrder() {
         let pnp = Data([2, 0xD1, 0x18, 0x50, 0x94, 0, 1])
         for pnpFirst in [false, true] {

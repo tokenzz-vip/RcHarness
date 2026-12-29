@@ -9,17 +9,38 @@ extension Notification.Name {
 
 @MainActor
 final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation {
-    static func shouldRouteTapThroughRemoteVoice(input: ControllerInput, voiceMode: VoiceTriggerMode,
-                                                 applicationSwitcherPresented: Bool) -> Bool {
-        input == .options && voiceMode == .tap && !applicationSwitcherPresented
+    struct TapVoiceRouter {
+        private var g10PressUsesVoice: Bool?
+
+        static func allowsCapture(for profile: RemoteProfile, sleeping: Bool, sessionInactive: Bool) -> Bool {
+            profile.adapter != .g10sProBT || (!sleeping && !sessionInactive)
+        }
+
+        static func consumes(_ input: ControllerInput, pressed: Bool, switcherConsumed: Bool,
+                             stopInputs: inout Set<ControllerInput>) -> Bool {
+            // Cmd-Tab can take over a held stop key. Its release belongs to both.
+            let stopping = pressed ? stopInputs.contains(input) : stopInputs.remove(input) != nil
+            return stopping || switcherConsumed
+        }
+
+        mutating func routesToVoice(_ input: ControllerInput, pressed: Bool, profile: RemoteProfile,
+                                    voiceMode: VoiceTriggerMode, applicationSwitcherPresented: Bool) -> Bool {
+            guard profile.supportsBLEVoice, input == .options, voiceMode == .tap else { return false }
+            guard profile.adapter == .g10sProBT else { return !applicationSwitcherPresented }
+            // G10 starts on key-down. Even if Cmd-Tab closes before key-up,
+            // the same handler must release the press it consumed.
+            let usesVoice = g10PressUsesVoice ?? !applicationSwitcherPresented
+            g10PressUsesVoice = pressed ? usesVoice : nil
+            return usesVoice
+        }
     }
 
-    static func releaseSiriKey(applicationSwitcher: ApplicationSwitcherController,
+    static func releaseVoiceKey(applicationSwitcher: ApplicationSwitcherController,
                                phrasePicker: PhrasePickerModel, harnessSwitcher: HarnessSwitcherModel,
                                stopRecording: () -> Void) {
         stopRecording()
         // Each panel saw the down edge even while hidden. A stale hold would
-        // make the next panel consume the first Siri press after dismissal.
+        // make the next panel consume the first voice press after dismissal.
         applicationSwitcher.handle(.options, pressed: false)
         phrasePicker.handle(.options, pressed: false)
         harnessSwitcher.handle(.options, pressed: false)
@@ -43,6 +64,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     })
     private lazy var remoteMouse = RemoteMouseController(sender: sender, speed: { [weak self] in
         self?.dashboardModel.mouseSettings.speed ?? RemoteMouseSettings().speed
+    }, nativeDragButton: { [weak self] in
+        self?.hid.nativeDragButton
     }, tapAction: { [weak self] region in
         guard let model = self?.dashboardModel, model.mouseModeEnabled, model.pressedInputs.isEmpty else { return nil }
         return model.mouseSettings.tapAction(for: region)
@@ -169,6 +192,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self?.heldVoiceInput = nil
             self?.cancelVoiceSession()
             self?.voice.cancelActiveStream()
+            self?.warmUpG10IfReady()
         }
         dashboardModel.onSiriLiveEnable = { [weak self] in
             guard let self, !self.siriSuspended, let model = self.dashboardModel, model.canEnableSiriLive else { return }
@@ -191,6 +215,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.voice.setRemoteAudioEnabled(self.dashboardModel.useRemoteMicrophone)
                 self.hid.setVoiceMode(self.dashboardModel.voiceMode)
                 self.hid.setVoiceTapAllowed(self.dashboardModel.voiceTapAvailable)
+                self.warmUpG10IfReady()
             }
         }
         dashboardModel.onGainChange = { [weak self] in self?.voice.gainDB = Float($0) }
@@ -204,7 +229,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self?.voice.cancelActiveStream()
             }
         }
-        if RemoteMicrophoneOutput.installed,
+        if renderDefaultsSuite == nil, dashboardModel.remoteProfile.adapter != .g10sProBT,
+           RemoteMicrophoneOutput.installed,
            dashboardModel.microphoneGranted,
            dashboardModel.useRemoteMicrophone {
             // Build the Core Audio graph before the first voice press. The
@@ -234,19 +260,22 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.setOperationMode(.mapping)
             }
             self.resumePausedSiriIfNeeded()
+            self.warmUpG10IfReady()
         }
         DistributedNotificationCenter.default().addObserver(
             self, selector: #selector(showExistingWindow(_:)), name: .rcHarnessShowDashboard, object: String(getuid())
         )
         NSApp.setActivationPolicy(dashboardModel.showDockIcon ? .regular : .accessory)
         if renderSettingsIfRequested() { return }
+        NotificationCenter.default.addObserver(self, selector: #selector(audioDevicesRefreshed),
+                                               name: .rcHarnessAudioDevicesChanged, object: nil)
         dashboardModel.setup.startIfNeeded()
         dashboardModel.updates.start()
         let workspaceNotifications = NSWorkspace.shared.notificationCenter
         workspaceNotifications.addObserver(self, selector: #selector(suspendVoice), name: NSWorkspace.willSleepNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(resumeVoice), name: NSWorkspace.didWakeNotification, object: nil)
-        workspaceNotifications.addObserver(self, selector: #selector(suspendSiri), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
-        workspaceNotifications.addObserver(self, selector: #selector(resumeSiri), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
+        workspaceNotifications.addObserver(self, selector: #selector(userSessionResigned), name: NSWorkspace.sessionDidResignActiveNotification, object: nil)
+        workspaceNotifications.addObserver(self, selector: #selector(userSessionBecameActive), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(foregroundApplicationChanged(_:)),
                                            name: NSWorkspace.didActivateApplicationNotification, object: nil)
         if dashboardModel.openAtLaunch || dashboardModel.setup.isPresented {
@@ -288,8 +317,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         remoteSelectionRevision += 1
         let revision = remoteSelectionRevision
         hid.onConnectionChange = nil
+        hid.onG10SourcesChange = nil
         hid.onProfileConnectionsChange = nil
-        hid.siriBattery.onChange = nil
+        hid.accessoryBattery.onChange = nil
         dashboardModel.setConnectedRemoteProfiles([])
         hid.onButtonInput = nil
         hid.onButtonCancelled = nil
@@ -339,7 +369,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             showWindow()
         }
         model.refreshPermissions()
-        hid.siriBattery.refresh()
+        hid.accessoryBattery.refresh()
         let ready = model.inputGranted && model.accessibilityGranted
         if !inputPermissionsWereReady, ready {
             hid.rescan()
@@ -351,6 +381,20 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             model.continueSiriInstallation()
         }
         resumePausedSiriIfNeeded()
+        warmUpG10IfReady()
+    }
+
+    @objc private func audioDevicesRefreshed() {
+        // The device list and the old idle player are invalidated by the same notification.
+        DispatchQueue.main.async { [weak self] in self?.warmUpG10IfReady() }
+    }
+
+    private func warmUpG10IfReady() {
+        guard renderDefaultsSuite == nil, !sleeping, !sessionInactive, mode == .mapping,
+              let model = dashboardModel, model.remoteProfile.adapter == .g10sProBT,
+              model.isConnected, model.voiceReady, model.useRemoteMicrophone, model.microphoneGranted,
+              model.setup.allowsVoiceCapture, model.setupReadiness.audio, voiceSession.isIdle else { return }
+        microphone.warmUp()
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
@@ -376,6 +420,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         phrasePicker.model.reset()
         dashboardModel?.flushPendingWrites()
         DistributedNotificationCenter.default().removeObserver(self)
+        NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         gestures.cancel()
         cancelMacros()
@@ -420,7 +465,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         Self.discardSiriOutput(for: dashboardModel.remoteProfile, session: voiceSession) {
             dashboardModel.setStreaming(false)
             guard heldVoiceInput == .options else { return }
-            Self.releaseSiriKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
+            Self.releaseVoiceKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
                                 harnessSwitcher: harnessSwitcher.model) {
                 heldVoiceInput = nil
                 dashboardModel.setInput(.options, pressed: false)
@@ -438,14 +483,21 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         if !session.isIdle { session.cancel() }
     }
 
-    @objc private func suspendSiri() {
+    @objc private func userSessionResigned() {
         sessionInactive = true
         cancelSiriCapture()
+        guard dashboardModel?.remoteProfile.adapter == .g10sProBT else { return }
+        heldVoiceInput = nil
+        voiceStopInputs.removeAll()
+        voiceSession.discardOnUserSwitch(clearHeldKey: sender.forgetVoiceTrigger)
+        voice.cancelActiveStream()
+        dashboardModel.setStreaming(false)
     }
 
-    @objc private func resumeSiri() {
+    @objc private func userSessionBecameActive() {
         sessionInactive = false
         resumePausedSiriIfNeeded()
+        warmUpG10IfReady()
     }
 
     @objc private func suspendVoice() {
@@ -476,6 +528,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         configureTouch()
         sleeping = false
         resumePausedSiriIfNeeded()
+        warmUpG10IfReady()
         AudioDiagnostics.log("[RcHarness] Xiaomi voice reconnecting after wake")
     }
 
@@ -566,6 +619,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     }
 
     private func configureInput() {
+        microphone.schedulesBufferedSpeech = dashboardModel.remoteProfile.adapter == .g10sProBT
         configureTouch()
         siriVoice.onStatus = { [weak self] status in
             guard let self else { return }
@@ -615,16 +669,19 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         hid.onProfileConnectionsChange = { [weak self] ids in
             self?.dashboardModel?.setConnectedRemoteProfiles(ids)
         }
-        hid.siriBattery.onChange = { [weak self] level in
-            self?.dashboardModel?.setSiriBatteryLevel(level)
+        hid.accessoryBattery.onChange = { [weak self] profile, level in
+            self?.dashboardModel?.setAccessoryBatteryLevel(level, for: profile)
         }
         hid.onSuppressionFailure = { [weak self] message in
             self?.dashboardModel?.postNotice(message, level: .error)
         }
+        var tapVoiceRouter = TapVoiceRouter()
+        hid.onG10SourcesChange = { [weak self] sources in self?.voice.setG10Sources(sources) }
         hid.onConnectionChange = { [weak self] connected in
             guard let self else { return }
             self.dashboardModel?.setConnected(connected)
             if !connected {
+                tapVoiceRouter = TapVoiceRouter()
                 self.cancelSiriCapture()
                 self.remoteMouse.reset()
                 self.applicationSwitcher.reset()
@@ -639,27 +696,28 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.microphone.stop()
             } else {
                 self.resumePausedSiriIfNeeded()
+                self.warmUpG10IfReady()
             }
             self.updateStatusItem()
         }
         hid.onButtonInput = { [weak self] input, pressed, source in
+            guard let self else { return }
             // A physical clickpad press also produces a touch, even when the
             // button is routed to a normal mapping, a global action or a menu.
-            if pressed { self?.remoteMouse.cancelTap() }
-            if self?.dashboardModel?.remoteProfile.supportsBLEVoice == true, Self.shouldRouteTapThroughRemoteVoice(
-                input: input,
-                voiceMode: self?.voice.voiceMode ?? .hold,
-                applicationSwitcherPresented: self?.applicationSwitcher.isPresented == true
-            ) {
-                self?.voice.receiveTapButton(pressed: pressed)
+            if pressed { self.remoteMouse.cancelTap() }
+            if tapVoiceRouter.routesToVoice(input, pressed: pressed, profile: self.dashboardModel.remoteProfile,
+                                            voiceMode: self.voice.voiceMode,
+                                            applicationSwitcherPresented: self.applicationSwitcher.isPresented) {
+                self.voice.receiveTapButton(pressed: pressed)
                 return
             }
-            self?.dashboardModel?.setInput(input, pressed: pressed)
-            self?.handle(input: input, pressed: pressed, source: source)
+            self.dashboardModel.setInput(input, pressed: pressed)
+            self.handle(input: input, pressed: pressed, source: source)
         }
         hid.onButtonCancelled = { [weak self] input in
             guard let self else { return }
-            self.applicationSwitcher.cancel(input)
+            if input == .options { self.dashboardModel.setInput(input, pressed: false) }
+            self.applicationSwitcher.cancel(self.dashboardModel.remoteProfile.physicalInput(for: input))
             _ = self.remoteMouse.release(input)
             self.gestures.cancel(input)
             self.phrasePicker.model.cancel(input)
@@ -671,11 +729,13 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         voice.onStatus = { [weak self] in
             guard let self, self.dashboardModel.remoteProfile.supportsBLEVoice else { return }
+            let becameReady = !self.dashboardModel.voiceReady && self.voice.isReady
             self.hid.updateModelNumber(self.voice.detectedModelNumber)
             self.dashboardModel?.setVoice(status: self.voice.status, ready: self.voice.isReady,
                                          battery: self.voice.batteryLevel)
             self.dashboardModel?.voiceDiagnostics = self.voice.diagnostics
             self.dashboardModel?.microphoneInstalled = RemoteMicrophoneOutput.installed
+            if becameReady { self.warmUpG10IfReady() }
             self.updateStatusItem()
         }
         voice.onVoiceButtonInput = { [weak self] pressed in
@@ -688,6 +748,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         voice.canStartCapture = { [weak self] in
             guard let self else { return false }
             return self.mode == .mapping && self.voiceSession.isIdle
+                && TapVoiceRouter.allowsCapture(for: self.dashboardModel.remoteProfile,
+                                                sleeping: self.sleeping, sessionInactive: self.sessionInactive)
                 && self.dashboardModel.setup.allowsVoiceCapture
                 && (!self.dashboardModel.setup.isPresented || self.dashboardModel.setupReadiness.ready)
                 && self.dashboardModel?.microphoneOperationInProgress != true
@@ -717,24 +779,31 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     private func handle(input: ControllerInput, pressed: Bool, source: SiriRemoteSource? = nil) {
         // Release the physical key before a modal router can consume its up.
-        if !pressed, input == .options, heldVoiceInput == input, dashboardModel.remoteProfile.adapter == .siriRemote {
+        if !pressed, input == .options, heldVoiceInput == input {
             heldVoiceInput = nil
-            Self.releaseSiriKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
-                                harnessSwitcher: harnessSwitcher.model, stopRecording: siriVoice.release)
+            Self.releaseVoiceKey(applicationSwitcher: applicationSwitcher, phrasePicker: phrasePicker.model,
+                                 harnessSwitcher: harnessSwitcher.model) {
+                if dashboardModel.remoteProfile.adapter == .siriRemote {
+                    siriVoice.release()
+                } else {
+                    voiceSession.release()
+                    if dashboardModel.voiceMode == .hold { observeHostMicrophoneVoice(.ended) }
+                }
+            }
             return
         }
         if dashboardModel.setup.consumes(input, pressed: pressed) { return }
         let mouseReleased = !pressed && remoteMouse.release(input)
-        if applicationSwitcher.handle(input, pressed: pressed) {
+        // G10 emits distinct Back and Home usages from one switcher trigger.
+        let switcherInput = dashboardModel.remoteProfile.physicalInput(for: input)
+        let applicationConsumed = applicationSwitcher.handle(switcherInput, pressed: pressed)
+        if applicationConsumed {
             // Keep the other modal routers' physical key tracking up to date.
             _ = phrasePicker.model.handle(input, pressed: pressed)
-            _ = harnessSwitcher.model.handle(input, pressed: pressed)
-            return
+            _ = harnessSwitcher.model.handle(switcherInput, pressed: pressed)
         }
-        if voiceStopInputs.contains(input) {
-            if !pressed { voiceStopInputs.remove(input) }
-            return
-        }
+        if TapVoiceRouter.consumes(input, pressed: pressed, switcherConsumed: applicationConsumed,
+                                   stopInputs: &voiceStopInputs) { return }
         if mode == .mapping, pressed, heldVoiceInput != input,
            voiceSession.finishToggle(waitForStreamEnd: dashboardModel.voiceMode == .tap) {
             heldVoiceInput = nil
@@ -744,7 +813,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             return
         }
         let phraseConsumed = phrasePicker.model.handle(input, pressed: pressed)
-        let switcherConsumed = harnessSwitcher.model.handle(input, pressed: pressed)
+        let switcherConsumed = harnessSwitcher.model.handle(switcherInput, pressed: pressed)
         let consumed = phraseConsumed || switcherConsumed
         if dashboardModel?.isGlobalInput(input) == true {
             Log.switcher.notice("Global input=\(input.rawValue, privacy: .public) down=\(pressed) consumed=\(consumed) mapping_mode=\(self.mode == .mapping) single=\(self.mapping[input, .single].action.rawValue, privacy: .public) double=\(self.mapping[input, .double].action.rawValue, privacy: .public) long=\(self.mapping[input, .long].action.rawValue, privacy: .public)")
@@ -755,15 +824,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             gestures.cancel(input)
             return
         }
-        // Keep routing the fixed voice key release to its active session.
         if !pressed {
-            if heldVoiceInput == input {
-                heldVoiceInput = nil
-                voiceSession.release()
-                if dashboardModel.voiceMode == .hold { observeHostMicrophoneVoice(.ended) }
-            } else {
-                gestures.handle(input, pressed: false, mapping: mapping)
-            }
+            gestures.handle(input, pressed: false, mapping: mapping)
             return
         }
         if heldVoiceInput == input { return }
@@ -818,9 +880,15 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                                 gainDB: Float(dashboardModel.gain))
                 return
             }
-            voice.prepareForPress(requestMicrophone: false)
-            voiceSession.press(mapping: mapping[.options], fnTap: false, toggle: dashboardModel.voiceMode == .tap,
-                               endToggleWithStream: dashboardModel.voiceMode == .tap)
+            voice.prepareForPress()
+            let target: RemoteVoiceSessionController.DictationTarget?
+            if dashboardModel.remoteProfile.adapter == .g10sProBT, dashboardModel.useRemoteMicrophone {
+                target = .init(uid: dashboardModel.outputUID)
+            } else {
+                target = nil
+            }
+            voiceSession.press(mapping: mapping[.options], fnTap: false, toggle: tap,
+                               endToggleWithStream: tap, target: target)
             observeHostMicrophoneVoice(.started)
         }
     }
@@ -845,7 +913,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             heldVoiceInput = nil
             cancelVoiceSession()
             voice.cancelActiveStream()
-            applicationSwitcher.present(input: input)
+            applicationSwitcher.present(input: dashboardModel.remoteProfile.physicalInput(for: input))
         } else if button.action == .openPhrases {
             guard pressed, mode == .mapping else { return }
             applicationSwitcher.cancel()
@@ -870,7 +938,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             } else {
                 phrasePicker.model.dismiss()
                 remoteMouse.reset()
-                harnessSwitcher.show(input: input, colorMode: dashboardModel.colorMode)
+                harnessSwitcher.show(input: input.map { dashboardModel.remoteProfile.physicalInput(for: $0) },
+                                     colorMode: dashboardModel.colorMode)
                 gestures.cancel()
                 cancelMacros()
                 heldVoiceInput = nil
@@ -1042,6 +1111,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             microphone.stop()
         } else {
             resumePausedSiriIfNeeded()
+            warmUpG10IfReady()
         }
         if let item = statusMenu.item(withTag: 100) {
             item.title = mode == .mapping ? "模式：映射" : "模式：原生"
@@ -1279,7 +1349,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             let statisticsMonthsPreview = index == pages.count + 17
             let macroEditorPreview = index == pages.count + 18
             let shortcutsPreview = index == pages.count + 21
-            if !dashboardModel.remoteProfile.supportsVoiceInput && (voiceEditorPreview || audioFailurePreview) {
+            if (!dashboardModel.remoteProfile.supportsVoiceInput && voiceEditorPreview)
+                || (!dashboardModel.remoteProfile.supportsRemoteMicrophone && audioFailurePreview) {
                 render(index + 1)
                 return
             }
@@ -1395,7 +1466,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 let voiceEditor = voiceEditorPreview || rapidDeletePreview || macroEditorPreview || systemActionPreview != nil
                     ? previewHost(rootView: MappingEditorSheet(model: dashboardModel,
                         actionFilter: .constant(systemActionPreview == nil ? .all : .system))) : nil
-                voiceEditor?.frame = NSRect(x: 0, y: 0, width: 560, height: macroEditorPreview ? 460 : 560)
+                if let voiceEditor, voiceEditorPreview {
+                    voiceEditor.frame.size = voiceEditor.fittingSize
+                } else {
+                    voiceEditor?.frame = NSRect(x: 0, y: 0, width: 560, height: macroEditorPreview ? 460 : 560)
+                }
                 let isNewProfile = index == pages.count + 3
                 let nameEditor = profileNamePreview ? previewHost(rootView: ProfileNameSheet(
                     title: isNewProfile ? "新建按键方案" : "重命名按键方案", symbol: isNewProfile ? "plus" : "pencil",

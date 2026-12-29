@@ -38,12 +38,17 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     private var tapHIDDown = false
     private var tapStartup: DispatchWorkItem?
     private var tapClose: DispatchWorkItem?
+    private static let closeTimeout: TimeInterval = 0.5
+    private static let g10TailQuietTime: TimeInterval = 0.128
+    // G10's STOP has no session ID and can arrive ~435 ms after MIC_CLOSE.
+    private var g10CloseDeadline: TimeInterval?
+    private var deferredG10Open: DispatchWorkItem?
     private var tapExtend: DispatchWorkItem?
     private var tapHIDPress: DispatchWorkItem?
     private enum TapSource { case search, hid, native }
     private var lastTapSource: TapSource?
     private var lastTapAt = -Double.infinity
-    private(set) var voiceMode: VoiceTriggerMode = .hold
+    private(set) var voiceMode: VoiceTriggerMode
     private var voiceTapAvailable = false
     private var remoteAudioEnabled = true
     private var startReason: UInt8?
@@ -94,7 +99,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             disconnect: { [weak self] id in
                 guard let self, let peripheral = self.peripherals.removeValue(forKey: id) else { return }
                 peripheral.delegate = nil
-                self.central?.cancelPeripheralConnection(peripheral)
+                if peripheral.state != .disconnected { self.central?.cancelPeripheralConnection(peripheral) }
             }), schedule: schedule, now: now)
         controller.onReset = { [weak self] in
             self?.remote?.delegate = nil
@@ -130,6 +135,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
          connection: RemoteVoiceConnectionController? = nil,
          commandWriter: (([UInt8]) -> Void)? = nil) {
         self.profile = profile
+        self.voiceMode = profile.supportsVoiceHold ? .hold : .tap
         self.identity = RemoteVoiceIdentity(profile: profile)
         self.defaults = defaults
         self.schedule = schedule
@@ -140,6 +146,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     }
 
     func setVoiceMode(_ mode: VoiceTriggerMode, allowTap: Bool = false) {
+        guard profile.supportsVoiceHold else { return }
         let allowanceChanged = voiceTapAvailable != allowTap
         voiceTapAvailable = allowTap
         let normalized: VoiceTriggerMode = (profile.supportsVoiceTap || allowTap) ? mode : .hold
@@ -156,7 +163,24 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     func setRemoteAudioEnabled(_ enabled: Bool) {
         guard remoteAudioEnabled != enabled else { return }
         remoteAudioEnabled = enabled
-        if !enabled { closeMicrophone() }
+        if profile.adapter == .g10sProBT, wanted {
+            stop()
+            start()
+        } else if !enabled {
+            closeMicrophone()
+        }
+    }
+
+    func setG10Sources(_ sources: RemoteHIDSources) {
+        guard profile.requiresBLEIdentity, connection.g10Sources != sources else { return }
+        if sources == .disconnected {
+            if tapPhase != .idle || deferredG10Open != nil { closeMicrophone() }
+        } else if remoteAudioEnabled, microphoneOpen {
+            // On ambiguity or replacement the controller drops the peripheral
+            // and resets the session. Close its mic while TX is still usable.
+            write([0x0D, stream.session ?? 0])
+        }
+        connection.setG10Sources(sources)
     }
 
     private func report(_ text: String) {
@@ -168,9 +192,15 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     func start() {
         guard !wanted, profile.supportsBLEVoice else { return }
         wanted = true
+        // Without remote audio G10 uses the HID voice key and macOS battery.
+        // Other remotes may need BLE for identification or button events.
+        if profile.adapter == .g10sProBT, !remoteAudioEnabled {
+            report("遥控器麦克风已关闭")
+            return
+        }
         connection.start()
         report("正在连接遥控器麦克风")
-        central = CBCentralManager(delegate: self, queue: .main)
+        if injectedConnection == nil { central = CBCentralManager(delegate: self, queue: .main) }
     }
 
     func stop() {
@@ -191,13 +221,10 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         closeMicrophone()
     }
 
-    func prepareForPress(requestMicrophone: Bool = false) {
+    func prepareForPress() {
         sessionGate.prepareForPress()
         implicitRestartBlocked = false
         remappedPressReleased = false
-        // A remapped physical key does not produce the firmware's START_SEARCH.
-        // Use the same ATVV MIC_OPEN request as the normal handshake.
-        if requestMicrophone { openMicrophone() }
     }
 
     func releaseRemappedPress() {
@@ -212,16 +239,10 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             tapPhase = .stopping
             tapStartup?.cancel()
             tapExtend?.cancel()
+            if profile.adapter == .g10sProBT { g10CloseDeadline = now() + Self.closeTimeout }
             write([0x0D, stream.session ?? 0])
             microphoneOpen = false
-            let revision = tapRevision
-            // Missing STOP must not leave the target input method recording.
-            tapClose = schedule(0.5) { [weak self] in
-                guard let self, self.tapRevision == revision, self.tapPhase == .stopping else { return }
-                self.sessionGate.stop(cancelled: true, at: self.now())
-                self.implicitRestartBlocked = true
-                self.finishStream(cancelled: false)
-            }
+            scheduleTapClose()
             return
         }
         guard microphoneOpen else { return }
@@ -231,10 +252,46 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         // trailing packets; the output controller bounds missing STOP replies.
     }
 
+    private func scheduleTapClose() {
+        guard tapPhase == .stopping else { return }
+        let revision = tapRevision
+        var delay = Self.closeTimeout
+        if let deadline = g10CloseDeadline {
+            let remaining = deadline - now()
+            // A burst queued on the main thread must not continuously
+            // cancel a timeout which is already due.
+            if remaining <= 0, tapClose != nil { return }
+            delay = max(0, remaining)
+            // Eight 16 ms packet intervals without data allow the player
+            // to drain early. Never shorten the wait on an incomplete frame.
+            if stream.sampleCount > 0, stream.pendingBytes == 0 { delay = min(delay, Self.g10TailQuietTime) }
+        }
+        tapClose?.cancel()
+        tapClose = schedule(delay) { [weak self] in
+            guard let self, self.tapRevision == revision, self.tapPhase == .stopping else { return }
+            if let deadline = self.g10CloseDeadline {
+                let wait = Self.closeTimeout - (deadline - self.now())
+                AudioDiagnostics.log("[RcHarness] G10 close wait_ms=\(Int(wait * 1000)) reason=\(wait < Self.closeTimeout ? "quiet" : "timeout")")
+            }
+            self.sessionGate.stop(cancelled: true, at: self.now())
+            self.implicitRestartBlocked = true
+            self.finishStream(cancelled: false)
+        }
+    }
+
     /// BLE native START/STOP owns the gesture when available. HID-only
     /// devices complete their click on release; defer it to merge BLE reports.
     func receiveTapButton(pressed: Bool) {
         guard voiceMode == .tap, enabled, (isReady || !remoteAudioEnabled) else { return }
+        if profile.adapter == .g10sProBT {
+            // Send MIC_OPEN while AC Search is down. Waiting for release
+            // can make G10 fall back to a keyboard pulse instead.
+            guard connection.g10Sources != .disconnected else { return }
+            guard pressed != tapHIDDown else { return }
+            tapHIDDown = pressed
+            if pressed { receiveTap(source: .hid) }
+            return
+        }
         if pressed { tapHIDDown = true; return }
         guard tapHIDDown else { return }
         tapHIDDown = false
@@ -256,6 +313,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
 
     private func clearConnection() {
         isReady = false
+        g10CloseDeadline = nil
         transmit = nil
         notifications.removeAll()
         capabilities = nil
@@ -346,7 +404,9 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     }
 
     private func closeMicrophone() {
-        sessionGate.stop(cancelled: true, at: now())
+        // An idle reset must not suppress the first native G10 tap.
+        let active = microphoneOpen || stream.session != nil || tapClose != nil
+        sessionGate.stop(cancelled: profile.adapter != .g10sProBT || active, at: now())
         if microphoneOpen { write([0x0D, stream.session ?? 0]) }
         microphoneOpen = false
         finishStream(cancelled: true)
@@ -398,7 +458,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         AudioDiagnostics.log("[RcHarness] Remote voice capture start session=\(session) implicit=\(implicit)")
         report("正在接收遥控器麦克风")
         onStreamEvent?(.started)
-        if profile.adapter.usesATVVVoiceButton, stream.session != nil {
+        if profile.adapter.usesATVVVoiceButton || profile.adapter == .g10sProBT, stream.session != nil {
             streamWatchdog.start()
         }
         // MIC_OPEN can be acknowledged after a short press has already ended.
@@ -438,6 +498,14 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         let lifecycle = [UInt8(0x00), 0x04, 0x08, 0x0B, 0x0C].contains(opcode)
         let argument = lifecycle ? bytes.dropFirst().prefix(8).map { String(format: "%02x", $0) }.joined(separator: ":") : "omitted"
         AudioDiagnostics.log("[RcHarness] Remote voice control opcode=\(String(format: "0x%02x", opcode)) bytes=\(bytes.count) argument=\(argument) phase=\(String(describing: tapPhase))")
+        if profile.requiresBLEIdentity, opcode != 0x0B {
+            // A healthy BLE link can outlive HID removal. Late notifications
+            // must not trigger a new shortcut or restart the cancelled mic.
+            guard case .single = connection.g10Sources, enabled, remoteAudioEnabled, isReady else {
+                if opcode == 0x04, bytes.count >= 4 { write([0x0D, bytes[3]]) }
+                return
+            }
+        }
         if !remoteAudioEnabled {
             switch opcode {
             case 0x04 where voiceMode == .tap:
@@ -459,11 +527,13 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             // The reply describes supported interaction levels, not an echo
             // of our selection. PTT/HTT support also includes on-request.
             guard voiceMode != .tap || caps.interactionModel.map({ $0 <= 3 }) == true else {
-                captureFailed("此遥控器固件未接受点按收音，请切回长按模式。")
+                tapCaptureFailed("此遥控器固件未接受点按收音")
                 return
             }
             isReady = true
-            if let remote { connection.handshakeSucceeded(remote.identifier) }
+            // A new connection may immediately receive a native G10 tap.
+            if profile.adapter == .g10sProBT { sessionGate.prepareForPress() }
+            if let id = connection.remoteID { connection.handshakeSucceeded(id) }
             report("遥控器麦克风已连接")
             AudioDiagnostics.log("[RcHarness] Remote voice ATVV version=\(caps.version) frame=\(caps.frameBytes) rate=16000 model=\(caps.interactionModel.map { String($0) } ?? "unknown")")
             return
@@ -483,7 +553,11 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
                 return
             }
             if voiceMode == .tap {
-                receiveTapStart(reason: bytes[1], session: bytes[3])
+                if profile.adapter == .g10sProBT {
+                    receiveG10Start(reason: bytes[1], session: bytes[3])
+                } else {
+                    receiveTapStart(reason: bytes[1], session: bytes[3])
+                }
                 return
             }
             guard sessionGate.acceptsStart(at: now()) else {
@@ -505,10 +579,18 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             // for a host MIC_OPEN.
             startStream(session: bytes[3])
         case 0x00:
+            if profile.adapter == .g10sProBT {
+                g10CloseDeadline = nil
+                if tapPhase == .idle {
+                    // This acknowledges the previous close, not a new press.
+                    resumeDeferredG10Open()
+                    return
+                }
+            }
             stopReason = bytes.count > 1 ? bytes[1] : nil
             if voiceMode == .tap { receiveTapStop(); return }
             microphoneOpen = false
-            sessionGate.stop(cancelled: voiceMode == .tap, at: now())
+            sessionGate.stop(cancelled: false, at: now())
             finishStream(cancelled: false)
         case 0x0A where stream.session != nil:
             guard bytes.count >= 7, bytes[6] <= 88 else { closeMicrophone(); return }
@@ -516,7 +598,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             stream.synchronize(sample: Int16(bitPattern: bits), index: Int(bytes[6]))
             enhancer.reset()
         case 0x0C where voiceMode == .tap:
-            captureFailed("遥控器无法开启点按收音，请切回长按模式。")
+            tapCaptureFailed("遥控器无法开启点按收音")
         default:
             break
         }
@@ -531,16 +613,59 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         tapClose?.cancel()
         tapExtend?.cancel()
         tapHIDPress?.cancel()
+        deferredG10Open?.cancel()
+        deferredG10Open = nil
         tapStartup = nil
         tapClose = nil
         tapExtend = nil
         tapHIDPress = nil
     }
 
-    private func captureFailed(_ message: String) {
+    private func tapCaptureFailed(_ reason: String) {
+        let message = reason + (profile.supportsVoiceHold ? "，请切回长按模式。" : "，请重新连接遥控器后重试。")
         closeMicrophone()
         report(message)
         onCaptureFailure?(message)
+    }
+
+    // G10 firmware 0.0.1 acknowledges MIC_OPEN with reason 3, not 0.
+    // It can also initiate capture itself. Neither path needs a release
+    // notification to keep the stream running after the physical key is up.
+    private func receiveG10Start(reason: UInt8, session: UInt8) {
+        guard (reason == 3 || reason == 0), sessionGate.acceptsStart(at: now()) else {
+            write([0x0D, session])
+            return
+        }
+        startReason = reason
+        switch tapPhase {
+        case .idle:
+            guard connection.validateG10Capture(onConflict: { write([0x0D, session]) }) else { return }
+            guard reason == 3, beginTapCapture() else { write([0x0D, session]); return }
+            lastTapAt = now()
+            lastTapSource = .native
+            armTapStartup()
+        case .opening:
+            break // Acknowledgement of our open, not another button press.
+        case .streaming, .stopping:
+            guard let previous = stream.session, previous != session else {
+                if tapPhase == .stopping { write([0x0D, session]) }
+                return
+            }
+            if tapPhase == .stopping, reason != 3 { write([0x0D, session]); return }
+            // Some units replace the session ID on a second native press.
+            // This can race the HID stop. No headerless audio after this
+            // boundary can belong to the old decoder.
+            g10CloseDeadline = now() + Self.closeTimeout
+            write([0x0D, session])
+            microphoneOpen = false
+            lastTapAt = now()
+            lastTapSource = .native
+            sessionGate.stop(cancelled: true, at: now())
+            finishStream(cancelled: false)
+            return
+        }
+        tapPhase = .streaming
+        startStream(session: session)
     }
 
     /// Native HTT capture is left running until release. A second native press
@@ -577,7 +702,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         }
         guard reason == 0 else {
             write([0x0D, session])
-            captureFailed("遥控器未进入点按收音，请切回长按模式。")
+            tapCaptureFailed("遥控器未进入点按收音")
             return
         }
         guard tapPhase != .idle, tapPress == nil, sessionGate.acceptsStart(at: now()) else {
@@ -592,7 +717,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     }
 
     private func receiveTapStop() {
-        if stopReason == 2 {
+        if stopReason == 2 && profile.adapter != .g10sProBT {
             if let press = tapPress {
                 tapPress = nil
                 lastTapAt = now()
@@ -641,7 +766,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         tapStartup = schedule(1) { [weak self] in
             guard let self, self.tapRevision == revision,
                   self.tapPhase == .opening || self.tapPhase == .streaming else { return }
-            self.captureFailed("点按开麦后未收到音频，请切回长按模式。")
+            self.tapCaptureFailed("点按开麦后未收到音频")
         }
     }
 
@@ -664,13 +789,36 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             return
         }
         if tapPhase == .idle {
-            guard beginTapCapture() else { return }
-            armTapStartup()
-            openMicrophone()
+            if let deadline = g10CloseDeadline, deadline > now() {
+                guard deferredG10Open == nil, canStartCapture?() != false else { return }
+                let revision = tapRevision
+                deferredG10Open = schedule(max(0, deadline - now())) { [weak self] in
+                    guard let self, self.tapRevision == revision else { return }
+                    self.resumeDeferredG10Open()
+                }
+                return
+            }
+            openTapCapture()
         } else {
             onVoiceButtonInput?(true)
             onVoiceButtonInput?(false)
         }
+    }
+
+    private func resumeDeferredG10Open() {
+        guard let work = deferredG10Open else { return }
+        work.cancel()
+        deferredG10Open = nil
+        guard enabled, isReady, remoteAudioEnabled, tapPhase == .idle else { return }
+        openTapCapture()
+    }
+
+    private func openTapCapture() {
+        if profile.requiresBLEIdentity, !connection.validateG10Capture() { return }
+        g10CloseDeadline = nil
+        guard beginTapCapture() else { return }
+        armTapStartup()
+        openMicrophone()
     }
 
     private func extendTapCapture() {
@@ -703,7 +851,11 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
 
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         guard self.central === central, remote === peripheral, wanted else { return }
-        peripheral.discoverServices([Self.service, Self.information, Self.battery])
+        identity.receiveName(peripheral.name)
+        if identity.rejected { updateIdentity(); return }
+        var services = [Self.service, Self.information]
+        if !profile.usesAccessoryBattery { services.append(Self.battery) }
+        peripheral.discoverServices(services)
     }
 
     func centralManager(_ central: CBCentralManager, didFailToConnect peripheral: CBPeripheral, error: Error?) {
@@ -712,6 +864,9 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
         guard self.central === central, remote === peripheral else { return }
+        if profile.adapter == .g10sProBT, let error = error as NSError? {
+            AudioDiagnostics.log("[RcHarness] G10 BLE disconnected domain=\(error.domain) code=\(error.code)")
+        }
         connection.failed(peripheral.identifier)
     }
 
@@ -722,9 +877,13 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             return
         }
         for service in peripheral.services ?? [] {
-            if service.uuid == Self.service { peripheral.discoverCharacteristics([Self.transmit, Self.audio, Self.control], for: service) }
+            if service.uuid == Self.service, !profile.requiresBLEIdentity {
+                peripheral.discoverCharacteristics([Self.transmit, Self.audio, Self.control], for: service)
+            }
             if service.uuid == Self.information { peripheral.discoverCharacteristics([Self.modelNumber, Self.pnpID], for: service) }
-            if service.uuid == Self.battery { peripheral.discoverCharacteristics([Self.batteryLevel], for: service) }
+            if service.uuid == Self.battery, !profile.usesAccessoryBattery {
+                peripheral.discoverCharacteristics([Self.batteryLevel], for: service)
+            }
         }
     }
 
@@ -784,11 +943,18 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         case Self.modelNumber:
             receiveModelNumber(String(data: data, encoding: .utf8))
         case Self.pnpID:
+            let wasConfirmed = identity.confirmed
             identity.receivePnP(data)
             updateIdentity()
+            if profile.requiresBLEIdentity, !wasConfirmed, identity.confirmed,
+               let service = peripheral.services?.first(where: { $0.uuid == Self.service }) {
+                peripheral.discoverCharacteristics([Self.transmit, Self.audio, Self.control], for: service)
+            }
         case Self.control:
+            guard !profile.requiresBLEIdentity || identity.confirmed else { return }
             receiveControl(data)
         case Self.audio:
+            guard !profile.requiresBLEIdentity || identity.confirmed else { return }
             receiveAudio(data)
         default: break
         }
@@ -805,6 +971,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         }
         streamWatchdog.receivedAudio()
         let pcm = stream.append(data, frameBytes: capabilities.frameBytes)
+        if profile.adapter == .g10sProBT, tapPhase == .stopping { scheduleTapClose() }
         // Enhance at decode time; the virtual HAL only forwards these samples.
         if !pcm.isEmpty {
             if voiceMode == .tap { tapStartup?.cancel() }

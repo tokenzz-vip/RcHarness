@@ -217,12 +217,13 @@ struct ProfilesPage: View {
     private func keyPreviewItems(profile: SavedKeyProfile) -> [KeyPreviewItem] {
         let remote = model.remoteProfile
         let effective = model.globalButtons.applying(to: profile.mapping, profile: remote)
-        return remote.inputs.filter { $0 != .options }.map { input in
-            let assigned = remote.supportedTriggers(for: input).compactMap { trigger -> (ButtonTrigger, String)? in
-                let value = effective[input, trigger]
-                return value.action == .disabled ? nil : (trigger, model.mappingTitle(value))
+        return remote.physicalInputs.filter { $0 != .options }.map { input in
+            let assigned = remote.displayedTargets(for: input).compactMap { target -> (ButtonTrigger, String)? in
+                if let action = remote.hardwareAction(for: target) { return (.long, action) }
+                let value = effective[target.input, target.trigger]
+                return value.action == .disabled ? nil : (remote.physicalTrigger(for: target), model.mappingTitle(value))
             }
-            return KeyPreviewItem(id: input.rawValue, label: remote.label(for: input), symbol: input.symbol,
+            return KeyPreviewItem(id: input.rawValue, label: remote.mappingLabel(for: input), symbol: input.symbol,
                                   isGlobal: model.isGlobalInput(input), assigned: assigned)
         }
     }

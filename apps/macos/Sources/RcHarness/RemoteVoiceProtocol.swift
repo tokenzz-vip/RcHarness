@@ -1,21 +1,31 @@
 import Foundation
 
 /// Device Information values may complete in either order. Chromecast permits
-/// either a model or PnP match; the Xiaomi profiles require a model.
+/// either a model or PnP match. Xiaomi requires a model. The G10 shares both
+/// its generic model and its PnP IDs with other air mice, so require its name too.
 struct RemoteVoiceIdentity {
     let profile: RemoteProfile
     private(set) var model: String?
     private var modelReceived = false
-    private var pnpReceived = false
-    private var pnpAccepted = false
+    private var nameAccepted: Bool?
+    private var pnpAccepted: Bool?
 
     init(profile: RemoteProfile) {
         self.profile = profile
     }
 
-    var confirmed: Bool { profile.acceptsVoiceModel(model) || pnpAccepted }
+    var confirmed: Bool {
+        if profile.requiresBLEIdentity { return nameAccepted == true && pnpAccepted == true }
+        return profile.acceptsVoiceModel(model) || pnpAccepted == true
+    }
+
     var rejected: Bool {
-        !confirmed && modelReceived && (!profile.supportsVoicePnPIdentity || pnpReceived)
+        if profile.requiresBLEIdentity { return nameAccepted == false || pnpAccepted == false }
+        return !confirmed && modelReceived && (!profile.supportsVoicePnPIdentity || pnpAccepted != nil)
+    }
+
+    mutating func receiveName(_ name: String?) {
+        nameAccepted = profile.matchesBluetoothName(name)
     }
 
     mutating func receiveModel(_ value: String?) {
@@ -24,7 +34,6 @@ struct RemoteVoiceIdentity {
     }
 
     mutating func receivePnP(_ value: Data) {
-        pnpReceived = true
         pnpAccepted = profile.acceptsVoicePnPID(value)
     }
 }
@@ -87,6 +96,7 @@ extension RemoteProfile {
 
     func voiceCapabilitiesRequest(mode: VoiceTriggerMode, tapAllowed: Bool = false) -> [UInt8] {
         guard (supportsVoiceTap || tapAllowed), mode == .tap else { return voiceCapabilitiesRequest }
+        if adapter == .g10sProBT { return voiceCapabilitiesRequest }
         // Retain native HTT notifications to track press/release. A short
         // release then opens an on-request stream; keep the supported codec
         // limited to the existing 16 kHz decoder.

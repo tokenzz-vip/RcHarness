@@ -641,6 +641,423 @@ final class VoiceSessionTests: XCTestCase {
         controller.cancel()
     }
 
+    func testG10UserSwitchDoesNotLeakAKeyOrKeepAnOwnedModifier() {
+        for elapsed in [0.04, 0.18, 0.21] {
+            let output = VoiceOutput(), clock = TestClock()
+            var events = [CGEvent]()
+            let sender = SystemEventSender(postEvent: { events.append($0) })
+            let controller = RemoteVoiceSessionController(output: output, schedule: clock.schedule,
+                now: { clock.time }, logger: { _ in }, sendKey: sender.sendVoiceTrigger)
+            let mapping = ButtonMapping(action: .recordedShortcut, shortcut: .voiceTapDefault)
+            controller.press(mapping: mapping, fnTap: false, toggle: true, endToggleWithStream: true)
+            controller.release()
+            controller.handle(.started)
+            clock.advance(elapsed)
+            if elapsed > 0.2 {
+                controller.handle(.ended)
+                output.completeDrain()
+            }
+            let count = events.count
+            XCTAssertGreaterThan(count, 0)
+            controller.discardOnUserSwitch(clearHeldKey: sender.forgetVoiceTrigger)
+            controller.handle(.cancelled)
+            controller.append([1, 2, 3])
+            clock.advance(2)
+            XCTAssertTrue(controller.isIdle)
+            XCTAssertEqual(events.count, count)
+            XCTAssertTrue(output.packets.isEmpty)
+            sender.sendVoiceTrigger(mapping, pressed: true)
+            sender.sendVoiceTrigger(mapping, pressed: false)
+            XCTAssertEqual(events.count, count + 2)
+        }
+    }
+
+    func testG10StopDoesNotAddAFullTapAndDeviceScanAfterTheTail() async {
+        // Replay three native second presses. The player had 7, 11 and 9
+        // packets outstanding. Leave their measured drain time unchanged.
+        for (packetCount, tailMS, queryMS) in [(7, 168, 53), (11, 216, 55), (9, 169, 56)] {
+            let clock = TestClock(), playback = SessionPlayback()
+            let output = RemoteMicrophoneOutput(schedule: clock.schedule, makePlayback: { playback })
+            output.schedulesBufferedSpeech = true
+            var edges: [Bool] = []
+            var logs = [String]()
+            let controller = RemoteVoiceSessionController(output: output, schedule: clock.schedule,
+                now: { clock.time }, logger: { logs.append($0) }) {
+                _, down in edges.append(down)
+            }
+            let reader = AudioDeviceCatalog.InputProcess(id: 42, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+            var active = false
+            var stopping = false
+            let target = RemoteVoiceSessionController.DictationTarget { reply in
+                if stopping {
+                    _ = clock.schedule(after: Double(queryMS) / 1000) { reply(.recording(reader)) }
+                } else {
+                    reply(active ? .recording(reader) : .idle([]))
+                }
+            }
+            controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            controller.release()
+            controller.handle(.started)
+            active = true
+            clock.advance(1)
+            for i in 0..<packetCount { controller.append(Array(repeating: Int16(i), count: 256)) }
+            stopping = true
+            controller.handle(.ended)
+            clock.advance(Double(tailMS - 50) / 1000)
+            playback.completions.forEach { $0() }
+            await drainMainQueue()
+            clock.advance(0.049)
+            XCTAssertEqual(edges, [true, false], "Stop must wait for the last sample and receiver grace")
+            XCTAssertEqual(output.deliveredSamples, packetCount * 256)
+            clock.advance(0.081)
+            XCTAssertEqual(edges, [true, false, true, false], "Tail took \(tailMS) ms")
+            // The 50 ms query overlap offsets the 50 ms key hold.
+            XCTAssertTrue(logs.contains { $0.hasSuffix("stop_to_key_up_ms=\(tailMS + queryMS)") })
+            XCTAssertTrue(controller.isIdle)
+            clock.advance(0.5)
+            XCTAssertEqual(edges.count, 4)
+        }
+    }
+
+    func testG10DoesNotAccumulateAnAudioTailWhileTheStartKeyIsStillDown() {
+        let h = VoiceHarness()
+        var reading = false
+        var queries = 0
+        let reader = AudioDeviceCatalog.InputProcess(id: 7, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+        let target = RemoteVoiceSessionController.DictationTarget { reply in
+            queries += 1
+            if !reading { reply(.idle([])); return }
+            _ = h.clock.schedule(after: 0.015) { reply(.recording(reader)) }
+        }
+        h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+        h.controller.release()
+        h.controller.handle(.started)
+        h.clock.advance(0.087)
+        reading = true
+        h.controller.append([1])
+        h.controller.append([2])
+        XCTAssertTrue(h.output.packets.isEmpty)
+        h.clock.advance(0.016)
+        XCTAssertEqual(h.output.packets, [[1], [2]])
+        XCTAssertEqual(h.edges, [true], "The startup shortcut must still last 120 ms")
+        h.clock.advance(0.04)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(queries, 2, "Never launch parallel queries for the same packet burst")
+        h.controller.cancel()
+        h.clock.advance(0.2)
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testG10WeChatCanStopDuringReceiverGraceOrAfterLateConfirmation() {
+        for lateProbe in [false, true] {
+            let h = VoiceHarness()
+            let reader = AudioDeviceCatalog.InputProcess(id: 7, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+            var active = false
+            var pending: ((AudioDeviceCatalog.InputActivity) -> Void)?
+            var deferProbe = false
+            let target = RemoteVoiceSessionController.DictationTarget { reply in
+                if deferProbe { pending = reply }
+                else { reply(active ? .recording(reader) : .idle([reader])) }
+            }
+            h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            h.controller.release()
+            h.controller.handle(.started)
+            active = true
+            deferProbe = lateProbe
+            h.controller.append([1, 2])
+            h.clock.advance(0.355)
+            XCTAssertEqual(h.output.packets, [[1, 2]])
+            deferProbe = false
+            pending?(.recording(reader))
+            if lateProbe { active = false }
+            h.controller.handle(.ended)
+            h.output.onTailPlayed?()
+            h.clock.advance(0.03)
+            active = false
+            h.clock.advance(0.02)
+            h.output.completeDrain()
+            h.clock.advance(0.2)
+            XCTAssertEqual(h.edges, [true, false], "Do not reopen WeChat after it stopped on its own")
+            XCTAssertTrue(h.controller.isIdle)
+        }
+    }
+
+    func testG10ARebuiltPlayerIgnoresTheEarlierTailCheck() {
+        let h = VoiceHarness()
+        let reader = AudioDeviceCatalog.InputProcess(id: 7, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+        var activity = AudioDeviceCatalog.InputActivity.idle([])
+        var pending: [(AudioDeviceCatalog.InputActivity) -> Void] = []
+        var stopping = false
+        let target = RemoteVoiceSessionController.DictationTarget { reply in
+            if stopping { pending.append(reply) }
+            else { reply(activity) }
+        }
+        h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+        h.controller.release()
+        h.controller.handle(.started)
+        activity = .recording(reader)
+        h.clock.advance(0.2)
+        stopping = true
+        h.controller.handle(.ended)
+        h.output.onTailPlayed?()
+        h.output.onTailPlayed?()
+        XCTAssertEqual(pending.count, 2)
+        pending.first?(.idle([reader]))
+        XCTAssertEqual(h.edges, [true, false])
+        h.output.completeDrain()
+        pending.last?(.recording(reader))
+        h.clock.advance(0.055)
+        XCTAssertEqual(h.edges, [true, false, true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testG10RoutesBufferedSpeechAsSoonAsTheReceiverIsActive() {
+        for tool in VoiceInputTool.allCases {
+            let h = VoiceHarness()
+            var reading = false
+            let target = RemoteVoiceSessionController.DictationTarget { reply in
+                reply(reading ? .recording(.init(id: 1, bundleID: tool.bundleIdentifier)) : .idle([]))
+            }
+            h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            h.controller.release()
+            h.controller.handle(.started)
+            h.clock.advance(0.075)
+            h.controller.append([1, 2])
+            h.clock.advance(0.105)
+            XCTAssertTrue(h.output.packets.isEmpty)
+            reading = true
+            h.clock.advance(0.05)
+            XCTAssertEqual(h.output.packets, [[1, 2]])
+            h.controller.append([3, 4])
+            h.controller.handle(.ended)
+            h.clock.advance(0.25)
+            XCTAssertEqual(h.output.packets, [[1, 2], [3, 4]])
+            XCTAssertEqual(h.edges, [true, false], "Never stop before the retained tail drains")
+            h.output.completeDrain()
+            h.clock.advance(0.25)
+            XCTAssertEqual(h.edges, [true, false, true, false])
+            XCTAssertTrue(h.controller.isIdle)
+        }
+    }
+
+    func testG10StopBeforeStartKeyUpStillDrainsSpeechAfterALateIdleSnapshot() {
+        let h = VoiceHarness()
+        var replies: [(AudioDeviceCatalog.InputActivity) -> Void] = []
+        let target = RemoteVoiceSessionController.DictationTarget { replies.append($0) }
+        h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+        h.controller.release()
+        h.controller.handle(.started)
+        h.clock.advance(0.075)
+        h.controller.append([1, 2])
+        XCTAssertTrue(h.controller.finishToggle(waitForStreamEnd: true))
+        h.controller.append([3])
+        h.clock.advance(0.06)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(replies.count, 1)
+        replies.first?(.idle([]))
+        XCTAssertEqual(replies.count, 2)
+        replies.last?(.recording(.init(id: 42, bundleID: VoiceInputTool.doubao.bundleIdentifier)))
+        XCTAssertEqual(h.output.packets, [[1, 2], [3]])
+        XCTAssertEqual(h.output.ends, 0)
+        h.controller.append([4])
+        h.controller.handle(.ended)
+        h.clock.advance(0.4)
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertEqual(h.output.packets, [[1, 2], [3], [4]])
+        h.output.completeDrain()
+        h.clock.advance(0.2)
+        XCTAssertEqual(h.edges, [true, false, true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testG10HangingActivityProbeCannotBlockStartOrAffectTheNextSession() {
+        let h = VoiceHarness()
+        var pending: [(AudioDeviceCatalog.InputActivity) -> Void] = []
+        let target = RemoteVoiceSessionController.DictationTarget { pending.append($0) }
+        for value in [Int16(1), 2] {
+            h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            h.controller.release()
+            h.controller.handle(.started)
+            h.controller.append([value])
+            h.clock.advance(0.2)
+            if value == 2 {
+                pending.first?(.recording(.init(id: 1, bundleID: VoiceInputTool.weChat.bundleIdentifier)))
+                XCTAssertEqual(h.output.packets, [[1]])
+            }
+            h.clock.advance(0.15)
+            XCTAssertEqual(h.output.packets.last, [value])
+            h.controller.handle(.ended)
+            h.output.completeDrain()
+            h.clock.advance(0.25)
+            XCTAssertTrue(h.controller.isIdle)
+        }
+        XCTAssertEqual(h.edges, [true, false, true, false, true, false, true, false])
+    }
+
+    func testG10DoesNotSkipStopForAConcurrentRecordingOrStalledQuery() {
+        let weChat = AudioDeviceCatalog.InputProcess(id: 1, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+        for alreadyRunning in [true, false] {
+            let h = VoiceHarness()
+            var running = alreadyRunning
+            var finished = false
+            var late: ((AudioDeviceCatalog.InputActivity) -> Void)?
+            let target = RemoteVoiceSessionController.DictationTarget { reply in
+                if finished && !alreadyRunning { late = reply }
+                else { reply(running ? .recording(weChat) : .idle([weChat])) }
+            }
+            h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            h.controller.release()
+            h.controller.handle(.started)
+            running = true
+            h.clock.advance(0.4)
+            running = false
+            finished = true
+            h.controller.handle(.ended)
+            h.output.completeDrain()
+            h.clock.advance(0.25)
+            late?(.idle([weChat]))
+            XCTAssertEqual(h.edges, [true, false, true, false])
+            XCTAssertTrue(h.controller.isIdle)
+        }
+    }
+
+    func testG10RetainsFirstSyllableWhileInputStartsAndDrainsAShortUtterance() {
+        let h = VoiceHarness()
+        let target = RemoteVoiceSessionController.DictationTarget { $0(.unknown) }
+        h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+        h.controller.release()
+        XCTAssertEqual(h.edges, [true])
+        h.controller.handle(.started)
+        h.clock.advance(0.09)
+        h.controller.append([10, 11])
+        h.clock.advance(0.04)
+        h.controller.append([20, 21])
+        h.controller.handle(.ended)
+        h.clock.advance(0.2)
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertTrue(h.output.packets.isEmpty)
+        XCTAssertEqual(h.output.ends, 0)
+        h.clock.advance(0.03)
+        XCTAssertEqual(h.output.packets, [[10, 11], [20, 21]])
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.edges, [true, false])
+        h.output.completeDrain()
+        h.clock.advance(0.2)
+        XCTAssertEqual(h.edges, [true, false, true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testDelayedHoldTargetBuffersFirstSyllableAndReleasesOnlyAfterTailDrains() {
+        let h = VoiceHarness()
+        let target = RemoteVoiceSessionController.DictationTarget { _ in
+            XCTFail("Hold does not need to query the input method's recording state")
+        }
+        h.controller.press(mapping: fn, fnTap: false, target: target)
+        h.controller.handle(.started)
+        h.clock.advance(0.075)
+        h.controller.append([10, 11])
+        h.clock.advance(0.12)
+        h.controller.release()
+        h.controller.append([20, 21])
+        h.controller.handle(.ended)
+        XCTAssertTrue(h.output.packets.isEmpty)
+        XCTAssertEqual(h.edges, [true])
+        h.clock.advance(0.16)
+        XCTAssertEqual(h.output.packets, [[10, 11], [20, 21]])
+        XCTAssertEqual(h.output.ends, 1)
+        XCTAssertEqual(h.edges, [true])
+        h.output.completeDrain()
+        XCTAssertEqual(h.edges, [true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testG10SkipsStopShortcutOnlyIfInputWasObservedRunningThenStopped() {
+        let reader = AudioDeviceCatalog.InputProcess(id: 1, bundleID: VoiceInputTool.weChat.bundleIdentifier)
+        let replacement = AudioDeviceCatalog.InputProcess(id: 2, bundleID: reader.bundleID)
+        typealias Activity = AudioDeviceCatalog.InputActivity
+        let cases: [(Activity, Activity, Int)] = [
+            (.recording(reader), .idle([reader]), 1),
+            (.recording(reader), .idle([replacement]), 2),
+            (.idle([reader]), .idle([reader]), 2),
+            (.recording(reader), .unknown, 2)
+        ]
+        for (initial, final, taps) in cases {
+            let h = VoiceHarness()
+            var activity = Activity.idle([reader])
+            let target = RemoteVoiceSessionController.DictationTarget { $0(activity) }
+            h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+            h.controller.release()
+            h.controller.handle(.started)
+            activity = initial
+            h.clock.advance(0.4)
+            activity = final
+            h.controller.handle(.ended)
+            h.output.completeDrain()
+            h.clock.advance(0.2)
+            XCTAssertEqual(h.edges, Array(repeating: [true, false], count: taps).flatMap { $0 })
+            XCTAssertTrue(h.controller.isIdle)
+        }
+    }
+
+    func testG10CancelDuringStartupDiscardsBufferedAudioWithoutLeakingKeys() {
+        let h = VoiceHarness()
+        let target = RemoteVoiceSessionController.DictationTarget { $0(.unknown) }
+        h.controller.press(mapping: fn, fnTap: false, toggle: true, endToggleWithStream: true, target: target)
+        h.controller.handle(.started)
+        h.controller.append([10, 11])
+        h.clock.advance(0.05)
+        h.controller.cancel()
+        h.clock.advance(1)
+        XCTAssertTrue(h.output.packets.isEmpty)
+        XCTAssertEqual(h.edges, [true, false, true, false])
+        XCTAssertTrue(h.controller.isIdle)
+    }
+
+    func testG10VoicePulseStartsAndStopsHostShortcutWithoutOpeningAudio() {
+        let profile = RemoteProfiles.g10sProBT
+        let parser = XiaomiRemoteHIDParser(profile: profile)
+        parser.voiceMode = .tap
+        let settings = GlobalButtonSettings.defaults(for: profile)
+        let mapping = settings.applying(to: .defaults, profile: profile)[.options]
+        var state = RemoteInputState<Int>()
+        let clock = TestClock()
+        let output = VoiceOutput()
+        var edges: [Bool] = []
+        let controller = RemoteVoiceSessionController(output: output, schedule: clock.schedule,
+            logger: { _ in }, shouldRouteRemoteAudio: { false }) { action, down in
+                XCTAssertEqual(action.shortcut, .voiceTapDefault)
+                edges.append(down)
+            }
+        func report(_ page: UInt32, _ usage: UInt32, _ value: Int) {
+            for event in parser.parse(usagePage: page, usage: usage, value: value) {
+                guard let edge = state.update(event, source: 1) else { continue }
+                XCTAssertEqual(edge.input, .options)
+                if !edge.isPressed { controller.release() }
+                else if !controller.finishToggle(waitForStreamEnd: true) {
+                    controller.press(mapping: mapping, fnTap: false, toggle: settings.voiceMode == .tap,
+                                     endToggleWithStream: true)
+                }
+            }
+        }
+        report(12, 0x221, 1)
+        report(12, 0x221, 1)
+        report(12, 0x221, 0)
+        // Before ATVV is ready the same press emits a second keyboard pulse.
+        clock.advance(0.135)
+        report(7, 0xAA, 1)
+        report(7, 0xAA, 0)
+        clock.advance(3)
+        XCTAssertEqual(edges, [true, false])
+        XCTAssertFalse(controller.isIdle)
+        report(12, 0x221, 1)
+        report(12, 0x221, 0)
+        clock.advance(1)
+        XCTAssertEqual(edges, [true, false, true, false])
+        XCTAssertTrue(controller.isIdle)
+        XCTAssertEqual(output.begins, 0)
+    }
+
     func testTapWithMissingBLEStartStillHasAMatchedStop() {
         let h = VoiceHarness()
         h.controller.press(mapping: fn, fnTap: true)
@@ -676,7 +1093,11 @@ private final class VoiceOutput: RemoteVoiceAudioOutput {
     func prepareForPress() {}
     func begin() { begins += 1; onBegin?() }
     func append(_ pcm: [Int16]) { packets.append(pcm) }
-    func end() { ends += 1 }
+    var onTailPlayed: (() -> Void)?
+    func end(onTailPlayed: (() -> Void)?) {
+        self.onTailPlayed = onTailPlayed
+        ends += 1
+    }
     func stop() {
         let completions = releases
         releases.removeAll()

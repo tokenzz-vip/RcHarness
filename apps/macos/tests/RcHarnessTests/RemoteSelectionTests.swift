@@ -3,6 +3,19 @@ import XCTest
 
 @MainActor
 final class RemoteSelectionTests: XCTestCase {
+    func testModelSubtitlesAvoidDuplicateNamesAndDiagnosticsKeepTheModel() {
+        let suite = "RcHarness.RemoteSelectionTests." + UUID().uuidString
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        for remote in RemoteProfiles.all {
+            model.selectRemoteProfile(remote.id)
+            XCTAssertEqual(remote.modelSubtitle, remote == RemoteProfiles.g10sProBT ? nil : remote.modelCaption, remote.id)
+            XCTAssertTrue(model.diagnosticsText.contains("RemoteModel=\(remote.model)\n"), remote.id)
+            XCTAssertFalse(model.diagnosticsText.contains("Validation="), remote.id)
+        }
+    }
+
     func testBatteryPercentageMatchesAllValidBluetoothReadings() throws {
         for raw in UInt8(0)...100 {
             let level = try XCTUnwrap(XiaomiRemoteVoice.normalizedBatteryLevel(Data([raw])))
@@ -48,7 +61,7 @@ final class RemoteSelectionTests: XCTestCase {
             model.selectRemoteProfile(remote.id)
             model.setConnected(true)
             XCTAssertNil(model.batteryLevel, remote.id)
-            model.setSiriBatteryLevel(0.72)
+            model.setAccessoryBatteryLevel(0.72, for: remote)
             for status in [SiriMicrophoneStatus.checking, .liveReady, .disabled] {
                 model.setSiriMicrophoneStatus(status)
                 XCTAssertEqual(model.batteryLevel, 0.72, remote.id)
@@ -59,12 +72,12 @@ final class RemoteSelectionTests: XCTestCase {
         model.setConnected(true)
         XCTAssertNil(model.batteryLevel)
         model.setConnected(false)
-        model.setSiriBatteryLevel(1)
+        model.setAccessoryBatteryLevel(1, for: RemoteProfiles.siriRemote4)
         model.setConnected(true)
         XCTAssertNil(model.batteryLevel)
-        model.setSiriBatteryLevel(0)
+        model.setAccessoryBatteryLevel(0, for: RemoteProfiles.siriRemote4)
         XCTAssertEqual(model.batteryLevel, 0)
-        model.setSiriBatteryLevel(nil)
+        model.setAccessoryBatteryLevel(nil, for: RemoteProfiles.siriRemote4)
         XCTAssertNil(model.batteryLevel)
     }
 
@@ -77,9 +90,9 @@ final class RemoteSelectionTests: XCTestCase {
             model.selectRemoteProfile(remote.id)
             model.setConnected(true)
             model.setVoice(status: "已连接", ready: true, battery: 0.85)
-            model.setSiriBatteryLevel(0.2)
+            model.setAccessoryBatteryLevel(0.2, for: RemoteProfiles.siriRemote4)
             XCTAssertEqual(model.batteryLevel, 0.85, remote.id)
-            model.setSiriBatteryLevel(nil)
+            model.setAccessoryBatteryLevel(nil, for: RemoteProfiles.siriRemote4)
             XCTAssertEqual(model.batteryLevel, 0.85, remote.id)
         }
     }

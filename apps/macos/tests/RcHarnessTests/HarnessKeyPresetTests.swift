@@ -35,6 +35,8 @@ final class HarnessKeyPresetTests: XCTestCase {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         for remote in RemoteProfiles.all {
             model.selectRemoteProfile(remote.id)
+            // Unbind G10 Menu to exercise each app's underlying shortcut.
+            if remote.adapter == .g10sProBT { model.setGlobalInput(nil, at: 2) }
             let globals = model.globalButtons
             for (id, prefix, baseNames) in cases {
                 var names = baseNames

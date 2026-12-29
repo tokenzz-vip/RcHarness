@@ -79,13 +79,15 @@ struct PreparedConfiguration {
                 return harness
             }
         }
-        let normalized = NormalizedKeyProfiles(profiles: isLegacy ? original.profiles : current?.profiles ?? [],
+        var normalized = NormalizedKeyProfiles(profiles: isLegacy ? original.profiles : current?.profiles ?? [],
             harnesses: harnesses, selectedHarnessID: preservingSelection ? current?.selectedHarnessID : nil,
             macros: macros, migrateLegacy: isLegacy && original.version == 1,
             defaultMapping: isLegacy ? original.mapping : .defaults(for: remoteProfile, macros: macros),
             remoteProfile: remoteProfile, defaultProfileID: current?.defaultProfileID)
+        var savedGlobals = current?.globalButtons ?? (isLegacy ? original.globalButtons : nil)
+        if isLegacy { savedGlobals?.migrateG10Home(for: remoteProfile, profiles: &normalized.profiles) }
         let defaultMapping = normalized.profiles.first { $0.id == normalized.defaultProfileID }!.mapping
-        let globals = (current?.globalButtons ?? (isLegacy ? original.globalButtons : nil)
+        let globals = (savedGlobals
             ?? (isLegacy ? .migrating(defaultMapping, voiceFnTap: false) : .defaults(for: remoteProfile)))
             .normalized(for: remoteProfile)
         var selectedProfileID = normalized.defaultProfileID

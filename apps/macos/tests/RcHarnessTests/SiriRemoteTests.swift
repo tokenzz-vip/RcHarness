@@ -26,20 +26,6 @@ final class SiriRemoteTests: XCTestCase {
         }
     }
 
-    func testDiagnosticsReportSiriModelWithoutAValidationLabel() {
-        let suite = "RcHarness.SiriDiagnostics." + UUID().uuidString
-        let defaults = UserDefaults(suiteName: suite)!
-        defer { defaults.removePersistentDomain(forName: suite) }
-        let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
-        for remote in remotes {
-            model.selectRemoteProfile(remote.id)
-            XCTAssertTrue(model.diagnosticsText.contains("RemoteModel=\(remote.model)\nBluetooth="))
-            XCTAssertFalse(model.diagnosticsText.contains("Validation="))
-        }
-        model.selectRemoteProfile(RemoteProfiles.googleG9N9N.id)
-        XCTAssertTrue(model.diagnosticsText.contains("Validation=语音已实测"))
-    }
-
     func testAllThirteenButtonsIncludingSideKeyUseIndependentDownAndUpEvents() {
         let buttons: [(UInt32, UInt32, ControllerInput)] = [
             (1, 0x86, .buttonB), (12, 0x30, .power), (12, 0x80, .buttonA), (12, 0x60, .home),

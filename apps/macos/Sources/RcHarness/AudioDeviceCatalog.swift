@@ -119,6 +119,96 @@ final class AudioDeviceCatalog: @unchecked Sendable {
         return string(id, selector: kAudioDevicePropertyDeviceUID)
     }
 
+    struct InputProcess: Hashable {
+        let id: AudioObjectID
+        let bundleID: String
+    }
+
+    struct InputClient {
+        let process: InputProcess
+        let running: Bool
+        let devices: [AudioDeviceID]
+    }
+
+    enum InputActivity: Equatable {
+        case recording(InputProcess)
+        // Only clients still present and known to be inactive can confirm a stop.
+        case idle(Set<InputProcess>)
+        case unknown
+    }
+
+    static func inputActivity(device: AudioDeviceID, clients: [InputClient]) -> InputActivity {
+        var reader: InputProcess?
+        var running = Set<String>()
+        for client in clients where client.running {
+            running.insert(client.process.bundleID)
+            guard !client.devices.isEmpty else { return .unknown }
+            guard client.devices.contains(device) else { continue }
+            // HAL's running bit applies to the process, not each of its inputs.
+            guard client.devices.count == 1, !client.process.bundleID.isEmpty, reader == nil else { return .unknown }
+            reader = client.process
+        }
+        if let reader { return .recording(reader) }
+        return .idle(Set(clients.map(\.process).filter { !running.contains($0.bundleID) }))
+    }
+
+    /// Never open the receiver, and never wait on the main thread for a HAL query.
+    func readInputActivity(uid: String, checkingStopOf reader: InputProcess? = nil,
+                           completion: @escaping (InputActivity) -> Void) {
+        listenerQueue.async { [self] in
+            // Only a known idle reader can suppress a stop. The common
+            // still-recording case needs just one HAL property on recheck.
+            let result: InputActivity
+            if let reader, Self.isRunningInput(reader.id) != false { result = .unknown }
+            else { result = inputActivity(uid: uid) }
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
+    private static func isRunningInput(_ id: AudioObjectID) -> Bool? {
+        var input = AudioObjectPropertyAddress(mSelector: kAudioProcessPropertyIsRunningInput,
+            mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
+        var running: UInt32 = 0
+        var bytes = UInt32(MemoryLayout.size(ofValue: running))
+        guard AudioObjectGetPropertyData(id, &input, 0, nil, &bytes, &running) == noErr,
+              bytes == MemoryLayout<UInt32>.size else { return nil }
+        return running != 0
+    }
+
+    private func inputActivity(uid: String) -> InputActivity {
+        guard let device = device(uid: uid), device.isLoopback,
+              Self.string(device.id, selector: kAudioDevicePropertyDeviceUID) == uid,
+              let ids = Self.objectIDs(AudioObjectID(kAudioObjectSystemObject),
+                                       selector: kAudioHardwarePropertyProcessObjectList) else { return .unknown }
+        var clients = [InputClient]()
+        for id in ids {
+            guard let running = Self.isRunningInput(id) else { return .unknown }
+            var devices: [AudioDeviceID] = []
+            if running {
+                guard let inputs = Self.objectIDs(id, selector: kAudioProcessPropertyDevices,
+                                                 scope: kAudioObjectPropertyScopeInput) else { return .unknown }
+                devices = inputs
+            }
+            let process = InputProcess(id: id, bundleID: Self.string(id, selector: kAudioProcessPropertyBundleID) ?? "")
+            clients.append(.init(process: process, running: running, devices: devices))
+        }
+        return Self.inputActivity(device: device.id, clients: clients)
+    }
+
+    private static func objectIDs(_ object: AudioObjectID, selector: AudioObjectPropertySelector,
+                                  scope: AudioObjectPropertyScope = kAudioObjectPropertyScopeGlobal) -> [AudioObjectID]? {
+        var property = AudioObjectPropertyAddress(mSelector: selector, mScope: scope,
+                                                 mElement: kAudioObjectPropertyElementMain)
+        let stride = UInt32(MemoryLayout<AudioObjectID>.stride)
+        var size: UInt32 = 0
+        guard AudioObjectGetPropertyDataSize(object, &property, 0, nil, &size) == noErr,
+              size > 0, size.isMultiple(of: stride) else { return nil }
+        var ids = [AudioObjectID](repeating: 0, count: Int(size / stride))
+        guard AudioObjectGetPropertyData(object, &property, 0, nil, &size, &ids) == noErr,
+              size.isMultiple(of: stride), Int(size / stride) == ids.count else { return nil }
+        return ids
+    }
+
     private static func enumerate() -> [Device] {
         var address = devicesAddress
         var size: UInt32 = 0
@@ -133,11 +223,11 @@ final class AudioDeviceCatalog: @unchecked Sendable {
         }
     }
 
-    private static func string(_ device: AudioDeviceID, selector: AudioObjectPropertySelector) -> String? {
+    private static func string(_ object: AudioObjectID, selector: AudioObjectPropertySelector) -> String? {
         var value: Unmanaged<CFString>?
         var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
         var property = AudioObjectPropertyAddress(mSelector: selector, mScope: kAudioObjectPropertyScopeGlobal, mElement: kAudioObjectPropertyElementMain)
-        guard AudioObjectGetPropertyData(device, &property, 0, nil, &size, &value) == noErr else { return nil }
+        guard AudioObjectGetPropertyData(object, &property, 0, nil, &size, &value) == noErr else { return nil }
         return value?.takeRetainedValue() as String?
     }
 
