@@ -2,7 +2,6 @@
 //! Rasterise the annular edges at device resolution to keep the narrow gaps
 //! visible at fractional scaling, then draw native text over the bitmap.
 use super::*;
-use windows::Win32::Foundation::SIZE;
 
 fn mix(background: u32, foreground: u32, opacity: f32) -> u32 {
     let channel = |shift: u32| {
@@ -85,16 +84,6 @@ impl Canvas {
                 DIB_RGB_COLORS,
             );
         }
-    }
-
-    fn text_width(&self, text: &str, font: HFONT) -> i32 {
-        let mut size = SIZE::default();
-        unsafe {
-            SelectObject(self.dc, font.into());
-            let _ =
-                GetTextExtentPoint32W(self.dc, &text.encode_utf16().collect::<Vec<_>>(), &mut size);
-        }
-        size.cx
     }
 
     fn short_title(&self, title: &str, width: i32) -> Option<String> {

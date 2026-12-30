@@ -193,6 +193,7 @@ impl Dashboard {
         let picker = self.tools.picker.as_ref()?;
         let theme = cx.theme();
         let palette = dashboard::palette(self.settings.accent, theme.is_dark());
+        let is_english = english();
         let cap = |position: &'static str| {
             let (token, label) = picker
                 .layout
@@ -202,10 +203,11 @@ impl Dashboard {
             let active = picker.selection.selected(token);
             let unavailable = matches!(token, "Fn" | "SingleFn");
             let name = name(token, label);
+            let (width, font_size) = key_metrics(position, is_english);
             Button::new(token)
                 .small()
                 .ghost()
-                .w(px(width(position)))
+                .w(px(width))
                 .h(px(25.))
                 .px(px(1.))
                 .rounded(px(5.))
@@ -233,11 +235,7 @@ impl Dashboard {
                 .tooltip(name)
                 .child(control_label(
                     label.to_owned().into(),
-                    match token {
-                        "CapsLock" | "PageDown" => 11.,
-                        "NumEnter" | "PageUp" | "LShift" | "RShift" => 12.,
-                        _ => BODY_SIZE,
-                    },
+                    font_size,
                     if active {
                         FontWeight::SEMIBOLD
                     } else {

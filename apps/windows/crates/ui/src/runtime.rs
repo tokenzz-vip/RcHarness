@@ -736,7 +736,7 @@ impl Dashboard {
                 tap_sync::Action::Closed | tap_sync::Action::NoResponse => {
                     if action == tap_sync::Action::NoResponse {
                         self.notices.warn(
-                            tr("未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。", "WeChat IME is not recording. Capture stopped. Check the tap shortcut and recording device."),
+                            tr("未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。", "WeType is not recording. Capture stopped. Check the tap shortcut and recording device."),
                         );
                         if let Some(guide) = &mut self.guide {
                             guide.reset_trial();

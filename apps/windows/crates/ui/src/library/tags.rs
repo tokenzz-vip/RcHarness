@@ -116,7 +116,7 @@ impl Dashboard {
             .settings
             .tags()
             .filter(|t| selected.contains(&t.id))
-            .map(MacroTag::display_name)
+            .map(|tag| self.settings.tag_name(tag))
             .collect::<Vec<_>>();
         let mut visible = names.len().min(if assigning { 5 } else { 2 });
         let limit = if assigning { 32 } else { 12 };
@@ -172,7 +172,7 @@ impl Dashboard {
             .chain(
                 self.settings
                     .tags()
-                    .map(|t| (t.display_name(), Some(t.id.clone()))),
+                    .map(|t| (self.settings.tag_name(t), Some(t.id.clone()))),
             );
         let list = div()
             .id(if assigning {
@@ -290,9 +290,10 @@ impl Manager {
                     .filter(|m| m.tags.contains(&tag.id))
                     .count();
                 let detail = if count > 0 {
+                    let noun = if count == 1 { "macro" } else { "macros" };
                     tr_format!(
                         "将从 {count} 个组合动作中移除此标签，动作及按键绑定会保留。",
-                        "Remove this tag from {count} macros. All actions and button mappings are kept."
+                        "Remove this tag from {count} {noun}. All actions and button mappings are kept."
                     )
                 } else {
                     tr("目前没有组合动作使用此标签。", "No macros use this tag.").to_owned()
@@ -339,7 +340,7 @@ impl Manager {
                                     .py_1()
                                     .rounded(px(4.))
                                     .bg(cx.theme().foreground.opacity(0.045))
-                                    .child(tag.display_name().to_owned()),
+                                    .child(dashboard.settings.tag_name(tag).to_owned()),
                             )
                         }))),
                 )

@@ -1,6 +1,6 @@
 use rcharness_core::{
     language::{AppLanguage, tr},
-    model::{Action, Settings, gesture_titles},
+    model::{Action, MacroTag, Settings, gesture_titles},
     tr_format,
 };
 
@@ -92,6 +92,13 @@ fn selecting_a_language_is_local_and_does_not_change_the_configuration() {
         collision.macro_name(&collision.macros[0]),
         collision.macro_name(&item)
     );
+    let tag = MacroTag {
+        id: "custom".into(),
+        name: "General".into(),
+    };
+    collision.macro_tags.push(tag.clone());
+    let general = collision.tags().find(|tag| tag.id == "general").unwrap();
+    assert_ne!(collision.tag_name(general), collision.tag_name(&tag));
     std::fs::write(AppLanguage::path(&path), "unknown").unwrap();
     assert_eq!(AppLanguage::load(&path), AppLanguage::System);
     std::fs::remove_dir_all(dir).unwrap();

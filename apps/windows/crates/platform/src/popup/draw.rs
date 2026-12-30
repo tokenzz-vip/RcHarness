@@ -9,7 +9,7 @@ mod phrases;
 use rcharness_core::model::Accent;
 use windows::{
     Win32::{
-        Foundation::{COLORREF, RECT},
+        Foundation::{COLORREF, RECT, SIZE},
         Graphics::Gdi::*,
     },
     core::w,
@@ -129,6 +129,16 @@ impl Canvas {
                 diameter,
             );
         }
+    }
+
+    fn text_width(&self, text: &str, font: HFONT) -> i32 {
+        let mut size = SIZE::default();
+        unsafe {
+            SelectObject(self.dc, font.into());
+            let _ =
+                GetTextExtentPoint32W(self.dc, &text.encode_utf16().collect::<Vec<_>>(), &mut size);
+        }
+        size.cx
     }
 
     fn label(&self, area: RECT, text: &str, font: HFONT, rgb: u32, align: DRAW_TEXT_FORMAT) {

@@ -96,6 +96,22 @@ impl Settings {
     pub fn tags(&self) -> impl Iterator<Item = &MacroTag> {
         BUILTIN_TAGS.iter().chain(&self.macro_tags)
     }
+
+    // As with profile and macro names, keep a translated preset distinct
+    // from a custom item without changing either stored name.
+    pub fn tag_name<'a>(&self, tag: &'a MacroTag) -> &'a str {
+        let name = tag.display_name();
+        if name != tag.name
+            && self
+                .macro_tags
+                .iter()
+                .any(|other| other.name.trim().eq_ignore_ascii_case(name))
+        {
+            &tag.name
+        } else {
+            name
+        }
+    }
 }
 
 impl Macro {

@@ -1,5 +1,5 @@
 //! Validate every reference before replacing live settings.
-use crate::language::{AppLanguage, tr};
+use crate::language::{AppLanguage, english, tr};
 use crate::model::*;
 use crate::tr_format;
 use std::{
@@ -24,17 +24,37 @@ fn historical_key(key: &str) -> bool {
     remotes().iter().any(|r| r.supports(key))
 }
 
-fn read_json(path: &Path) -> Result<String, String> {
+/// A failed import can stay on screen across language changes. Keep the
+/// original diagnostic separate from the translated text without rereading it.
+#[derive(Debug, PartialEq, Eq)]
+pub enum LoadError {
+    Read(PathBuf, String),
+    TooLarge,
+    InvalidJson(String),
+    Validation(String),
+}
+
+impl LoadError {
+    pub fn message(&self, in_english: bool) -> String {
+        match (self, in_english) {
+            (Self::Read(path, err), false) => format!("无法读取 {}：{err}", path.display()),
+            (Self::Read(path, err), true) => format!("Could not read {} · {err}", path.display()),
+            (Self::TooLarge, false) => "配置文件超过 8 MiB".into(),
+            (Self::TooLarge, true) => "Configuration exceeds 8 MiB.".into(),
+            (Self::InvalidJson(err), false) => format!("无法读取 Windows 配置：{err}"),
+            (Self::InvalidJson(err), true) => {
+                format!("Could not read Windows configuration · {err}")
+            }
+            (Self::Validation(err), _) => err.clone(),
+        }
+    }
+}
+
+fn read_json(path: &Path) -> Result<String, LoadError> {
     let mut json = String::new();
     File::open(path)
         .and_then(|file| file.take((MAX_BYTES + 1) as u64).read_to_string(&mut json))
-        .map_err(|err| {
-            tr_format!(
-                "无法读取 {}：{err}",
-                "Could not read {} · {err}",
-                path.display()
-            )
-        })?;
+        .map_err(|err| LoadError::Read(path.to_owned(), err.to_string()))?;
     Ok(json)
 }
 
@@ -409,16 +429,12 @@ impl Settings {
         }
     }
 
-    fn decode(json: &str) -> Result<(Self, Option<&'static str>), String> {
+    fn decode(json: &str) -> Result<(Self, Option<&'static str>), LoadError> {
         if json.len() > MAX_BYTES {
-            return Err(tr("配置文件超过 8 MiB", "Configuration exceeds 8 MiB.").into());
+            return Err(LoadError::TooLarge);
         }
-        let mut settings: Self = serde_json::from_str(json).map_err(|err| {
-            tr_format!(
-                "无法读取 Windows 配置：{err}",
-                "Could not read Windows configuration · {err}"
-            )
-        })?;
+        let mut settings: Self =
+            serde_json::from_str(json).map_err(|err| LoadError::InvalidJson(err.to_string()))?;
 
         // Three-model v1 files need a new G10 configuration, built only
         // from still-existing macros. Earlier four-model files keep edits.
@@ -452,25 +468,31 @@ impl Settings {
                 migration.get_or_insert("voice");
             }
         }
-        settings.validate()?;
+        settings.validate().map_err(LoadError::Validation)?;
         Ok((settings, migration))
     }
 
     pub fn from_json(json: &str) -> Result<Self, String> {
-        Self::decode(json).map(|(settings, _)| settings)
+        Self::decode(json)
+            .map(|(settings, _)| settings)
+            .map_err(|err| err.message(english()))
     }
 
     pub fn to_json(&self) -> Result<String, String> {
         self.validate()?;
         let json = serde_json::to_string_pretty(self).map_err(|err| err.to_string())?;
         if json.len() > MAX_BYTES {
-            return Err(tr("配置文件超过 8 MiB", "Configuration exceeds 8 MiB.").into());
+            return Err(LoadError::TooLarge.message(english()));
         }
         Ok(json)
     }
 
     pub fn load(path: &Path) -> Result<Self, String> {
-        Self::from_json(&read_json(path)?)
+        Self::load_for_preview(path).map_err(|err| err.message(english()))
+    }
+
+    pub fn load_for_preview(path: &Path) -> Result<Self, LoadError> {
+        Self::decode(&read_json(path)?).map(|(settings, _)| settings)
     }
 
     pub fn save_export(&self, path: &Path) -> Result<(), String> {
@@ -618,5 +640,27 @@ impl Drop for StagedFile {
         if !self.0.as_os_str().is_empty() {
             let _ = fs::remove_file(&self.0);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn invalid_json_can_be_reported_in_either_language_after_a_single_decode() {
+        let error = Settings::decode("{").unwrap_err();
+        let LoadError::InvalidJson(detail) = &error else {
+            panic!("expected a JSON error");
+        };
+        assert!(!detail.is_empty());
+        assert_eq!(
+            error.message(false),
+            format!("无法读取 Windows 配置：{detail}")
+        );
+        assert_eq!(
+            error.message(true),
+            format!("Could not read Windows configuration · {detail}")
+        );
     }
 }

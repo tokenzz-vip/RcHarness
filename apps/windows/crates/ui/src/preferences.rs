@@ -334,7 +334,7 @@ impl Dashboard {
             };
             let source = path.to_string_lossy().into_owned();
             let result = cx
-                .background_spawn(async move { Settings::load(&path) })
+                .background_spawn(async move { Settings::load_for_preview(&path) })
                 .await;
             let _ = view.update(cx, |this, cx| {
                 match result {
@@ -347,13 +347,7 @@ impl Dashboard {
                             error: None,
                         });
                     }
-                    Err(message) => this.notices.fault(
-                        operation,
-                        tr_format!(
-                            "无法读取配置 · {message}",
-                            "Could not read settings · {message}"
-                        ),
-                    ),
+                    Err(error) => this.notices.load_failed(operation, error),
                 }
                 cx.notify();
             });
@@ -605,7 +599,11 @@ impl Dashboard {
                             match language.save(&this.path) {
                                 Ok(()) => {
                                     this.language = language;
+                                    let was_english = english();
                                     apply_language(language, window);
+                                    if was_english != english() {
+                                        this.notices.language_changed();
+                                    }
                                     theme(&this.settings, cx);
                                     this.runtime.refresh_panel(&this.settings);
                                 }

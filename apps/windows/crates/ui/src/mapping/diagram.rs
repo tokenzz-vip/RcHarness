@@ -649,7 +649,13 @@ impl Dashboard {
             )
     }
 
-    pub(super) fn key_diagram(&self, width: f32, height: f32, cx: &Context<Self>) -> Div {
+    pub(super) fn key_diagram(
+        &self,
+        width: f32,
+        height: f32,
+        window: &Window,
+        cx: &Context<Self>,
+    ) -> Div {
         let l = Layout::new(
             &self.settings.remote().artwork,
             width,
@@ -665,7 +671,7 @@ impl Dashboard {
                 .gap(px(l.gap))
                 .children(
                     keys.iter()
-                        .map(|&k| self.mapping_card(k, side_width, l.card, cx)),
+                        .map(|&k| self.mapping_card(k, side_width, l.card, window, cx)),
                 )
         };
         let pad = drawn_icon(
@@ -712,7 +718,7 @@ impl Dashboard {
             .child(div().flex_1().min_h(px(SECTION_GAP)))
             .child(column().gap(px(INLINE_GAP)).child(nav).child(
                 row().gap(px(INLINE_GAP)).children(DIRECTIONS.map(|key| {
-                    self.mapping_card(key, direction_width(width), DIRECTION_HEIGHT, cx)
+                    self.mapping_card(key, direction_width(width), DIRECTION_HEIGHT, window, cx)
                 })),
             ))
     }
@@ -759,6 +765,20 @@ mod tests {
             if viewport >= 1120 {
                 assert_eq!((font, inset), (12., 4.));
             }
+        }
+    }
+    #[test]
+    fn english_double_action_fits_without_crowding_tap_and_hold() {
+        for viewport in 1020..=1280 {
+            let (width, _) = canvas_size(viewport as f32, 772.);
+            let card = direction_width(width);
+            let (font, inset) = trigger_metrics(card);
+            // Segoe UI Semibold "Add workspace" occupies about seven em.
+            let text = 7. * font;
+            assert!(double_width(card, inset, text) >= text + 2. * inset);
+            let room = card - 2. * (CARD_PADDING + SEPARATOR_WIDTH);
+            let widest = double_width(card, inset, 1000.);
+            assert!(widest <= room / 2.);
         }
     }
     #[test]

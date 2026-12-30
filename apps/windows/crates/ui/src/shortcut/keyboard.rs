@@ -28,8 +28,20 @@ pub(super) fn printable() -> impl Iterator<Item = &'static str> {
         .filter(|token| token.len() == 1)
 }
 
-pub(super) fn width(token: &str) -> f32 {
-    match token {
+pub(super) fn key_metrics(token: &str, is_english: bool) -> (f32, f32) {
+    if is_english && single(token) {
+        // Keep full left/right names on one row, using the spare space on Fn.
+        let width = match token {
+            "RWin" | "RCtrl" => 62.,
+            "LAlt" => 46.,
+            "RAlt" | "LShift" => 56.,
+            "RShift" => 64.,
+            "SingleFn" => 30.,
+            _ => 52.,
+        };
+        return (width, 12.);
+    }
+    let width = match token {
         "Esc" => 44.,
         "Backspace" => 54.,
         "Tab" => 53.,
@@ -45,10 +57,15 @@ pub(super) fn width(token: &str) -> f32 {
         | "NumEnter" => 42.,
         "Num0" => 75.,
         _ if MODIFIERS.contains(&token) || token == "Fn" => 88.,
-        "LShift" | "RShift" if english() => 62.,
         _ if single(token) => 52.,
         _ => 30.,
-    }
+    };
+    let font_size = match token {
+        "CapsLock" | "PageDown" => 11.,
+        "NumEnter" | "PageUp" | "LShift" | "RShift" => 12.,
+        _ => super::BODY_SIZE,
+    };
+    (width, font_size)
 }
 
 pub(crate) fn title(token: &str) -> &str {
@@ -310,6 +327,24 @@ mod tests {
     }
 
     #[test]
+    fn standalone_modifiers_fit_their_labels_in_both_languages() {
+        for token in SINGLE.split_whitespace() {
+            assert_eq!(key_metrics(token, false).0, 52.);
+        }
+        // Rounded-up Segoe UI Semibold widths at 12 px, plus border and padding.
+        for (key, text) in [
+            ("RWin", 55.),
+            ("RAlt", 48.),
+            ("RShift", 58.),
+            ("RCtrl", 52.),
+        ] {
+            let (width, size) = key_metrics(key, true);
+            assert_eq!(size, 12.);
+            assert!(width >= text + 4., "{key}: {width}");
+        }
+    }
+
+    #[test]
     fn rows_fit_without_wrapping_and_each_key_can_be_saved() {
         let mut tokens = std::collections::BTreeSet::new();
         for (rows, limit) in [
@@ -320,9 +355,15 @@ mod tests {
             (&[SINGLE][..], 506.),
         ] {
             for row in rows {
-                let mut total = -3.;
+                for is_english in [false, true] {
+                    let total = row
+                        .split_whitespace()
+                        .map(|key| key_metrics(key, is_english).0 + 3.)
+                        .sum::<f32>()
+                        - 3.;
+                    assert!(total <= limit, "{row}: {total}, English={is_english}");
+                }
                 for key in row.split_whitespace() {
-                    total += width(key) + 3.;
                     if key == "SingleFn" {
                         continue;
                     }
@@ -332,7 +373,6 @@ mod tests {
                     draft.choose(key);
                     assert!(valid_shortcut(&draft.shortcut().unwrap()), "{key}");
                 }
-                assert!(total <= limit, "{row}: {total}");
             }
         }
         assert_eq!(printable().count(), 47);

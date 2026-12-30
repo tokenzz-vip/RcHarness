@@ -6,12 +6,12 @@ impl Dashboard {
         let defaults = if s.remote().is_g10() {
             tr(
                 "电源键、返回 / 主页、菜单 / 背光",
-                "Power, Back / Home and Menu / Backlight",
+                "Power, Back / Home, and Menu / Backlight",
             )
         } else if s.remote().supports("inputSource") {
-            tr("电源键、主页键、输入源键", "Power, Home and Input")
+            tr("电源键、主页键、输入源键", "Power, Home, and Input")
         } else {
-            tr("电源键、主页键、TV 键", "Power, Home and TV")
+            tr("电源键、主页键、TV 键", "Power, Home, and Custom (TV)")
         };
         let key_label = |key: &str| mapping::mapping_name(s.remote(), key).to_owned();
         let mut group = column().gap(px(8.));

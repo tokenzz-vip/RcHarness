@@ -48,6 +48,13 @@ fn trigger_metrics(card_width: f32) -> (f32, f32) {
     (font, inset)
 }
 
+// Give a long Double action room before truncating it. Keep at least a
+// quarter of the card for each neighbour, including the empty Hold target.
+fn double_width(card_width: f32, inset: f32, text: f32) -> f32 {
+    let available = card_width - 2. * (CARD_PADDING + SEPARATOR_WIDTH);
+    (text.ceil() + 2. * inset + 1.).min(available / 2.)
+}
+
 pub(super) fn action_choices(s: &Settings) -> Vec<(String, Action)> {
     filtered_actions(s, &[])
 }
@@ -202,6 +209,7 @@ impl Dashboard {
         key: &'static str,
         width: f32,
         height: f32,
+        window: &Window,
         cx: &Context<Self>,
     ) -> AnyElement {
         let s = &self.settings;
@@ -296,6 +304,8 @@ impl Dashboard {
                 .into_any_element();
         }
         let binding = s.effective_binding(key);
+        let expand_double =
+            english() && PAD_KEYS[..4].contains(&key) && binding.long == Action::Disabled;
         let mut triggers = row().gap(px(0.)).items_stretch().flex_1();
         for (slot, action) in [binding.single, binding.double, binding.long]
             .iter()
@@ -312,6 +322,7 @@ impl Dashboard {
                 );
             }
             let fixed = backlight(s.remote(), key, slot);
+            let mut minimum = 0.;
             let value = if fixed {
                 backlight_label().font_weight(FontWeight::SEMIBOLD)
             } else if matches!(action, Action::Disabled) {
@@ -322,12 +333,25 @@ impl Dashboard {
                     .text_color(t.muted_foreground)
                     .child(Icon::new(Glyph::Plus).size(px(10.)))
             } else {
+                let title: SharedString = card_title(s, action).into();
+                if expand_double && slot == 1 && !title.contains(['\r', '\n']) {
+                    let mut run = window.text_style().to_run(title.len());
+                    run.font.family = t.font_family.clone();
+                    run.font.weight = FontWeight::SEMIBOLD;
+                    let line = window.text_system().shape_line(
+                        title.clone(),
+                        px(title_size),
+                        &[run],
+                        None,
+                    );
+                    minimum = double_width(width, inset, line.width().as_f32());
+                }
                 div()
                     .truncate()
                     .text_ellipsis_middle()
                     .text_size(px(title_size))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(card_title(s, action))
+                    .child(title)
             };
             let label = tr_format!(
                 "{} · {}：{}",
@@ -359,7 +383,7 @@ impl Dashboard {
                 .flex()
                 .flex_col()
                 .flex_1()
-                .min_w(px(0.))
+                .min_w(px(minimum))
                 .px(px(inset))
                 .rounded(px(4.))
                 .gap(px(if compact { 0. } else { 2. }))
@@ -629,7 +653,7 @@ impl Dashboard {
                     .mx_auto()
                     .gap(px(CONTROLS_GAP))
                     .child(self.mapping_bar(cx))
-                    .child(self.key_diagram(width, height, cx)),
+                    .child(self.key_diagram(width, height, window, cx)),
             )
             .child(footer)
             .into_any_element()

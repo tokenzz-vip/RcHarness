@@ -66,11 +66,31 @@ impl VoiceDraft {
     }
 }
 
+fn shortcut_hint(remote: &Remote) -> &'static str {
+    if !remote.supports_voice_hold() {
+        tr(
+            "只需将点按快捷键设为与听写工具中的按键一致。",
+            "Only the tap shortcut needs to match your dictation app.",
+        )
+    } else if !remote.supports_mic_toggle() {
+        tr(
+            "请将长按快捷键设为与语音工具相同的按键。",
+            "Match the hold shortcut to your dictation app.",
+        )
+    } else {
+        tr(
+            "两种模式分别绑定快捷键，请与语音工具的设置保持一致。",
+            "Each mode has its own shortcut. Match both to your dictation app.",
+        )
+    }
+}
+
 impl Dashboard {
     pub(super) fn voice_cards(&self, draft: &VoiceDraft, cx: &Context<Self>) -> Div {
         let t = cx.theme();
         let remote = self.settings.remote();
-        let available = remote.supports_mic_toggle();
+        let can_tap = remote.supports_mic_toggle();
+        let can_hold = remote.supports_voice_hold();
         let mic_note = if draft.mic {
             tr(
                 "请在输入法或听写工具中选择与「连接与语音」页接收设备配对的录音端。",
@@ -104,13 +124,13 @@ impl Dashboard {
                     cx.notify();
                 }
             }));
-        let tip = if !remote.supports_voice_hold() {
+        let tip = if !can_hold {
             tr_format!(
                 "{} 无法可靠报告松手，语音键仅支持点按模式。",
                 "{} may miss button releases. Only tap mode is available.",
                 remote.display_name()
             )
-        } else if !available {
+        } else if !can_tap {
             tr_format!(
                 "{} 使用任一麦克风都只支持长按模式。",
                 "{} supports only hold mode with either mic.",
@@ -125,19 +145,17 @@ impl Dashboard {
             .into_iter()
             .map(|(tap, field)| {
                 let title = if tap { tr("点按模式", "Tap") } else { tr("长按模式", "Hold") };
-                let detail = if tap && !available {
+                let disabled = if tap { !can_tap } else { !can_hold };
+                let detail = if tap && disabled {
                     tr("此型号不支持点按开始或结束听写。", "This remote cannot start or stop dictation with a tap.")
                 } else if tap {
                     tr("按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", "Press Voice to start. Press it again or press another remote button to stop.")
+                } else if disabled {
+                    tr("可以预存长按快捷键，但此遥控器不会触发它。", "You can save a hold shortcut, but this remote won’t trigger it.")
                 } else if draft.mic {
                     tr("按住说话，松手结束。尾音排空后释放快捷键。", "Hold to speak and release to stop. The shortcut stays active until the last audio plays.")
                 } else {
                     tr("按住说话，松手结束。", "Hold to speak and release to stop.")
-                };
-                let disabled = if tap {
-                    !available
-                } else {
-                    !remote.supports_voice_hold()
                 };
                 let id = usize::from(tap);
                 let select = Radio::new(("voice-mode", id))
@@ -169,13 +187,16 @@ impl Dashboard {
                         d.child(caption(tr("此遥控器不可用", "Unavailable on this remote"), cx).font_weight(FontWeight::NORMAL))
                     }))
                     .child(caption(detail, cx).line_height(px(16.)));
-                if tap && !available {
+                if tap && disabled {
                     return card;
                 }
+                // The G10 keeps an editable hold shortcut even though it only triggers taps.
                 card.child(self.voice_picker(tap, Some(field), cx)).child(
                     caption(
                         if tap {
                             tr("选择一个按键，或两个不同按键的组合。", "Choose one key or two different keys.")
+                        } else if disabled {
+                            tr("无需修改此快捷键。", "You can leave this shortcut unchanged.")
                         } else {
                             tr("选择一个按键。", "Choose one key.")
                         },
@@ -191,17 +212,7 @@ impl Dashboard {
                     .text_size(px(BODY_SIZE))
                     .line_height(px(17.))
                     .text_color(t.muted_foreground)
-                    .child(if available {
-                        tr(
-                            "两种模式分别绑定快捷键，请与语音工具的设置保持一致。",
-                            "Each mode has its own shortcut. Match both to your dictation app.",
-                        )
-                    } else {
-                        tr(
-                            "请将长按快捷键设为与语音工具相同的按键。",
-                            "Match the hold shortcut to your dictation app.",
-                        )
-                    }),
+                    .child(shortcut_hint(remote)),
             )
             .child(
                 row()
@@ -217,6 +228,22 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn voice_instructions_only_require_supported_modes() {
+        for remote in remotes() {
+            let hint = shortcut_hint(remote);
+            if remote.is_g10() {
+                assert!(hint.contains(tr("点按", "tap")));
+                assert!(!hint.contains(tr("长按", "hold")));
+            } else if remote.supports_mic_toggle() {
+                assert!(hint.contains(tr("两种", "both")));
+            } else {
+                assert!(hint.contains(tr("长按", "hold")));
+                assert!(!hint.contains(tr("点按", "tap")));
+            }
+        }
+    }
 
     #[test]
     fn voice_edit_preserves_the_other_mode_even_for_legacy_settings() {

@@ -569,7 +569,7 @@ impl Dashboard {
                 .settings
                 .tags()
                 .filter(|t| item.tags.contains(&t.id))
-                .map(MacroTag::display_name)
+                .map(|tag| self.settings.tag_name(tag))
                 .collect::<Vec<_>>()
                 .join(" · ");
             let desc = if tags.is_empty() {

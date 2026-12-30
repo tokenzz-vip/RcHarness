@@ -1,6 +1,7 @@
 //! Dashboard banners have independent lifetimes, including repeated messages.
 use super::*;
 use gpui_kit::{assets::IconName as Symbol, component::Icon};
+use rcharness_core::settings::LoadError;
 use std::collections::VecDeque;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -34,13 +35,51 @@ impl Level {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Message {
+    Text(String),
+    Load(LoadError),
+}
+
 struct Notice {
-    message: String,
+    message: Message,
+    in_english: bool,
     level: Level,
     source: Option<NoticeSource>,
     expires: Option<Instant>,
     expanded: bool,
     copied: bool,
+}
+
+impl Notice {
+    fn text(&self, details: bool) -> String {
+        let original = match &self.message {
+            Message::Load(LoadError::Validation(text)) if self.in_english != english() => text,
+            Message::Load(error) => return error.message(english()),
+            Message::Text(text) if self.in_english == english() => return text.clone(),
+            Message::Text(text) => text,
+        };
+        // Opaque errors can contain user text, paths or native diagnostics.
+        // Keep the original intact for expansion and copying.
+        if details {
+            return original.clone();
+        }
+        match self.source {
+            Some(NoticeSource::Import) => tr("无法导入配置", "Could not import settings"),
+            Some(NoticeSource::Restore) => tr("无法恢复备份", "Could not restore the backup"),
+            Some(NoticeSource::Export) => tr("无法导出配置", "Could not export settings"),
+            Some(NoticeSource::MappingSave) => {
+                tr("无法保存按键映射", "Could not save button mappings")
+            }
+            Some(NoticeSource::Receiver) => tr("请检查接收设备", "Check the receiver"),
+            Some(NoticeSource::Voice) => tr("请检查语音连接", "Check the voice connection"),
+            None => tr(
+                "展开详情可查看原始提示",
+                "Show more to read the original message.",
+            ),
+        }
+        .to_owned()
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -82,14 +121,27 @@ impl Notices {
             .is_some_and(|item| matches!(item.level, Level::Warning | Level::Error))
     }
     fn post(&mut self, level: Level, message: String, now: Instant) {
-        self.insert(level, message, None, now);
+        self.insert(level, Message::Text(message), None, now);
+    }
+    pub(super) fn load_failed(&mut self, source: NoticeSource, error: LoadError) {
+        self.insert(
+            Level::Error,
+            Message::Load(error),
+            Some(source),
+            Instant::now(),
+        );
     }
     pub(super) fn fault(&mut self, source: NoticeSource, message: impl Into<String>) {
         let level = match source {
             NoticeSource::Receiver | NoticeSource::Voice => Level::Warning,
             _ => Level::Error,
         };
-        self.insert(level, message.into(), Some(source), Instant::now());
+        self.insert(
+            level,
+            Message::Text(message.into()),
+            Some(source),
+            Instant::now(),
+        );
     }
     pub(super) fn resolve(&mut self, source: NoticeSource) {
         self.0.retain(|item| item.source != Some(source));
@@ -97,7 +149,7 @@ impl Notices {
     fn insert(
         &mut self,
         level: Level,
-        message: String,
+        message: Message,
         source: Option<NoticeSource>,
         now: Instant,
     ) {
@@ -115,12 +167,21 @@ impl Notices {
         }
         self.0.push_front(Notice {
             message,
+            in_english: english(),
             level,
             source,
             expires,
             expanded: false,
             copied: false,
         });
+    }
+
+    pub(super) fn language_changed(&mut self) {
+        self.0.retain(|item| item.expires.is_none());
+        for item in &mut self.0 {
+            item.copied = false;
+            item.expanded = false;
+        }
     }
 
     pub(super) fn success(&mut self, message: impl Into<String>) {
@@ -196,7 +257,7 @@ impl Dashboard {
             .line_height(px(18.))
             .when(current.expanded, |d| d.h(px(180.)).overflow_y_scroll())
             .when(!current.expanded, |d| d.max_h(px(54.)).overflow_hidden())
-            .child(current.message.clone());
+            .child(current.text(current.expanded));
         let controls = row()
             .gap(px(12.))
             .child(
@@ -226,7 +287,7 @@ impl Dashboard {
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(item) = this.notices.0.front_mut() {
-                            cx.write_to_clipboard(ClipboardItem::new_string(item.message.clone()));
+                            cx.write_to_clipboard(ClipboardItem::new_string(item.text(true)));
                             item.copied = true;
                             cx.notify();
                         }
@@ -286,6 +347,46 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn language_change_keeps_failures_and_original_diagnostics_for_recovery() {
+        let mut queue = Notices::default();
+        let original = "无法保存 · D:\\用户\\settings.json";
+        queue.fault(NoticeSource::Export, original);
+        queue.load_failed(NoticeSource::Restore, LoadError::InvalidJson("EOF".into()));
+        // Simulate notices from the other language without changing the
+        // process-wide language used by concurrent tests.
+        for notice in &mut queue.0 {
+            notice.in_english = !english();
+            notice.copied = true;
+            notice.expanded = true;
+        }
+        queue.info("old notification");
+        queue.success("old confirmation");
+        queue.language_changed();
+
+        assert_eq!(queue.0.len(), 2);
+        let restored = &queue.0[0];
+        assert!(restored.source == Some(NoticeSource::Restore));
+        assert!(!restored.copied && !restored.expanded);
+        assert_eq!(
+            restored.text(false),
+            tr(
+                "无法读取 Windows 配置：EOF",
+                "Could not read Windows configuration · EOF"
+            )
+        );
+        assert_eq!(restored.text(true), restored.text(false));
+        queue.resolve(NoticeSource::Restore);
+        let export = &queue.0[0];
+        assert_eq!(
+            export.text(false),
+            tr("无法导出配置", "Could not export settings")
+        );
+        assert_eq!(export.text(true), original);
+        assert!(export.source.and_then(NoticeSource::recovery).is_some());
+    }
+
     #[test]
     fn a_successful_retry_clears_only_the_matching_failure() {
         let mut queue = Notices::default();
@@ -293,10 +394,10 @@ mod tests {
         queue.fault(NoticeSource::MappingSave, "文件被占用");
         queue.fault(NoticeSource::MappingSave, "无法保存");
         assert_eq!(queue.0.len(), 2);
-        assert_eq!(queue.0[0].message, "无法保存");
+        assert_eq!(queue.0[0].text(false), "无法保存");
         queue.resolve(NoticeSource::MappingSave);
         assert_eq!(queue.0.len(), 1);
-        assert_eq!(queue.0[0].message, "文件被占用");
+        assert_eq!(queue.0[0].text(false), "文件被占用");
     }
     #[test]
     fn duplicate_notice_renews_only_its_own_deadline_and_failures_stay_available() {
@@ -315,9 +416,9 @@ mod tests {
         assert_eq!(notices.0.len(), 3);
         assert!(!notices.expire(now + Duration::from_secs(3)));
         assert!(notices.expire(now + Duration::from_secs(4)));
-        assert_eq!(notices.0[0].message, "提示");
+        assert_eq!(notices.0[0].text(false), "提示");
         notices.next();
-        assert_eq!(notices.0[0].message, "保存失败");
+        assert_eq!(notices.0[0].text(false), "保存失败");
         notices.post(Level::Warning, "需要检查".into(), now);
         assert!(notices.expire(now + Duration::from_secs(5)));
         assert!(!notices.expire(now + Duration::from_secs(100)));

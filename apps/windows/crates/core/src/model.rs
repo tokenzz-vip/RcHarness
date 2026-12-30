@@ -88,7 +88,7 @@ impl Remote {
     pub fn key_name<'a>(&self, key: &'a str) -> &'a str {
         match key {
             "buttonB" if self.is_g10() => tr("返回 / 主页", "Back / Home"),
-            "menu" if self.is_g10() => tr("菜单 / 背光", "Menu / Light"),
+            "menu" if self.is_g10() => tr("菜单 / 背光", "Menu / Backlight"),
             _ => self.input_label(key),
         }
     }
@@ -96,14 +96,14 @@ impl Remote {
     pub fn gesture_titles(&self, key: &str) -> [&'static str; 3] {
         match self.physical_input(key) {
             "buttonB" if self.is_g10() => [
-                tr("短按（返回）", "Tap Back"),
+                tr("短按（返回）", "Tap (Back)"),
                 tr("双击", "Double"),
-                tr("长按（主页）", "Hold Home"),
+                tr("长按（主页）", "Hold (Home)"),
             ],
             "menu" if self.is_g10() => [
-                tr("短按（菜单）", "Tap Menu"),
+                tr("短按（菜单）", "Tap (Menu)"),
                 tr("双击", "Double"),
-                tr("长按（背光）", "Hold LED"),
+                tr("长按（背光）", "Hold (Light)"),
             ],
             _ => gesture_titles(),
         }

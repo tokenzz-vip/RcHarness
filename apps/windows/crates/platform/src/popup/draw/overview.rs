@@ -1,6 +1,7 @@
 //! Read-only mapping canvas. The settings page supplies its column order and
 //! connector heights so the popup uses exactly the same remote geometry.
 use super::*;
+use rcharness_core::language::english;
 use rcharness_core::model::PAD_KEYS;
 use windows::Win32::Foundation::POINT;
 
@@ -105,7 +106,24 @@ impl Canvas {
         } else {
             &[0, 1, 2]
         };
-        let split = |i| x + (right - x) * i / slots.len() as i32;
+        // Match the dashboard when a long direction action can use space
+        // from an unassigned Hold. Measure in the actual scaled GDI font.
+        let width = (right - x).max(0);
+        let direction = PAD_KEYS[..4].contains(&key);
+        let extra = if direction && english() && slots.len() == 3 && row[3] == "—" {
+            let needed = self.text_width(&row[2], fonts.direction) + pad + 1;
+            (needed - width / 3).clamp(0, width / 6)
+        } else {
+            0
+        };
+        let split = |i| {
+            x + width * i / slots.len() as i32
+                + match i {
+                    1 => -extra / 2,
+                    2 => (extra + 1) / 2,
+                    _ => 0,
+                }
+        };
         for (i, &slot) in slots.iter().enumerate() {
             let i = i as i32;
             if i != 0 {
@@ -124,7 +142,7 @@ impl Canvas {
             let action = &row[slot + 1];
             let (font, ink) = if action == "—" {
                 (self.normal, c.muted)
-            } else if PAD_KEYS[..4].contains(&key) {
+            } else if direction {
                 (fonts.direction, c.text)
             } else {
                 (self.bold, c.text)
