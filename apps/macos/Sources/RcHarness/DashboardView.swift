@@ -181,7 +181,7 @@ struct RemoteDashboardView: View {
                     .scaledToFit()
                     .frame(width: 64, height: 64)
                     .accessibilityHidden(true)
-                Text("RcHarness")
+                Text(AppInfo.displayName)
                     .font(.system(size: 15, weight: .semibold))
             }
             .frame(maxWidth: .infinity)

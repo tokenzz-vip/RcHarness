@@ -2,7 +2,7 @@
 
 在仓库根目录执行 `cd apps/macos` 后运行本文的本地命令。下文的 `scripts/`、`Drivers/` 和 `.build/` 都位于这个目录内。
 
-RcHarness 使用 SwiftPM 固定的 Sparkle 2.10.1，沿用标准原生更新窗口，支持检查、显示更新、下载、签名校验和重启安装。首次下载和 Sparkle 应用内更新都使用 DMG。截图模式不启动更新器，测试使用注入驱动，不联网、不替换真实应用。
+逍遥控使用 SwiftPM 固定的 Sparkle 2.10.1，沿用标准原生更新窗口，支持检查、显示更新、下载、签名校验和重启安装。首次下载和 Sparkle 应用内更新都使用 DMG。截图模式不启动更新器，测试使用注入驱动，不联网、不替换真实应用。
 
 更新配置、启动和检查失败的原因写入统一日志，不写入设置页版本信息区，也不追加主面板错误浮层；版本区始终保留上次检查时间。其他功能的操作通知保持不变。
 
@@ -56,7 +56,7 @@ gh secret set SPARKLE_PRIVATE_KEY --repo tokenzz-vip/RcHarness < "$keyfile"
 
 独立发布 Windows 版本时，使用单独的标签前缀并确保该 Release 不占用 GitHub 的 Latest 入口。已安装的 Mac 客户端通过这个入口获取两个架构的更新源。
 
-发布包保留原有名称 `RcHarness-v版本号-macos-arm64.dmg` 和 `RcHarness-v版本号-macos-x86_64.dmg`，并额外提供固定名称 `RcHarness-macos-arm64.dmg` 和 `RcHarness-macos-x86_64.dmg`。固定名称文件从对应架构完成签名、公证及 staple 的最终 DMG 直接复制，内容与带版本号文件完全一致，四个文件均包含在 SHA256SUMS 中，并在同一 Release 发布。首次下载可使用固定的 [Apple Silicon 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-arm64.dmg) 和 [Intel 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-x86_64.dmg)，始终指向最新正式版；appcast 中的 DMG 下载地址仍包含具体版本标签，确保更新源与安装包属于同一版本。最低系统保持 macOS 14。DMG 内的应用都叫 `RcHarness.app`，主程序、HAL 驱动及所有 Sparkle 辅助进程均只含该包的目标架构。DMG 同时包含“应用程序”快捷方式，供首次安装使用。
+发布包保留原有名称 `RcHarness-v版本号-macos-arm64.dmg` 和 `RcHarness-v版本号-macos-x86_64.dmg`，并额外提供固定名称 `RcHarness-macos-arm64.dmg` 和 `RcHarness-macos-x86_64.dmg`。固定名称文件从对应架构完成签名、公证及 staple 的最终 DMG 直接复制，内容与带版本号文件完全一致，四个文件均包含在 SHA256SUMS 中，并在同一 Release 发布。首次下载可使用固定的 [Apple Silicon 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-arm64.dmg) 和 [Intel 下载链接](https://github.com/tokenzz-vip/RcHarness/releases/latest/download/RcHarness-macos-x86_64.dmg)，始终指向最新正式版；appcast 中的 DMG 下载地址仍包含具体版本标签，确保更新源与安装包属于同一版本。最低系统保持 macOS 14。DMG 内的应用包文件名均为 `RcHarness.app`，主程序、HAL 驱动及所有 Sparkle 辅助进程均只含该包的目标架构。DMG 同时包含“应用程序”快捷方式，供首次安装使用。
 
 旧版 Universal 应用仍读取 `appcast.xml`，本次拆分后不再发布该公共源。用户需手动下载一次对应架构的包覆盖旧应用，配置保持原位置；后续更新使用各自独立更新源。Apple Silicon 用户应下载 arm64 包；在 Rosetta 下使用 x86_64 包会继续收到 Intel 更新。
 

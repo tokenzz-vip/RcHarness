@@ -146,18 +146,26 @@ impl Dashboard {
         cx.notify();
     }
 
-    fn subtitle(&self, step: GuideStep) -> &'static str {
+    fn subtitle(&self, step: GuideStep) -> SharedString {
         match step {
-            Welcome => "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。",
-            Access => "逐项检查后返回 RcHarness，状态会自动刷新。权限由 Windows 管理。",
-            Remote => "选择手中的型号，在 Windows 蓝牙设置中完成配对，再按一下方向键。",
-            Audio if self.readiness().needs_audio => {
-                "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。"
+            Welcome => {
+                "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。".into()
             }
-            Audio => "在输入法或听写工具中选择收音设备。",
-            Shortcut => "让 RcHarness 发送的快捷键，与目标输入法或听写工具的语音快捷键保持一致。",
-            Trial => "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。",
-            Finish => "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。",
+            Access => {
+                format!("逐项检查后返回{DISPLAY_NAME}，状态会自动刷新。权限由 Windows 管理。")
+                    .into()
+            }
+            Remote => "选择手中的型号，在 Windows 蓝牙设置中完成配对，再按一下方向键。".into(),
+            Audio if self.readiness().needs_audio => {
+                "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。".into()
+            }
+            Audio => "在输入法或听写工具中选择收音设备。".into(),
+            Shortcut => {
+                format!("让{DISPLAY_NAME}发送的快捷键与目标输入法或听写工具的语音快捷键保持一致。")
+                    .into()
+            }
+            Trial => "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。".into(),
+            Finish => "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。".into(),
         }
     }
 
@@ -349,7 +357,7 @@ impl Dashboard {
                 .child(card(Symbol::List, "开始前准备", cx)
                     .child(self.choose_remote(cx))
                     .child("准备好支持的蓝牙遥控器和一个语音输入工具。使用遥控器麦克风时，Windows 需要已有的回环设备。")
-                    .child(secondary("RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。", cx))),
+                    .child(secondary(format!("{DISPLAY_NAME}负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。"), cx))),
             Access => group.child(
                 row()
                     .child(div().id("microphone-label")
@@ -373,7 +381,7 @@ impl Dashboard {
                 .child(form_caption(self.permission_hint(), cx)))
                 .child(row().child(self.form_button("refresh-permissions", "刷新权限状态")
                     .on_click(cx.listener(|this,_,_,cx| { this.refresh_outputs(cx); this.restart(cx); }))))
-                .child(row().child(Symbol::Info.icon(cx)).child(secondary("如果仍收不到按键，请退出并重新打开 RcHarness，向导会保留进度。", cx))),
+                .child(row().child(Symbol::Info.icon(cx)).child(secondary(format!("如果仍收不到按键，请退出并重新打开{DISPLAY_NAME}，向导会保留进度。"), cx))),
             Remote => group.child(self.check_remote(g, cx)),
             Audio if live.needs_audio => group.child(self.microphone_panel(cx))
                 .child(card(Symbol::Wave, "选择接收设备", cx)
@@ -430,8 +438,8 @@ impl Dashboard {
                 .child(status("语音试用已确认", g.passed() && g.confirmed, "待完成", cx)))
                 .child(card(Symbol::Keyboard, "接下来可以做什么", cx)
                     .child("在“按键”中查看默认映射，在“应用绑定”中为各个应用选择按键方案。长按确认键可以唤出常用语。")
-                    .child(secondary(if self.runtime.tray.is_some() { "关闭窗口后，RcHarness 仍在系统托盘运行。需要再次检查时，可从“设置”重新运行向导。" }
-                        else { "需要再次检查时，可从“设置”重新运行向导。" }, cx))),
+                    .child(secondary(if self.runtime.tray.is_some() { format!("关闭窗口后，{DISPLAY_NAME}仍在系统托盘运行。需要再次检查时，可从“设置”重新运行向导。") }
+                        else { "需要再次检查时，可从“设置”重新运行向导。".to_owned() }, cx))),
         }
     }
 
@@ -700,8 +708,10 @@ fn status(title: impl Into<SharedString>, ready: bool, pending: &'static str, cx
         .child(badge(if ready { "已就绪" } else { pending }, ready, cx))
 }
 
-fn secondary(text: &'static str, cx: &App) -> Div {
-    div().text_color(cx.theme().muted_foreground).child(text)
+fn secondary(text: impl Into<SharedString>, cx: &App) -> Div {
+    div()
+        .text_color(cx.theme().muted_foreground)
+        .child(text.into())
 }
 
 fn emphasis(text: &'static str, cx: &App) -> Div {

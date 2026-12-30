@@ -335,7 +335,7 @@ impl Dashboard {
                             .text_size(px(15.))
                             .line_height(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("RcHarness"),
+                            .child(DISPLAY_NAME),
                     ),
             )
             .child(

@@ -32,7 +32,7 @@ codesign --verify --deep --strict .build/RcHarness.app
 codesign --verify --deep --strict .build/RcHarness.app/Contents/PlugIns/RcHarnessMicrophone.driver
 ```
 
-从菜单栏退出正在运行的 RcHarness，再执行 `open .build/RcHarness.app`。应用只允许一个实例运行，旧实例仍在时会直接显示旧窗口。要替换「应用程序」里的版本，请按[本机编译与安装](../apps/macos/AGENTS.md#本机编译与安装)操作。
+从菜单栏退出正在运行的逍遥控，再执行 `open .build/RcHarness.app`。应用只允许一个实例运行，旧实例仍在时会直接显示旧窗口。要替换「应用程序」里的版本，请按[本机编译与安装](../apps/macos/AGENTS.md#本机编译与安装)操作。
 
 ### 分别构建 Apple Silicon 和 Intel 版本
 
@@ -80,7 +80,7 @@ apps/macos/scripts/capture_hang.sh
 在 `apps/macos` 下按场景选择命令。
 
 - `scripts/test_audio_output.sh --latency` 测量健康查询、调度、清空缓冲、停止播放和设备枚举的耗时。需要录音权限和已安装的回环设备。
-- `scripts/capture_audio_latency.sh 30` 用 Instruments 记录 30 秒的操作区间和等待线程。默认采集「应用程序」中的 RcHarness。测试开发版时，将主进程 PID 作为第二个参数传入。等 `xctrace` 提示开始录制后再复现问题。
+- `scripts/capture_audio_latency.sh 30` 用 Instruments 记录 30 秒的操作区间和等待线程。默认采集「应用程序」中的逍遥控。测试开发版时，将主进程 PID 作为第二个参数传入。等 `xctrace` 提示开始录制后再复现问题。
 
 测量结果与异常场景见[音频主线程时延记录](audio-main-thread-latency.md)。
 

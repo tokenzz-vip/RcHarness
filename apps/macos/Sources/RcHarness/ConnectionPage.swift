@@ -236,7 +236,7 @@ struct ConnectionPage: View {
                 }
                 Button("系统默认输入") { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
             }.controlSize(.small)
-            .confirmationDialog("卸载 RcHarness 麦克风组件？", isPresented: $uninstallMicrophoneVisible, titleVisibility: .visible) {
+            .confirmationDialog("卸载虚拟麦克风组件？", isPresented: $uninstallMicrophoneVisible, titleVisibility: .visible) {
                 Button("卸载", role: .destructive) { model.uninstallMicrophone() }
                 Button("取消", role: .cancel) {}
             } message: {

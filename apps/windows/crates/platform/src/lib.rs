@@ -18,6 +18,9 @@ pub use native::{activate, foreground, open_app, running, set_startup, single_in
 #[cfg(windows)]
 pub use tray::Tray;
 
+/// Visible title shared by the dashboard, tray and second-launch window lookup.
+pub const DISPLAY_NAME: &str = "逍遥控";
+
 #[derive(Clone, Copy, Debug)]
 pub enum TrayAction {
     Show,

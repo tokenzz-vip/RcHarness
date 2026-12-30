@@ -44,7 +44,7 @@ if isUtilityProcess {
         )
         exit(0)
     } catch {
-        FileHandle.standardError.write(Data("RcHarness 无法取得应用实例锁：\(error.localizedDescription)\n".utf8))
+        FileHandle.standardError.write(Data("\(AppInfo.displayName)无法取得应用实例锁：\(error.localizedDescription)\n".utf8))
         exit(1)
     }
 }

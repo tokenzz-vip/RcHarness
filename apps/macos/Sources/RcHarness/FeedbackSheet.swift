@@ -26,7 +26,7 @@ struct FeedbackSheet: View {
 
     private var environmentSummary: String {
         let os = ProcessInfo.processInfo.operatingSystemVersion
-        return "RcHarness \(AppInfo.version) (\(AppInfo.build)) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · CPU \(Self.cpuArchitecture) · \(model.remoteProfile.model)"
+        return "\(AppInfo.fullName) \(AppInfo.version) (\(AppInfo.build)) · macOS \(os.majorVersion).\(os.minorVersion).\(os.patchVersion) · CPU \(Self.cpuArchitecture) · \(model.remoteProfile.model)"
     }
 
     private static let cpuArchitecture: String = {

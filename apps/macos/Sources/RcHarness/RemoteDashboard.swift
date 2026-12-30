@@ -1320,7 +1320,7 @@ final class RemoteDashboardModel: ObservableObject {
     func setLoginEnabled(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            if SMAppService.mainApp.status == .requiresApproval { postNotice("请在系统设置 → 通用 → 登录项中允许 RcHarness。", level: .warning, recoveryAction: .loginItems) }
+            if SMAppService.mainApp.status == .requiresApproval { postNotice("请在系统设置 → 通用 → 登录项中允许「\(AppInfo.displayName)」。", level: .warning, recoveryAction: .loginItems) }
         } catch {
             postNotice("无法更改登录项：" + error.localizedDescription, level: .error, recoveryAction: .loginItems)
         }
@@ -1387,7 +1387,7 @@ final class RemoteDashboardModel: ObservableObject {
     }
     var diagnosticsText: String {
         [
-            "RcHarness \(AppInfo.version) (\(AppInfo.build))",
+            "\(AppInfo.fullName) \(AppInfo.version) (\(AppInfo.build))",
             "RemoteModel=\(remoteProfile.model)",
             "Bluetooth=\(bluetoothGranted)",
             "InputMonitoring=\(inputGranted)",

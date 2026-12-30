@@ -63,7 +63,7 @@ final class HarnessSwitcherController {
             onError("该应用已退出或停用，请重新打开应用列表。")
         case .failed:
             Log.app.error("Harness activation failed pid=\(item.id) accessibility_granted=\(AXIsProcessTrusted())")
-            onError(AXIsProcessTrusted() ? "无法切换到「\(item.name)」，请重试。" : "无法切换到「\(item.name)」，请在系统设置中开启 RcHarness 的辅助功能权限后重试。")
+            onError(AXIsProcessTrusted() ? "无法切换到「\(item.name)」，请重试。" : "无法切换到「\(item.name)」，请在系统设置中开启「\(AppInfo.displayName)」的辅助功能权限后重试。")
         }
     }
 

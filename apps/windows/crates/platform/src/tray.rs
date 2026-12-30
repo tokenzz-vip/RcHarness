@@ -1,6 +1,6 @@
 //! The GPUI thread already pumps Win32 messages. Keep menu callbacks tiny and
 //! defer changes to the dashboard until after the native popup has returned.
-use super::TrayAction;
+use super::{DISPLAY_NAME, TrayAction};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -15,7 +15,7 @@ use windows::{
         },
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{Owned, PCWSTR, w},
+    core::{HSTRING, Owned, PCWSTR, w},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -46,7 +46,7 @@ impl Status {
         } else {
             "原生模式"
         };
-        format!("RcHarness · {connection}{voice} · {mode}")
+        format!("{DISPLAY_NAME} · {connection}{voice} · {mode}")
     }
 }
 
@@ -117,12 +117,12 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         STATE.with_borrow(|state| {
-            let title = format!("RcHarness · {}\0", state.model)
-                .encode_utf16()
-                .collect::<Vec<_>>();
+            let title = HSTRING::from(format!("{DISPLAY_NAME} · {}", state.model));
+            let open = HSTRING::from(format!("打开{DISPLAY_NAME}"));
+            let quit = HSTRING::from(format!("退出{DISPLAY_NAME}"));
             let items = [
                 (0, PCWSTR(title.as_ptr()), MF_GRAYED),
-                (1, w!("打开 RcHarness"), MF_STRING),
+                (1, PCWSTR(open.as_ptr()), MF_STRING),
                 (6, w!("设置向导"), MF_STRING),
                 (0, PCWSTR::null(), MF_SEPARATOR),
                 (
@@ -145,7 +145,7 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
                 (8, w!("GitHub"), MF_STRING),
                 (9, w!("官网"), MF_STRING),
                 (0, PCWSTR::null(), MF_SEPARATOR),
-                (4, w!("退出 RcHarness"), MF_STRING),
+                (4, PCWSTR(quit.as_ptr()), MF_STRING),
             ];
             for (id, label, mut flags) in items {
                 if (state.guide && matches!(id, 2 | 3 | 5 | 7))
@@ -270,7 +270,7 @@ impl Tray {
                 },
                 ..Default::default()
             };
-            for (dst, src) in info.szTip.iter_mut().zip("RcHarness".encode_utf16()) {
+            for (dst, src) in info.szTip.iter_mut().zip(DISPLAY_NAME.encode_utf16()) {
                 *dst = src;
             }
             if !Shell_NotifyIconW(NIM_ADD, &info).as_bool() {
@@ -359,20 +359,20 @@ mod tests {
     #[test]
     fn tooltip_tracks_connection_voice_and_mode_independently() {
         let mut status = Status::default();
-        assert_eq!(status.description(), "RcHarness · 遥控器未连接 · 原生模式");
+        assert_eq!(status.description(), "逍遥控 · 遥控器未连接 · 原生模式");
         status.mapping = true;
         status.connected = true;
-        assert_eq!(status.description(), "RcHarness · 遥控器已连接 · 映射模式");
+        assert_eq!(status.description(), "逍遥控 · 遥控器已连接 · 映射模式");
         status.voice_ready = true;
         assert_eq!(
             status.description(),
-            "RcHarness · 遥控器已连接 · 语音已就绪 · 映射模式"
+            "逍遥控 · 遥控器已连接 · 语音已就绪 · 映射模式"
         );
         status.mouse = true;
         status.connected = false;
         assert_eq!(
             status.description(),
-            "RcHarness · 遥控器未连接 · 语音已就绪 · 鼠标模式"
+            "逍遥控 · 遥控器未连接 · 语音已就绪 · 鼠标模式"
         );
     }
 

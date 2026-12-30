@@ -146,7 +146,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         hid.setVoiceMode(dashboardModel.voiceMode)
         hid.setVoiceTapAllowed(dashboardModel.voiceTapAvailable)
         configureInput()
-        statusMenu.item(withTag: 101)?.title = "RcHarness · \(dashboardModel.remoteProfile.model)"
+        statusMenu.item(withTag: 101)?.title = "\(AppInfo.displayName) · \(dashboardModel.remoteProfile.model)"
         mapping = dashboardModel.effectiveMapping
         dashboardModel.onRemoteProfileChange = { [weak self] profile in
             self?.switchRemote(to: profile)
@@ -353,7 +353,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self.voice.enabled = self.mode == .mapping
             self.configureInput()
             self.hid.setOperationMode(self.mode)
-            self.statusMenu.item(withTag: 101)?.title = "RcHarness · \(profile.model)"
+            self.statusMenu.item(withTag: 101)?.title = "\(AppInfo.displayName) · \(profile.model)"
             if self.renderDefaultsSuite == nil {
                 self.hid.start()
                 if profile.supportsBLEVoice { self.voice.start() }
@@ -547,12 +547,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem.button?.image = regularStatusIcon
         statusItem.button?.title = ""
-        statusItem.button?.setAccessibilityLabel("RcHarness")
+        statusItem.button?.setAccessibilityLabel(AppInfo.displayName)
         updateStatusItem()
         statusMenu = NSMenu()
-        statusMenu.addItem(NSMenuItem(title: "RcHarness · \(RemoteProfiles.xiaomiRC003.model)", action: nil, keyEquivalent: ""))
+        statusMenu.addItem(NSMenuItem(title: "\(AppInfo.displayName) · \(RemoteProfiles.xiaomiRC003.model)", action: nil, keyEquivalent: ""))
         statusMenu.items.last?.tag = 101
-        let openItem = NSMenuItem(title: "打开 RcHarness", action: #selector(showWindow), keyEquivalent: "o")
+        let openItem = NSMenuItem(title: "打开\(AppInfo.displayName)", action: #selector(showWindow), keyEquivalent: "o")
         openItem.target = self
         statusMenu.addItem(openItem)
         let setupItem = NSMenuItem(title: "设置向导", action: #selector(showSetup), keyEquivalent: "")
@@ -586,7 +586,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         stopDiagnostics.tag = 103
         stopDiagnostics.isHidden = true
         statusMenu.addItem(stopDiagnostics)
-        let quitItem = NSMenuItem(title: "退出 RcHarness", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: "退出\(AppInfo.displayName)", action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         statusMenu.addItem(quitItem)
     }
@@ -1186,7 +1186,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             do {
                 try await RemoteMicrophoneInstallation.uninstall()
                 dashboardModel.refreshDevices()
-                showAlert(title: "已卸载", message: "RcHarness 麦克风组件已移除。语音应用中如仍选择该设备，请改为其他麦克风。")
+                showAlert(title: "已卸载", message: "虚拟麦克风组件已移除。语音应用中如仍选择该设备，请改为其他麦克风。")
             } catch is CancellationError {
                 return
             } catch {
@@ -1702,7 +1702,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             let voice = self.voice.isReady ? " · 语音已就绪" : ""
             let mode = self.dashboardModel?.mouseModeEnabled == true ? "鼠标模式"
                 : (self.mode == .mapping ? "映射模式" : "原生模式")
-            let description = "RcHarness · \(connection)\(voice) · \(mode)"
+            let description = "\(AppInfo.displayName) · \(connection)\(voice) · \(mode)"
             self.statusItem.button?.toolTip = description
             self.statusItem.button?.setAccessibilityHelp(description)
         }
@@ -1722,7 +1722,7 @@ final class DashboardWindowController: NSWindowController, NSWindowDelegate {
             backing: .buffered,
             defer: false
         )
-        window.title = "RcHarness"
+        window.title = AppInfo.displayName
         window.titleVisibility = .hidden
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none

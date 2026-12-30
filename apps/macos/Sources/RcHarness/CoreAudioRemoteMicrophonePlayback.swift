@@ -127,7 +127,7 @@ final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback {
         var deviceID = device.id
         let result = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard result == noErr else { throw RemoteMicrophoneOutput.outputError("无法打开 RcHarness 麦克风（\(result)）") }
+        guard result == noErr else { throw RemoteMicrophoneOutput.outputError("无法打开所选的回环音频设备（\(result)）") }
         selectedDevice = device.id
         usesOwnDriver = outputUID == RemoteMicrophoneOutput.deviceUID
     }

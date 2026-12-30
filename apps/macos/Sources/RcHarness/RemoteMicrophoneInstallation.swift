@@ -51,7 +51,7 @@ enum RemoteMicrophoneInstallation {
     static func install() async throws {
         guard let driver = Bundle.main.builtInPlugInsURL?.appendingPathComponent("RcHarnessMicrophone.driver"),
               FileManager.default.fileExists(atPath: driver.path) else {
-            throw failure("当前应用缺少麦克风组件，请重新安装 RcHarness。")
+            throw failure("当前应用缺少麦克风组件，请重新安装「\(AppInfo.displayName)」。")
         }
         // Pin the staged copy to the exact signed code selected before authorization.
         let hash = try codeHash(at: driver)
@@ -159,7 +159,7 @@ enum RemoteMicrophoneInstallation {
     }
 
     private static func signatureFailure(_ status: OSStatus) -> NSError {
-        failure("麦克风组件签名校验失败，请重新安装 RcHarness。" + " (\(status))")
+        failure("麦克风组件签名校验失败，请重新安装「\(AppInfo.displayName)」。" + " (\(status))")
     }
 
     private static func failure(_ message: String) -> NSError {

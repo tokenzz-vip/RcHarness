@@ -17,7 +17,7 @@ use library::Library;
 use notice::NoticeSource;
 use rcharness_core::model::Action;
 use rcharness_core::model::*;
-use rcharness_platform as platform;
+use rcharness_platform::{self as platform, DISPLAY_NAME};
 use runtime::Runtime;
 use std::{
     path::PathBuf,
@@ -48,6 +48,10 @@ const PAGE_PADDING: f32 = 20.;
 const PANEL_INSET: f32 = 16.;
 const BODY_SIZE: f32 = 13.;
 const CAPTION_SIZE: f32 = 12.;
+
+fn product_name() -> String {
+    format!("{DISPLAY_NAME} · RcHarness")
+}
 
 // GPUI sets its own font size inside Button and PopupMenu. Style the visible
 // label directly so that changing control metrics doesn't change typography.

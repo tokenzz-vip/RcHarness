@@ -57,7 +57,7 @@ final class SiriSystemStore: SiriLiveConfiguration.Store {
         case .diagnostic:
             prompt = "遥控器麦克风需开启蓝牙实时诊断。连接时会短暂关闭本机蓝牙诊断的额外验证。退出后停止收音，诊断仍在后台运行。可在「连接与语音」停用。"
         case .clearConflict:
-            prompt = "允许 RcHarness 按检测到的冲突关闭全机蓝牙诊断文件跟踪或恢复额外鉴权。不会启用麦克风。"
+            prompt = "允许逍遥控（RcHarness）按检测到的冲突关闭全机蓝牙诊断文件跟踪或恢复额外鉴权。不会启用麦克风。"
         }
         let policy = SiriLiveConfiguration.policy(owner: journal.owner, requirement: requirement)
         guard try definition(journal.right) == nil else { throw Issue.conflictingPolicy }

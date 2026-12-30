@@ -202,7 +202,7 @@ impl Dashboard {
                             .text_size(px(20.))
                             .line_height(px(24.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child("RcHarness"),
+                            .child(product_name()),
                     )
                     .child(description)
                     .child(project_links),

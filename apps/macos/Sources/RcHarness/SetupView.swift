@@ -188,10 +188,10 @@ struct SetupView: View {
         case .welcome: setup.includesVoiceSteps
             ? "用几步连接遥控器，配置按键和语音输入。你可以随时暂停，之后从设置中继续。"
             : "连接遥控器并检查按键。你可以随时暂停，之后从设置中继续。"
-        case .permissions: "逐项授权后返回 RcHarness，状态会自动刷新。权限由 macOS 管理。"
+        case .permissions: "逐项授权后返回「\(AppInfo.displayName)」，状态会自动刷新。权限由 macOS 管理。"
         case .remote: "选择手中的型号，在 macOS 蓝牙设置中完成配对，再按一下方向键。"
         case .audio: model.useRemoteMicrophone ? "把遥控器音频送到接收设备，再让语音应用使用同一个麦克风。" : "在输入法或听写工具中选择收音设备。"
-        case .voice: siriRemote ? "选择 Siri 键的用途。两种用途都需要按住侧键说话。" : "让 RcHarness 发送的快捷键，与目标输入法或听写工具的语音快捷键保持一致。"
+        case .voice: siriRemote ? "选择 Siri 键的用途。两种用途都需要按住侧键说话。" : "请在「\(AppInfo.displayName)」和输入法或听写工具中设置相同的语音快捷键。"
         case .test: usesSiri ? "按住 Siri 键，向遥控器说一句话，确认 Siri 能听到你。" : "打开目标应用的文本输入框，用遥控器说一句话。结束后返回这里确认结果。"
         case .complete: setup.includesVoiceSteps
             ? "连接和语音试用已确认。接下来可以使用默认按键，或为常用应用调整方案。"
@@ -209,7 +209,7 @@ struct SetupView: View {
             }
             PermissionsPanel(model: model)
             Button("刷新权限状态") { model.refreshPermissions() }
-            note("如果输入监控授权后仍收不到按键，请退出并重新打开 RcHarness，向导会保留进度。")
+            note("如果输入监控授权后仍收不到按键，请退出并重新打开「\(AppInfo.displayName)」，向导会保留进度。")
         case .remote: remote
         case .audio:
             if model.useRemoteMicrophone {
@@ -251,7 +251,7 @@ struct SetupView: View {
                 if setup.includesVoiceSteps {
                     Text(model.remoteProfile.supportsBLEVoice ? "准备好支持的蓝牙遥控器和一个语音输入工具。安装或更新麦克风组件时，macOS 会请求管理员授权，并短暂重启音频服务。" : VoiceSetupGuidance.siriRemote)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text(siriRemote ? "可以选择唤起 Siri 或语音输入。使用遥控器麦克风需要安装语音服务和虚拟麦克风，并启用蓝牙实时诊断。退出应用后诊断仍会保留，可在「连接与语音」中停用。" : "RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
+                    Text(siriRemote ? "可以选择唤起 Siri 或语音输入。使用遥控器麦克风需要安装语音服务和虚拟麦克风，并启用蓝牙实时诊断。退出应用后诊断仍会保留，可在「连接与语音」中停用。" : "\(AppInfo.displayName)负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 } else {
                     Text("请准备好遥控器，按提示开启输入监控和辅助功能权限。")
@@ -334,7 +334,7 @@ struct SetupView: View {
     private var audio: some View {
         VStack(spacing: SettingsStyle.Spacing.groups) {
             SettingsPanel("虚拟麦克风组件", symbol: "mic") {
-                status("RcHarness 麦克风", ready: model.microphoneInstalled && !model.microphoneUpdateAvailable,
+                status(RemoteMicrophoneOutput.deviceName, ready: model.microphoneInstalled && !model.microphoneUpdateAvailable,
                        pending: model.microphoneOperationInProgress ? "正在处理" : model.microphoneUpdateAvailable ? "需要更新" : "未就绪")
                 Text("如果还没有可用的回环设备，请安装随应用提供的麦克风组件。")
                     .font(.system(size: 13)).foregroundStyle(.secondary)
@@ -455,7 +455,7 @@ struct SetupView: View {
             SettingsPanel("接下来可以做什么", symbol: "keyboard") {
                 Text("在“按键”中查看默认映射，在“\(SettingsPage.harness.title)”中为各个应用选择按键方案。长按确认键可以唤出常用语。")
                     .font(.system(size: 13)).fixedSize(horizontal: false, vertical: true)
-                Text("关闭窗口后，RcHarness 仍在菜单栏运行。需要再次检查时，可从“设置”重新运行向导。")
+                Text("关闭窗口后，\(AppInfo.displayName)仍在菜单栏运行。需要再次检查时，可从“设置”重新运行向导。")
                     .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }

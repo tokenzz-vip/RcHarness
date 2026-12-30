@@ -20,7 +20,7 @@ struct AboutPage: View {
                             .frame(width: 72, height: 72)
                             .accessibilityHidden(true)
                         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-                            Text("RcHarness").font(SettingsStyle.Typography.pageTitle)
+                            Text(AppInfo.fullName).font(SettingsStyle.Typography.pageTitle)
                                 .accessibilityAddTraits(.isHeader)
                             Text("用遥控器操作 ChatGPT、Claude、Cursor 等应用，支持按键映射、鼠标和语音输入。")
                                 .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)

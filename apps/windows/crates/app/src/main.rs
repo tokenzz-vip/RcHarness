@@ -1,6 +1,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 use gpui_kit::{assets::AllAssets, *};
+use rcharness_platform::DISPLAY_NAME;
 use rcharness_ui::Dashboard;
 
 fn main() {
@@ -13,7 +14,7 @@ fn main() {
         cx.set_text_rendering_mode(TextRenderingMode::Grayscale);
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some("RcHarness".into()),
+                title: Some(DISPLAY_NAME.into()),
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::centered(None, size(px(1120.), px(820.)), cx)),
@@ -29,7 +30,7 @@ fn main() {
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Dashboard::new(window, cx))
         })
-        .expect("无法打开 RcHarness 窗口");
+        .unwrap_or_else(|error| panic!("无法打开{DISPLAY_NAME}窗口：{error:?}"));
         if !std::env::args().any(|a| a == "--background") {
             cx.activate(true);
         }

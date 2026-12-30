@@ -155,7 +155,7 @@ final class RefactorTests: XCTestCase {
         let invalid = directory.appendingPathComponent("invalid.json")
         try Data("{}".utf8).write(to: invalid)
         model.importConfiguration(from: invalid)
-        XCTAssertTrue(model.actionMessage.contains("不是有效的 RcHarness 配置"))
+        XCTAssertTrue(model.actionMessage.contains("配置文件无效，请选择「\(AppInfo.displayName)」导出的 JSON 文件"))
         model.importConfiguration(from: directory.appendingPathComponent("missing.json"))
         XCTAssertTrue(model.actionMessage.contains("无法读取"))
         let exported = directory.appendingPathComponent("export.json")
@@ -184,6 +184,22 @@ final class RefactorTests: XCTestCase {
         XCTAssertEqual(plist["CFBundleDevelopmentRegion"] as? String, "zh-Hans")
         XCTAssertEqual(plist["CFBundleLocalizations"] as? [String], ["zh-Hans", "en"])
         XCTAssertEqual(plist["CFBundleAllowMixedLocalizations"] as? Bool, true)
+    }
+
+    func testLocalizedAppNamesKeepTheExistingExecutableAndIdentifier() throws {
+        let root = TestPaths.package
+        let info = try Data(contentsOf: root.appendingPathComponent("Sources/RcHarness/Info.plist"))
+        let bundle = try XCTUnwrap(PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any])
+        XCTAssertEqual(bundle["CFBundleIdentifier"] as? String, "vip.tokenzz.rcharness")
+        XCTAssertEqual(bundle["CFBundleExecutable"] as? String, "RcHarness")
+        for (locale, name) in [("zh-Hans", "逍遥控"), ("en", "RcHarness")] {
+            let url = root.appendingPathComponent("Resources/\(locale).lproj/InfoPlist.strings")
+            let data = try Data(contentsOf: url)
+            let names = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
+            XCTAssertEqual(names["CFBundleName"], name)
+            XCTAssertEqual(names["CFBundleDisplayName"], name)
+        }
+        XCTAssertEqual(AppInfo.fullName, "逍遥控 · RcHarness")
     }
 
     func testRemoteProfileOwnsHardwareIdentity() {

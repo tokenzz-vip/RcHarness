@@ -1,3 +1,4 @@
+use crate::DISPLAY_NAME;
 use crate::desktop::{Event, Key};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::{
@@ -6,7 +7,7 @@ use windows::{
         System::{Registry::*, Threading::*},
         UI::WindowsAndMessaging::*,
     },
-    core::{BOOL, PCWSTR, PWSTR, w},
+    core::{BOOL, HSTRING, PCWSTR, PWSTR, w},
 };
 
 fn keyboard(vk: u16, scan: u16, flags: KEYBD_EVENT_FLAGS, down: bool) -> INPUT {
@@ -176,11 +177,14 @@ pub fn single_instance() -> Result<(), String> {
         let _instance =
             CreateMutexW(None, false, w!("Local\\tokenzz.RcHarness")).map_err(|e| e.to_string())?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
-            if let Ok(hwnd) = FindWindowW(None, w!("RcHarness")) {
+            // An earlier build may still own the mutex during an upgrade.
+            if let Ok(hwnd) = FindWindowW(None, &HSTRING::from(DISPLAY_NAME))
+                .or_else(|_| FindWindowW(None, w!("RcHarness")))
+            {
                 let _ = ShowWindowAsync(hwnd, SW_RESTORE);
                 let _ = SetForegroundWindow(hwnd);
             }
-            return Err("RcHarness 已启动".into());
+            return Err(format!("{DISPLAY_NAME}已启动"));
         }
     }
     Ok(())

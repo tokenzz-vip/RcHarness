@@ -835,7 +835,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         guard self.central === central, wanted else { return }
         connection.setPoweredOn(central.state == .poweredOn)
         if central.state != .poweredOn {
-            report(central.state == .unauthorized ? "请允许 RcHarness 使用蓝牙" : "蓝牙暂不可用")
+            report(central.state == .unauthorized ? "请允许「\(AppInfo.displayName)」使用蓝牙" : "蓝牙暂不可用")
         }
     }
 

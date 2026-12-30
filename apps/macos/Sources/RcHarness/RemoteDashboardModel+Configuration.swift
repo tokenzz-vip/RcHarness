@@ -10,8 +10,8 @@ enum SettingsBackupError: LocalizedError, Equatable {
     var errorDescription: String? {
         switch self {
         case .unreadable: "无法读取该文件，请检查文件权限后重试。"
-        case .invalidFormat: "文件不是有效的 RcHarness 配置，请使用 RcHarness 导出的 JSON 文件。"
-        case .unsupportedVersion(let version): "不支持的配置版本 \(version)，请使用当前版本的 RcHarness 重新导出。"
+        case .invalidFormat: "配置文件无效，请选择「\(AppInfo.displayName)」导出的 JSON 文件。"
+        case .unsupportedVersion(let version): "不支持的配置版本 \(version)，请使用当前版本的「\(AppInfo.displayName)」重新导出。"
         case .noRecovery: "没有可恢复的替换前配置。"
         case .stalePreview: "导入预览已关闭或更新，请重新选择配置。"
         }

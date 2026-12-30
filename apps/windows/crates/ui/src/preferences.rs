@@ -176,7 +176,8 @@ pub(super) fn diagnostic(
         .map_or_else(|| "未知".into(), |level| format!("{level}%"));
     // Never include free-form settings, application paths, or recorded content.
     format!(
-        "RcHarness {} · {} {}\n配置版本 {}\n遥控器 {} · 电量 {battery}\n按键输入 {}\n蓝牙语音 {}\n映射 {} · 遥控器麦克风 {} · 已选择接收设备 {}",
+        "{} {} · {} {}\n配置版本 {}\n遥控器 {} · 电量 {battery}\n按键输入 {}\n蓝牙语音 {}\n映射 {} · 遥控器麦克风 {} · 已选择接收设备 {}",
+        product_name(),
         version(),
         std::env::consts::OS,
         std::env::consts::ARCH,
@@ -971,6 +972,7 @@ mod tests {
             "语音协议协商超时",
             Some(73),
         );
+        assert!(report.starts_with("逍遥控 · RcHarness "));
         assert!(report.contains("按键已连接"));
         assert!(report.contains("语音协议协商超时"));
         assert!(report.contains("电量 73%"));

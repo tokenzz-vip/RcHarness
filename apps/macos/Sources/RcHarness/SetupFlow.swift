@@ -218,7 +218,7 @@ extension RemoteDashboardModel {
         guard microphoneGranted else { return "请在「设置 → 权限」中允许麦克风访问。" }
         guard setupReadiness.audio else { return "请在「连接与语音」中检查虚拟麦克风和接收设备。" }
         if voiceTarget == .siri, defaultInputUID != outputUID {
-            return "请在「系统设置 → 声音 → 输入」中选择与 RcHarness 相同的接收设备，再使用 Siri。"
+            return "请在「系统设置 → 声音 → 输入」中选择与「\(AppInfo.displayName)」中相同的接收设备，再使用 Siri。"
         }
         return nil
     }

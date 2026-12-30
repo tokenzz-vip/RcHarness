@@ -1,6 +1,6 @@
 <img src="assets/brand/rcharness-icon-v2.png" align="right" width="80" alt="">
 
-# RcHarness
+# 逍遥控（RcHarness）
 
 用蓝牙遥控器在电脑上听写、输入常用语、切换窗口和控制鼠标。**按键方案随前台应用自动切换**。你可以自定义按键，也可以直接使用 ChatGPT、Claude、Cursor 等内置方案。
 
@@ -38,7 +38,7 @@ Mac 版需要 **macOS 14 或更高版本**。打开「关于本机」查看芯�
 
 ## 在 Mac 上试用
 
-将 DMG 中的 RcHarness 拖入「应用程序」并打开，按[设置向导](docs/macos-guide.md#首次设置)授权并配对。只用按键时可跳过[语音设置](docs/macos-guide.md#配置语音输入)。
+将 DMG 中的逍遥控（`RcHarness.app`）拖入「应用程序」并打开，按[设置向导](docs/macos-guide.md#首次设置)授权并配对。只用按键时可跳过[语音设置](docs/macos-guide.md#配置语音输入)。
 
 用小米遥控器试试 ChatGPT 的默认方案。**双击 OK** 新建会话，**长按 OK** 打开常用语。
 
@@ -60,7 +60,7 @@ Mac 版需要 **macOS 14 或更高版本**。打开「关于本机」查看芯�
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="https://api.star-history.com/svg?repos=tokenzz-vip/RcHarness&amp;type=Date&amp;theme=dark">
     <source media="(prefers-color-scheme: light)" srcset="https://api.star-history.com/svg?repos=tokenzz-vip/RcHarness&amp;type=Date">
-    <img src="https://api.star-history.com/svg?repos=tokenzz-vip/RcHarness&amp;type=Date" alt="RcHarness GitHub Star 数量随时间变化的趋势图" width="800">
+    <img src="https://api.star-history.com/svg?repos=tokenzz-vip/RcHarness&amp;type=Date" alt="逍遥控 GitHub Star 数量随时间变化的趋势图" width="800">
   </picture>
 </a>
 

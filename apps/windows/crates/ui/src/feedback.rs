@@ -9,6 +9,10 @@ use std::fmt::Write;
 pub(super) const ISSUE_URL: &str = "https://github.com/tokenzz-vip/RcHarness/issues/new";
 const ISSUES: &str = "https://github.com/tokenzz-vip/RcHarness/issues";
 
+fn version_label() -> String {
+    format!("{} {} · Windows", product_name(), preferences::version())
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Submission {
     Ready,
@@ -46,10 +50,7 @@ impl Draft {
         if title.len() > 240 || title.chars().any(char::is_control) {
             return Err("请将标题缩短至 240 字节以内，并移除换行");
         }
-        let context = diagnostics.map_or_else(
-            || format!("RcHarness {} · Windows", preferences::version()),
-            str::to_owned,
-        );
+        let context = diagnostics.map_or_else(version_label, str::to_owned);
         let body = format!("{body}\n\n---\n{context}");
         if body.len() > 12_000 || body.contains('\0') {
             return Err("请缩短描述或取消附上诊断信息，正文最多 12,000 字节");
@@ -249,10 +250,7 @@ impl Feedback {
                         cx,
                     )),
             )
-            .child(caption(
-                format!("RcHarness {} · Windows", preferences::version()),
-                cx,
-            ))
+            .child(caption(version_label(), cx))
             .child(
                 Checkbox::new("attach-diagnostics")
                     .checked(self.diagnostics)
@@ -345,6 +343,7 @@ mod tests {
         )));
         assert_eq!(draft.url.matches('&').count(), 1);
         assert!(!draft.paste_body);
+        assert!(draft.body.contains("\n---\n逍遥控 · RcHarness "));
         assert!(!draft.body.contains("电量"));
     }
 

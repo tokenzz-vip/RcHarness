@@ -40,6 +40,10 @@ cp "${ROOT}/Sources/SiriRemoteMicService/${SERVICE_ID}.plist" "${APP}/Contents/L
 "${ROOT}/scripts/sign_macos_code.sh" "${SERVICE_BIN}" "${SERVICE_ID}" "${SIGNING_MODE}"
 /usr/bin/codesign --verify --strict "${SERVICE_BIN}"
 cp "${ROOT}/Sources/RcHarness/Info.plist" "${APP}/Contents/Info.plist"
+for locale in zh-Hans en; do
+  mkdir -p "${APP}/Contents/Resources/${locale}.lproj"
+  cp "${ROOT}/Resources/${locale}.lproj/InfoPlist.strings" "${APP}/Contents/Resources/${locale}.lproj/"
+done
 # Each architecture follows its own update feed after installation.
 /usr/libexec/PlistBuddy -c "Set :SUFeedURL https://github.com/tokenzz-vip/RcHarness/releases/latest/download/appcast-${ARCH}.xml" "${APP}/Contents/Info.plist"
 cp "${REPO}/LICENSE" "${APP}/Contents/Resources/LICENSE"

@@ -10,7 +10,7 @@ BLE 名称和 HID VID/PID 仅筛选候选设备；RC001-MS 档案必须读到 De
 
 两款小米可以同时保持连接，在应用中切换当前控制的型号。BLE 对同名候选依次读取型号，跳过不符的设备；HID 监听与原生按键抑制读取各自 IORegistry 的 ModelNumber，完整映射与抑制仅作用于当前型号；未选中的小米仅抑制语音键（含 F5），其他按键保留原生行为。选择 Chromecast 时，两只小米也维持此语音键保护；原生模式或退出应用时全部恢复。只有一个物理候选且系统未提供该字段时，HID 监听才回退到 BLE 已确认型号；多个候选且字段缺失时不推断归属。当前仍只激活所选型号的键位方案与语音会话。
 
-协议依据为 [SayAll 的 RC001 真机记录](https://github.com/HD838A/remote-mic-app/blob/64c382ac13c568e81277480048fcd29cc2e91ed1/TODO.md)、[型号目录](https://github.com/HD838A/remote-mic-app/blob/64c382ac13c568e81277480048fcd29cc2e91ed1/Sources/RemoteMic/RemoteDeviceProfile.swift)及其公开按键表；只采用设备事实，复用 RcHarness 现有实现。
+协议依据为 [SayAll 的 RC001 真机记录](https://github.com/HD838A/remote-mic-app/blob/64c382ac13c568e81277480048fcd29cc2e91ed1/TODO.md)、[型号目录](https://github.com/HD838A/remote-mic-app/blob/64c382ac13c568e81277480048fcd29cc2e91ed1/Sources/RemoteMic/RemoteDeviceProfile.swift)及其公开按键表；只采用设备事实，复用逍遥控的现有实现。
 
 本项目已覆盖 RC001 的型号隔离、13 个按键按下/释放、配置切换与持久化，并运行共享协议和音频测试。2026-11-08 已在 RC001 与 RC003 同时连接的测试环境确认：普通版型号识别、HID 连接、100% 电量读取及 ATVV v1／16 kHz／120 字节帧协商成功；首次验证原生按键抑制仅作用于 RC001 的事件服务。后续修复未选中小米语音键直通 macOS 引起提示音的问题，改为未选中设备仅保护语音 usage。新增回归覆盖同名候选逐只校验、无响应候选轮换及两个型号的 HID／原生按键隔离，258 项单元测试、HAL ASan/UBSan 和音频探针通过。
 

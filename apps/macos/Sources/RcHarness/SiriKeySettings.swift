@@ -60,7 +60,7 @@ struct SiriMicrophoneControls: View {
         if model.isStreaming { return "正在收音，松开 Siri 键结束本次收音。" }
         if action == .disable { return model.siriLiveHint }
         if action == .approve {
-            return service.awaitingApproval ? "允许 RcHarness 在后台运行后，返回这里继续启用。" : "请允许 RcHarness 在后台运行。"
+            return service.awaitingApproval ? "允许「\(AppInfo.displayName)」在后台运行后，返回这里继续启用。" : "请允许「\(AppInfo.displayName)」在后台运行。"
         }
         if let requirement = model.siriCaptureRequirement { return requirement }
         if action == .install { return "需安装语音服务并通过管理员验证。退出应用后，蓝牙实时诊断仍会保留。" }

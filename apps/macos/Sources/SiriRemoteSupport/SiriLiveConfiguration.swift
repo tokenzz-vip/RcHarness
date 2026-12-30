@@ -50,11 +50,11 @@ package final class SiriLiveConfiguration {
         package var message: String {
             switch self {
             case .conflictingPolicy: "已有其他蓝牙诊断授权规则，未覆盖。请先检查其他蓝牙诊断工具的设置。"
-            case .invalidPreferences: "系统蓝牙诊断配置格式不兼容。请检查原有诊断配置，RcHarness 不会覆盖它。"
+            case .invalidPreferences: "系统蓝牙诊断配置格式不兼容，已保留原有配置。请检查蓝牙诊断设置。"
             case .diagnosticsInUse(let conflict):
                 "蓝牙诊断" + [conflict != .authenticationDisabled ? "文件跟踪已开启" : nil,
                           conflict != .fileTracing ? "额外鉴权已关闭" : nil].compactMap { $0 }.joined(separator: "，")
-                    + "。RcHarness 未接管这组设置。"
+                    + "。未接管这组设置。"
             case .preferencesChanged: "操作期间蓝牙诊断设置有变化，已停止写入。请检查其他语音应用。"
             case .interruptedRepair: "其他程序反复更改蓝牙诊断设置，已停止实时诊断。请退出冲突的程序后重新启用。"
             case .recoveryPending: "蓝牙诊断设置仍有冲突，暂时无法确认已恢复。请退出其他诊断程序后重新检查。"
