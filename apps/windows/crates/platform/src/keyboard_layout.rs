@@ -3,6 +3,34 @@ use std::collections::BTreeMap;
 
 pub type Keycaps = BTreeMap<&'static str, (&'static str, String)>;
 
+/// GPUI's modifier event merges the two sides. Resolve it from the current
+/// window thread's message state only while the shortcut recorder has focus.
+pub fn single_modifier() -> Option<&'static str> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::UI::Input::KeyboardAndMouse::{
+            GetKeyState, VK_LCONTROL, VK_LMENU, VK_LSHIFT, VK_LWIN, VK_RCONTROL, VK_RMENU,
+            VK_RSHIFT, VK_RWIN,
+        };
+        let mut pressed = [
+            (VK_LCONTROL, "LCtrl"),
+            (VK_RCONTROL, "RCtrl"),
+            (VK_LMENU, "LAlt"),
+            (VK_RMENU, "RAlt"),
+            (VK_LSHIFT, "LShift"),
+            (VK_RSHIFT, "RShift"),
+            (VK_LWIN, "LWin"),
+            (VK_RWIN, "RWin"),
+        ]
+        .into_iter()
+        .filter(|(vk, _)| unsafe { GetKeyState(i32::from(vk.0)) < 0 });
+        let (_, token) = pressed.next()?;
+        pressed.next().is_none().then_some(token)
+    }
+    #[cfg(not(windows))]
+    None
+}
+
 /// Keys arrive in US ANSI order. Translate them once when opening the picker,
 /// so switching input languages mid-edit cannot change what a click means.
 pub fn keycaps(positions: impl Iterator<Item = &'static str>) -> Keycaps {

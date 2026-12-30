@@ -89,6 +89,7 @@ impl Remote {
         self.inputs.iter().any(|input| input == key)
     }
 
+    /// Voice trigger modes depend on the remote, regardless of microphone source.
     pub fn supports_mic_toggle(&self) -> bool {
         self.id == "google-g9n9n" || self.is_g10()
     }
@@ -138,11 +139,11 @@ pub fn key_name(key: &str) -> &str {
     match key {
         "buttonA" => "确认 OK",
         "buttonB" => "返回",
-        "buttonY" => "电视",
-        "options" => "语音",
+        "buttonY" => "自定义键",
+        "options" => "语音键",
         "menu" => "菜单",
         "home" => "主页",
-        "power" => "电源",
+        "power" => "电源键",
         "dpadUp" => "上",
         "dpadDown" => "下",
         "dpadLeft" => "左",
@@ -203,13 +204,13 @@ impl Action {
             Self::PhraseEnglish(_) => "英文常用语",
             Self::Macro(_) => "组合动作",
             Self::OpenApp(exe) => return format!("切换到 {exe}"),
-            Self::SwitchApp => "切换应用",
-            Self::Switcher => "快速切换",
+            Self::SwitchApp => "切换应用 (Alt+Tab)",
+            Self::Switcher => "打开运行中的应用列表",
             Self::ShowDesktop => "显示桌面",
-            Self::TaskView => "任务视图",
-            Self::VolumeUp => "调高音量",
-            Self::VolumeDown => "调低音量",
-            Self::Mute => "静音",
+            Self::TaskView => "查看所有窗口 (Win+Tab)",
+            Self::VolumeUp => "系统音量 +",
+            Self::VolumeDown => "系统音量 −",
+            Self::Mute => "系统静音",
             Self::PlayPause => "播放 / 暂停",
             Self::MouseMode => "切换鼠标模式",
             Self::LeftClick => "鼠标左键",
@@ -218,8 +219,8 @@ impl Action {
             Self::ScrollDown => "向下滚动",
             Self::StopMapping => "停止遥控器映射",
             Self::Overview => "查看快捷键",
-            Self::PhrasePad => "打开常用语",
-            Self::RapidDelete => "快速删除",
+            Self::PhrasePad => "唤出常用语",
+            Self::RapidDelete => "快速删除（按住连续退格）",
         }
         .to_owned()
     }
@@ -324,6 +325,15 @@ pub struct RemoteSettings {
 }
 
 impl RemoteSettings {
+    pub fn voice_shortcut_for(&self, toggle: bool) -> &str {
+        if toggle != self.voice_toggle
+            && let Some(other) = &self.alternate_voice_shortcut
+        {
+            return other;
+        }
+        &self.voice_shortcut
+    }
+
     pub fn sync_wechat(&self) -> bool {
         self.remote_mic
             && self.voice_toggle
@@ -593,18 +603,21 @@ pub enum Accent {
 }
 
 impl Settings {
-    pub fn profile_label(&self, profile: &Profile) -> String {
+    pub fn profile_prefix(&self) -> &'static str {
         if !self.show_prefix {
-            return profile.name.clone();
+            return "";
         }
-        let prefix = match self.selected_remote.as_str() {
-            "xiaomi-rc001" => "RC1",
-            "xiaomi-rc003-ms" => "RC3",
-            "google-g9n9n" => "G9N",
-            G10_ID => "G10",
-            _ => return profile.name.clone(),
-        };
-        format!("{prefix}-{}", profile.name)
+        match self.selected_remote.as_str() {
+            "xiaomi-rc001" => "RC1-",
+            "xiaomi-rc003-ms" => "RC3-",
+            "google-g9n9n" => "G9N-",
+            G10_ID => "G10-",
+            _ => "",
+        }
+    }
+
+    pub fn profile_label(&self, profile: &Profile) -> String {
+        format!("{}{}", self.profile_prefix(), profile.name)
     }
 
     pub fn remote(&self) -> &'static Remote {

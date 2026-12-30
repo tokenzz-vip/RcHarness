@@ -14,6 +14,7 @@ use gpui_kit::{
     px, relative, rgb,
 };
 use library::Library;
+use notice::NoticeSource;
 use rcharness_core::model::Action;
 use rcharness_core::model::*;
 use rcharness_platform as platform;
@@ -32,6 +33,7 @@ mod dashboard;
 mod feedback;
 mod library;
 mod mapping;
+mod notice;
 mod preferences;
 use dashboard::{page_bg, panel_bg, theme};
 mod runtime;
@@ -113,8 +115,7 @@ pub struct Dashboard {
     settings: Settings,
     path: PathBuf,
     page: Page,
-    status: String,
-    expanded_status: Option<String>,
+    notices: notice::Notices,
     runtime: Runtime,
     guide: Option<Setup>,
     trial: Option<Box<Settings>>,
@@ -125,13 +126,12 @@ pub struct Dashboard {
     edit: Option<Edit>,
     diagram: Option<&'static str>,
     tools: shortcut::Tools,
-    pending: Option<Settings>,
+    pending: Option<preferences::ImportPreview>,
     feedback: Option<feedback::Feedback>,
     backup_task: Option<Task<()>>,
     period: Option<u32>,
     confirm_clear: bool,
     confirm_reset: bool,
-    show_filters: bool,
     logo: Arc<Image>,
     remote_image: Arc<Image>,
     updates: updates::Updater,
@@ -195,6 +195,14 @@ impl Dashboard {
         theme(&settings, cx);
         let guide = (!settings.setup_done).then(|| guide::resume(&path));
         let runtime = Runtime::new(&settings, guide.as_ref());
+        let focus = cx.focus_handle();
+        cx.on_blur(&focus, window, |this, _, cx| {
+            if this.tools.recording().is_some() {
+                this.tools.stop();
+                cx.notify();
+            }
+        })
+        .detach();
         cx.observe_window_activation(window, |this, w, cx| {
             if w.is_window_active() {
                 if this.guide.is_some()
@@ -266,12 +274,11 @@ impl Dashboard {
                 include_bytes!("../../../../../assets/brand/rcharness-icon-v2.png").to_vec(),
             )),
             remote_image: artwork(settings.remote()),
-            focus: cx.focus_handle(),
+            focus,
             settings,
             updates: updates::Updater::load(&path),
             path,
-            status,
-            expanded_status: None,
+            notices: Default::default(),
             runtime,
             guide,
             trial: None,
@@ -286,10 +293,12 @@ impl Dashboard {
             period: Some(7),
             confirm_clear: false,
             confirm_reset: false,
-            show_filters: false,
             library: Library::new(window, cx),
             undo: Default::default(),
         };
+        if !status.is_empty() {
+            dashboard.notices.warn(status);
+        }
         dashboard.refresh_outputs(cx);
         dashboard
     }
@@ -313,8 +322,10 @@ impl Dashboard {
             .tooltip(tooltip)
             .on_click(cx.listener(move |this, _, _, cx| {
                 if existing.is_some() {
-                    this.status = platform::program::set(&exe, None)
-                        .map_or_else(|e| e, |_| "已解除启动文件".into());
+                    match platform::program::set(&exe, None) {
+                        Ok(()) => this.notices.success("已解除启动文件"),
+                        Err(e) => this.notices.error(e),
+                    }
                     cx.notify();
                     return;
                 }
@@ -334,8 +345,10 @@ impl Dashboard {
                         _ => Err("无法选择程序".into()),
                     };
                     let _ = view.update(cx, |this, cx| {
-                        this.status =
-                            result.map_or_else(|e| e, |_| format!("现可通过按键启动 {exe}"));
+                        match result {
+                            Ok(()) => this.notices.success(format!("现可通过按键启动 {exe}")),
+                            Err(e) => this.notices.error(e),
+                        }
                         cx.notify();
                     });
                 }));
@@ -348,7 +361,7 @@ impl Dashboard {
             .as_ref()
             .is_some_and(feedback::Feedback::is_submitting)
         {
-            self.status = "正在提交反馈，请稍候".into();
+            self.notices.info("正在提交反馈，请稍候");
             cx.notify();
             return true;
         }
@@ -360,8 +373,6 @@ impl Dashboard {
             return;
         }
         self.page = page;
-        self.expanded_status = None;
-        self.show_filters = false;
         self.library = Library::new(window, cx);
         self.edit = None;
         self.diagram = None;
@@ -381,29 +392,33 @@ impl Dashboard {
         cx.notify();
     }
 
-    fn save(&mut self, cx: &mut Context<Self>) {
+    fn save(&mut self, cx: &mut Context<Self>) -> bool {
         if self.page == Page::Apps && !self.runtime.front.is_empty() {
             self.settings.activate_app(&self.runtime.front);
         }
         if self.page == Page::Settings {
             theme(&self.settings, cx);
         }
-        match self.settings.save(&self.path) {
-            Ok(()) => {
-                self.status = "已保存".into();
-                self.runtime.dirty = None;
-            }
-            Err(e) => self.status = format!("保存失败 · {e}"),
+        self.runtime.refresh_shortcuts(&self.settings);
+        let result = self.settings.save(&self.path);
+        let saved = result.is_ok();
+        match result {
+            Ok(()) => self.runtime.dirty = None,
+            Err(e) => self.notices.error(format!("保存失败 · {e}")),
         }
         cx.notify();
+        saved
     }
 
-    fn replace_settings(&mut self, preview: Settings, window: &mut Window, cx: &mut Context<Self>) {
+    fn replace_settings(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut preview) = self.pending.take() else {
+            return;
+        };
         self.cancel();
-        match self.settings.commit_import(&self.path, &preview) {
+        match self.settings.commit_import(&self.path, &preview.settings) {
             Err(e) => {
+                preview.error = Some(format!("替换失败 · {e}"));
                 self.pending = Some(preview);
-                self.status = format!("替换失败 · {e}");
             }
             Ok(next) => {
                 self.settings = next;
@@ -413,7 +428,8 @@ impl Dashboard {
                 self.runtime.reconnect(&self.settings, self.guide.as_ref());
                 theme(&self.settings, cx);
                 self.navigate(Page::Settings, window, cx);
-                self.status = "配置已替换，请确认按键与音频设置后再开启映射。".into();
+                self.notices
+                    .warn("配置已替换，请确认按键与音频设置后再开启映射。");
             }
         }
         cx.notify();
@@ -425,6 +441,8 @@ impl Dashboard {
         }
         self.cancel();
         self.settings.selected_remote = id;
+        self.notices.resolve(NoticeSource::Receiver);
+        self.notices.resolve(NoticeSource::Voice);
         if !self.runtime.front.is_empty() {
             self.settings.activate_app(&self.runtime.front);
         }
@@ -435,7 +453,12 @@ impl Dashboard {
             self.save_bookmark();
         }
         self.runtime.reconnect(&self.settings, self.guide.as_ref());
-        self.navigate(self.page, w, cx);
+        if self.guide.is_none() && matches!(self.page, Page::Macros | Page::Phrases) {
+            // These drafts and their filters belong to the shared library.
+            self.tools = Default::default();
+        } else {
+            self.navigate(self.page, w, cx);
+        }
         self.save(cx);
     }
 }
@@ -464,6 +487,52 @@ fn caption(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(px(CAPTION_SIZE))
         .text_color(cx.theme().muted_foreground)
         .child(text.into())
+}
+
+fn picker_indicator(cx: &App) -> Div {
+    row()
+        .size(px(16.))
+        .flex_shrink_0()
+        .rounded(px(4.))
+        .justify_center()
+        .bg(cx.theme().primary)
+        .text_color(cx.theme().primary_foreground)
+        .child(gpui_kit::component::Icon::new(IconName::ChevronsUpDown).size(px(13.)))
+}
+
+fn dialog_title(title: &'static str) -> Div {
+    div()
+        .text_size(px(18.))
+        .line_height(px(22.))
+        .font_weight(FontWeight::SEMIBOLD)
+        .child(title)
+}
+
+fn sheet(id: &'static str, width: f32, content: Div, cx: &App) -> Div {
+    div()
+        .absolute()
+        .inset_0()
+        .occlude()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(rgb(0).opacity(0.24))
+        .child(
+            div()
+                .id(id)
+                .role(gpui_kit::Role::Dialog)
+                .tab_group()
+                .w(px(width))
+                .max_h(relative(0.95))
+                .overflow_y_scroll()
+                .rounded(px(16.))
+                .border_1()
+                .border_color(cx.theme().border)
+                .bg(panel_bg(cx))
+                .shadow_lg()
+                .p(px(PAGE_PADDING - 1.))
+                .child(content),
+        )
 }
 
 #[cfg(test)]

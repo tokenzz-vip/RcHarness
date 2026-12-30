@@ -48,6 +48,13 @@ fn native_input(event: &Event) -> INPUT {
     match *event {
         Event::Key(Key::NumEnter, down) => keyboard(VK_RETURN.0, 0x1c, KEYEVENTF_EXTENDEDKEY, down),
         Event::Key(Key::Virtual(code), down) => {
+            // Match the physical F5 break and E0 1D right Ctrl used by Xiaomi
+            // dictation. Both edges must carry the same nonzero scan code.
+            match VIRTUAL_KEY(code) {
+                VK_F5 => return keyboard(code, 0x3f, KEYEVENTF_SCANCODE, down),
+                VK_RCONTROL => return keyboard(code, 0x1d, KEYEVENTF_SCANCODE, down),
+                _ => {}
+            }
             // Right Shift has its own scan code, not an E0 prefix.
             let (vk, scan) = match VIRTUAL_KEY(code) {
                 VK_CONTROL => (VK_LCONTROL, 0),
@@ -237,6 +244,7 @@ mod tests {
             ("NumDecimal", VK_DECIMAL, false),
             ("NumEnter", VK_RETURN, true),
             ("Enter", VK_RETURN, false),
+            ("F5", VK_F5, false),
             ("LCtrl", VK_LCONTROL, false),
             ("RCtrl", VK_RCONTROL, true),
             ("LAlt", VK_LMENU, false),
@@ -261,6 +269,10 @@ mod tests {
                 assert_eq!(keyboard.dwFlags.contains(KEYEVENTF_KEYUP), !down, "{token}");
                 if vk == VK_RSHIFT {
                     assert_eq!(keyboard.wScan, 0x36);
+                }
+                if matches!(vk, VK_RCONTROL | VK_F5) {
+                    assert!(keyboard.dwFlags.contains(KEYEVENTF_SCANCODE));
+                    assert_eq!(keyboard.wScan, if vk == VK_RCONTROL { 0x1d } else { 0x3f });
                 }
             }
         }

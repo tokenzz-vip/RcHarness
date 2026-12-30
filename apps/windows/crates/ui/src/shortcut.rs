@@ -12,13 +12,20 @@ use gpui_kit::{
 use platform::keyboard_layout;
 mod keyboard;
 use keyboard::*;
+mod recording;
+use recording::Capture;
 
 pub(super) const ACTION_NAME: &str = "录制的快捷键";
 pub(super) const EMPTY: &str = "尚未设置快捷键";
 
+pub(super) fn display(shortcut: &str) -> String {
+    preview(shortcut, &keyboard_layout::Keycaps::new())
+}
+
 #[derive(Default)]
 pub(super) struct Tools {
     recording: Option<WeakEntity<InputState>>,
+    capture: Capture,
     picker: Option<Picker>,
 }
 
@@ -36,6 +43,7 @@ impl Tools {
 
     pub(super) fn stop(&mut self) {
         self.recording = None;
+        self.capture = Capture::default();
     }
 
     pub(super) fn picking(&self) -> bool {
@@ -57,6 +65,7 @@ impl Dashboard {
                     .child(
                         div().flex_1().min_w(px(0.)).child(
                             Input::new(field)
+                                .disabled(self.tools.recording.as_ref() == Some(&field.downgrade()))
                                 .appearance(false)
                                 .font_family("Consolas")
                                 .text_size(px(BODY_SIZE))
@@ -111,19 +120,15 @@ impl Dashboard {
                         if recording {
                             this.tools.stop();
                         } else {
-                            this.cancel();
+                            this.cancel_input(true);
                             this.runtime.held.clear();
+                            this.tools.capture = Capture::default();
                             this.tools.recording = Some(record_target.clone());
                             this.focus.focus(w, cx);
                         }
                         cx.notify();
                     })),
             )
-    }
-
-    pub(super) fn recording_hint(&self, field: &Entity<InputState>, cx: &App) -> Option<Div> {
-        (self.tools.recording.as_ref() == Some(&field.downgrade()))
-            .then(|| caption("请按下快捷键，离开窗口或点击「取消录制」可停止录制。", cx))
     }
 
     fn finish_picker(&mut self, confirm: bool, w: &mut Window, cx: &mut Context<Self>) {

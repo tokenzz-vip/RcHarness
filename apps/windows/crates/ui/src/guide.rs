@@ -3,7 +3,7 @@
 use super::*;
 use GuideStep::*;
 use connection::{Symbol, badge, card, form_caption, form_checkbox};
-use gpui_kit::component::{Disableable, Icon, scroll::ScrollableElement};
+use gpui_kit::component::{Disableable, Icon, scroll::ScrollableElement, switch::Switch};
 use std::{fs, path::Path};
 
 pub(super) fn resume(path: &Path) -> Setup {
@@ -30,8 +30,7 @@ impl Dashboard {
             connected: self.runtime.connected,
             needs_audio: r.remote_mic || self.guide.as_ref().is_some_and(|g| g.awaiting_receiver),
             voice_ready: self.runtime.voice_ready,
-            output_ready: self.selected_output().is_some()
-                && !self.guide.as_ref().is_some_and(|g| g.awaiting_receiver),
+            output_ready: self.selected_output().is_some(),
         }
     }
 
@@ -62,7 +61,7 @@ impl Dashboard {
             if let Err(e) = fs::create_dir_all(file.parent().unwrap())
                 .and_then(|_| fs::write(file, g.step.bookmark()))
             {
-                self.status = format!("向导进度保存失败 · {e}");
+                self.notices.error(format!("向导进度保存失败 · {e}"));
             }
         }
     }
@@ -82,7 +81,6 @@ impl Dashboard {
             resume(&self.path)
         });
         self.runtime.reconnect(&self.settings, self.guide.as_ref());
-        self.status.clear();
         cx.notify();
     }
 
@@ -116,7 +114,7 @@ impl Dashboard {
                 let mut next = self.settings.clone();
                 next.setup_done = true;
                 if let Err(e) = next.save(&self.path) {
-                    self.status = format!("保存失败 · {e}");
+                    self.notices.error(format!("保存失败 · {e}"));
                     cx.notify();
                     return;
                 }
@@ -125,7 +123,6 @@ impl Dashboard {
                 self.settings = next;
                 self.runtime.reconnect(&self.settings, None);
                 self.navigate(Page::Mapping, w, cx);
-                self.status = "已完成设置".into();
                 return;
             }
         }
@@ -133,7 +130,6 @@ impl Dashboard {
         self.cancel();
         self.tools = Default::default();
         self.edit = None;
-        self.status.clear();
         self.runtime.pcm_received = false;
         if step <= Access {
             self.runtime.reconnect(&self.settings, self.guide.as_ref());
@@ -251,7 +247,9 @@ impl Dashboard {
             .child(
                 row().child(self.bluetooth()).child(
                     self.form_button("reconnect", "重新连接")
-                        .on_click(cx.listener(|this, _, _, cx| this.restart(cx))),
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.restart(cx);
+                        })),
                 ),
             );
         let needs_audio = self.readiness().needs_audio;
@@ -287,7 +285,7 @@ impl Dashboard {
                     ),
             );
         } else {
-            let keys: Vec<_> = g.tested.iter().map(|k| remote.input_label(k)).collect();
+            let keys: Vec<_> = g.tested.iter().map(|k| key_name(k)).collect();
             checks = checks.child(
                 row()
                     .text_color(rgb(0x35c759))
@@ -306,7 +304,10 @@ impl Dashboard {
                     .flex_shrink_0()
                     .justify_center()
                     .items_center()
-                    .child(self.remote_art(90., 356.)),
+                    .id("guide-remote")
+                    .role(gpui_kit::Role::Image)
+                    .aria_label(remote.short_name.clone())
+                    .child(self.remote_art(90., 356., cx)),
             )
             .child(
                 column()
@@ -325,7 +326,7 @@ impl Dashboard {
         let live = self.readiness();
         let r = self.settings.current();
         let group = column().gap(px(match g.step {
-            Access | Trial | Finish => 24.,
+            Access => 24.,
             _ => 16.,
         }));
         let keyboard = || {
@@ -334,6 +335,7 @@ impl Dashboard {
         };
         let tool_buttons = || {
             row()
+                .gap(px(10.))
                 .child(keyboard())
                 .child(self.sound_settings("系统声音设置"))
         };
@@ -348,7 +350,19 @@ impl Dashboard {
                     .child(self.choose_remote(cx))
                     .child("准备好支持的蓝牙遥控器和一个语音输入工具。使用遥控器麦克风时，Windows 需要已有的回环设备。")
                     .child(secondary("RcHarness 负责连接遥控器和输入工具，语音识别由你选择的输入法或听写工具完成。", cx))),
-            Access => group.child(self.remote_microphone(cx))
+            Access => group.child(
+                row()
+                    .child(div().id("microphone-label")
+                        .child("使用遥控器麦克风")
+                        .when(!self.tone_pending(), |d| d.cursor_pointer().on_click(cx.listener(|this, _, _, cx| {
+                            this.set_remote_microphone(!this.readiness().needs_audio, cx);
+                        }))))
+                    .child(Switch::new("microphone")
+                        .accessibility_label("使用遥控器麦克风")
+                        .checked(live.needs_audio)
+                        .disabled(self.tone_pending())
+                        .on_change(cx.listener(|this, checked, _, cx| this.set_remote_microphone(*checked, cx))))
+            )
                 .child(card(Symbol::Shield, "系统权限", cx)
                 .child(status("遥控器输入监听", live.listening, "未就绪", cx).font_weight(FontWeight::MEDIUM))
                 .when(!live.listening, |d| d.child(form_caption(self.runtime.input_status.clone(), cx)))
@@ -368,12 +382,12 @@ impl Dashboard {
                     .child(self.test_controls(cx))),
             Audio => group.child(card(Symbol::Microphone, "选择麦克风", cx)
                     .child("请在语音工具中选择要使用的麦克风。")
-                    .child(row().child(keyboard()))),
+                    .child(tool_buttons())),
             Shortcut => group.child(self.voice_shortcut(cx))
                 .child(card(Symbol::List, "在输入工具中检查", cx)
                     .child(row().gap_0().child("1. 打开").child(emphasis("输入法", cx)).child("或听写工具的语音设置。"))
                     .child(if r.remote_mic { self.selected_output().and_then(|d| d.capture.as_ref())
-                            .map_or_else(|| "2. 选择与接收设备对应的录音端。".to_owned(), |input| format!("2. 麦克风请选择 {input}。")) }
+                            .map_or_else(|| "2. 选择与接收设备对应的录音端。".to_owned(), |input| format!("2. 麦克风选择“{input}”。")) }
                         else { "2. 在语音工具内选择要使用的麦克风。".into() })
                     .child("3. 设置相同的快捷键和触发方式。")
                     .child(secondary("检查系统键盘设置中该快捷键的用途，避免同时触发系统动作。", cx))
@@ -402,9 +416,9 @@ impl Dashboard {
                             if let Some(g) = &mut this.guide && g.passed() {g.confirmed = *checked;}
                             cx.notify();
                         })));
-                let help = card(Symbol::Info, "如果没有出现文字", cx);
+                let help = card(Symbol::Unknown, "如果没有出现文字", cx);
                 group.child(trial).child(if r.remote_mic {
-                    help.child(secondary("请核对快捷键和输入法的麦克风设置。", cx))
+                    help.child(secondary("返回上一步核对快捷键。也可以发送测试音，在目标语音应用中观察麦克风输入电平。", cx))
                         .child(form_caption(self.permission_hint(), cx))
                         .child(self.test_controls(cx))
                 } else { help.child("返回上一步核对快捷键，并检查听写工具的麦克风权限和输入设备。") })
@@ -423,6 +437,7 @@ impl Dashboard {
 
     fn guide_header(&self, step: GuideStep, cx: &Context<Self>) -> Div {
         let t = cx.theme();
+        let colors = dashboard::palette(self.settings.accent, t.is_dark());
         let steps = GuideStep::steps();
         let mut header = row().w_full().max_w(px(900.)).mx_auto().gap_0();
         for (index, &target) in steps.iter().enumerate() {
@@ -431,7 +446,7 @@ impl Dashboard {
             let line = |show: bool, done: bool| {
                 div().h(px(2.)).flex_1().when(show, |d| {
                     d.bg(if done {
-                        t.primary
+                        colors.ink
                     } else {
                         t.foreground.opacity(0.12)
                     })
@@ -445,15 +460,17 @@ impl Dashboard {
                 .rounded_full()
                 .border_1()
                 .font_weight(FontWeight::SEMIBOLD)
-                .border_color(if previous || current {
-                    t.primary
+                .border_color(if previous {
+                    colors.ink
+                } else if current {
+                    colors.action
                 } else {
                     t.foreground.opacity(0.18)
                 })
                 .when(previous, |d| {
-                    d.bg(t.primary.opacity(0.08))
-                        .text_color(t.primary)
-                        .child(Icon::new(IconName::Check).size(px(14.)))
+                    d.bg(colors.selection)
+                        .text_color(colors.ink)
+                        .child(Icon::new(IconName::Check).size(px(12.)))
                 })
                 .when(!previous, |d| d.child((index + 1).to_string()))
                 .when(current, |d| {
@@ -462,6 +479,19 @@ impl Dashboard {
             header = header.child(
                 column()
                     .id(("step", index))
+                    .role(if previous {
+                        gpui_kit::Role::Button
+                    } else {
+                        gpui_kit::Role::Label
+                    })
+                    .aria_label(format!("第 {} 步，{}", index + 1, label(target)))
+                    .aria_value(if current {
+                        "当前步骤"
+                    } else if previous {
+                        "已完成，可返回"
+                    } else {
+                        "待完成"
+                    })
                     .flex_1()
                     .items_center()
                     .gap(px(10.))
@@ -483,9 +513,13 @@ impl Dashboard {
                     )
                     .child(label(target))
                     .when(previous, |d| {
-                        d.cursor_pointer().on_click(
-                            cx.listener(move |this, _, w, cx| this.guide_step(Some(target), w, cx)),
-                        )
+                        d.cursor_pointer()
+                            .tab_index(0)
+                            .focus_visible(|d| d.rounded(px(6.)).border_1().border_color(t.ring))
+                            .active(|d| d.opacity(0.72))
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.guide_step(Some(target), w, cx)
+                            }))
                     }),
             );
         }
@@ -496,7 +530,12 @@ impl Dashboard {
             .px(px(36.))
             .pt(px(28.))
             .pb(px(16.))
-            .child(header)
+            .child(
+                header
+                    .id("guide-progress")
+                    .role(gpui_kit::Role::Group)
+                    .aria_label("设置向导进度"),
+            )
     }
 
     pub(super) fn guide_page(&self, g: &Setup, cx: &Context<Self>) -> Div {
@@ -520,6 +559,9 @@ impl Dashboard {
                             .text_size(px(20.))
                             .line_height(px(24.))
                             .font_weight(FontWeight::SEMIBOLD)
+                            .id("guide-title")
+                            .role(gpui_kit::Role::Heading)
+                            .aria_label(label(g.step))
                             .child(label(g.step)),
                     )
                     .child(secondary(self.subtitle(g.step), cx)),

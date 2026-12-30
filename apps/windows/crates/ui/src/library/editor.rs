@@ -1,5 +1,6 @@
 use super::*;
 use gpui_kit::component::slider::{Slider, SliderEvent, SliderState, SliderValue};
+use mapping::Reference as Target;
 
 pub(super) struct Editor {
     pub(super) index: Option<usize>,
@@ -11,7 +12,7 @@ pub(super) struct Editor {
 }
 
 enum Draft {
-    Profile { copy: Option<usize> },
+    Profile,
     App { exe: Entity<InputState> },
     Macro(Vec<StepFields>),
 }
@@ -65,7 +66,6 @@ impl Dashboard {
     pub(super) fn edit_item(
         &mut self,
         index: Option<usize>,
-        copy: bool,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -76,13 +76,8 @@ impl Dashboard {
             Page::Profiles => {
                 if let Some(i) = index {
                     name = settings.current().profiles[i].name.clone();
-                    if copy {
-                        name.push_str(" 副本");
-                    }
                 }
-                Draft::Profile {
-                    copy: index.filter(|_| copy),
-                }
+                Draft::Profile
             }
             Page::Apps => Draft::App {
                 exe: input("", "例如 Code.exe", w, cx),
@@ -103,7 +98,7 @@ impl Dashboard {
                     } else {
                         self.library.tag_filter.clone()
                     };
-                    vec![StepFields::blank(w, cx)]
+                    Vec::new()
                 };
                 Draft::Macro(steps)
             }
@@ -111,14 +106,45 @@ impl Dashboard {
         };
         self.library.deleting = None;
         self.library.assigning = None;
-        self.library.expanded_tags = false;
-        let name = input(&name, "输入名称", w, cx);
-        if self.page == Page::Macros {
-            cx.subscribe(&name, |_, _, _: &InputEvent, cx| cx.notify())
-                .detach();
+        let placeholder = match self.page {
+            Page::Profiles => "方案名称",
+            Page::Macros => "组合动作名称",
+            _ => "输入名称",
+        };
+        let name = input(&name, placeholder, w, cx);
+        let exe = match &draft {
+            Draft::App { exe } => Some(exe),
+            _ => None,
+        };
+        for field in std::iter::once(&name).chain(exe) {
+            cx.subscribe_in(
+                field,
+                w,
+                |this, field, event: &InputEvent, w, cx| match event {
+                    InputEvent::Change => cx.notify(),
+                    InputEvent::PressEnter {
+                        secondary: false,
+                        shift: false,
+                    } if this.library.editor.as_ref().is_some_and(|e| {
+                        (&e.name == field || matches!(&e.draft, Draft::App { exe } if exe == field))
+                            && e.can_submit(&this.settings, cx)
+                    }) =>
+                    {
+                        this.apply_editor(w, cx)
+                    }
+                    _ => (),
+                },
+            )
+            .detach();
+        }
+        if self.page != Page::Macros || index.is_none() {
+            name.update(cx, |input, cx| {
+                input.focus(w, cx);
+                input.select_all(w, cx);
+            });
         }
         self.library.editor = Some(Editor {
-            index: index.filter(|_| !copy),
+            index,
             name,
             error: None,
             tags,
@@ -159,11 +185,39 @@ impl Dashboard {
                 if let Some(name) = name {
                     exe.update(cx, |field, cx| field.set_value(name, w, cx));
                 } else {
-                    this.status = "请选择有效的 .exe 应用程序文件".into();
+                    this.notices.warn("请选择有效的 .exe 应用程序文件");
                 }
                 cx.notify();
             });
         }));
+    }
+
+    pub(super) fn duplicate_profile(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let mut next = self.settings.clone();
+        let original = &next.current().profiles[i];
+        let name = unique_name(
+            &original.name,
+            "的复制",
+            next.current().profiles.iter().map(|p| p.name.as_str()),
+        );
+        append_profile(&mut next, i, name, &self.undo);
+        match next.save(&self.path) {
+            Ok(()) => {
+                self.notices.success(format!(
+                    "已复制按键方案「{}」",
+                    next.profile_label(next.profile())
+                ));
+                self.settings = next;
+                self.runtime.refresh_shortcuts(&self.settings);
+                self.runtime.dirty = None;
+                self.navigate(Page::Mapping, w, cx);
+                self.rename_active_profile(w, cx);
+            }
+            Err(message) => {
+                self.notices.error(message);
+                cx.notify();
+            }
+        }
     }
 
     fn apply_editor(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -173,7 +227,7 @@ impl Dashboard {
         };
         let mut next = self.settings.clone();
         if let Err(message) = editor.apply(&mut next, &self.undo, true, cx) {
-            self.status = message;
+            self.notices.error(message);
             cx.notify();
             return;
         }
@@ -188,10 +242,17 @@ impl Dashboard {
                 .update(cx, |field, cx| field.set_value("", w, cx));
         }
         if self.page == Page::Profiles {
-            self.library.profile_preview =
-                Some(index.unwrap_or(self.settings.current().profiles.len() - 1));
+            if let Some(index) = index {
+                self.library.profile_preview = Some(index);
+            } else {
+                self.notices.success(format!(
+                    "已创建按键方案「{}」",
+                    self.settings.profile_label(self.settings.profile())
+                ));
+                self.navigate(Page::Mapping, w, cx);
+            }
         } else if self.page == Page::Macros {
-            self.edit_item(Some(index.unwrap_or(0)), false, w, cx);
+            self.edit_item(Some(index.unwrap_or(self.settings.macros.len() - 1)), w, cx);
         }
     }
 
@@ -212,12 +273,12 @@ impl Dashboard {
             editor.error = Some(error);
         } else {
             if editor.index.is_none() {
-                editor.index = Some(0);
-                self.library.list.scroll_to_top_of_item(0);
+                editor.index = Some(next.macros.len() - 1);
             }
             editor.error = None;
             if next.macros != self.settings.macros {
                 self.settings = next;
+                self.runtime.refresh_shortcuts(&self.settings);
                 self.runtime.dirty.get_or_insert_with(Instant::now);
             }
         }
@@ -246,15 +307,128 @@ impl Dashboard {
         change: impl FnOnce(&mut Vec<String>),
         cx: &mut Context<Self>,
     ) {
-        self.change_steps(cx, |steps, _| {
-            if let Some(step) = steps.get_mut(i) {
-                change(&mut step.filter);
-            }
-        });
+        if let Some(Editor {
+            draft: Draft::Macro(steps),
+            ..
+        }) = &mut self.library.editor
+            && let Some(step) = steps.get_mut(i)
+        {
+            change(&mut step.filter);
+            cx.notify();
+        }
     }
 }
 
+fn unique_name<'a>(base: &str, suffix: &str, names: impl Iterator<Item = &'a str>) -> String {
+    let used: std::collections::HashSet<_> = names.map(|n| n.trim().to_lowercase()).collect();
+    (1..)
+        .map(|n| {
+            let tail = if n == 1 {
+                suffix.to_owned()
+            } else {
+                format!("{suffix} {n}")
+            };
+            let head = base
+                .trim()
+                .chars()
+                .take(128 - tail.chars().count())
+                .collect::<String>();
+            format!("{head}{tail}")
+        })
+        .find(|name| !used.contains(&name.to_lowercase()))
+        .unwrap()
+}
+
+fn append_profile(s: &mut Settings, source: usize, name: String, undo: &UndoHistory) {
+    let profiles = &s.current().profiles;
+    let id = fresh_id("profile", profiles.iter().map(|p| p.id.as_str()), undo);
+    let profile = Profile {
+        id: id.clone(),
+        name,
+        bindings: profiles[source].bindings.clone(),
+    };
+    let current = s.current_mut();
+    current.active_profile = id;
+    current.profiles.push(profile);
+}
+
+pub(crate) fn profile_name_error(
+    settings: &Settings,
+    draft: &str,
+    excluding: Option<&str>,
+) -> Option<&'static str> {
+    let name = draft.trim().to_lowercase();
+    if name.is_empty() {
+        return Some("方案名称不能为空");
+    }
+    if draft.trim().chars().count() > 128 || draft.trim().chars().any(char::is_control) {
+        return Some("方案名称不能包含控制字符或超过 128 字");
+    }
+    settings
+        .current()
+        .profiles
+        .iter()
+        .any(|p| Some(p.id.as_str()) != excluding && p.name.trim().to_lowercase() == name)
+        .then_some("已存在同名方案，请使用其他名称")
+}
+
+fn macro_name_error(
+    settings: &Settings,
+    draft: &str,
+    excluding: Option<usize>,
+) -> Option<&'static str> {
+    let name = draft.trim().to_lowercase();
+    if name.is_empty() {
+        return Some("组合动作名称不能为空");
+    }
+    if draft.trim().chars().count() > 128 || draft.trim().chars().any(char::is_control) {
+        return Some("组合动作名称不能包含控制字符或超过 128 字");
+    }
+    settings
+        .macros
+        .iter()
+        .enumerate()
+        .any(|(i, m)| Some(i) != excluding && m.name.trim().to_lowercase() == name)
+        .then_some("已存在同名组合动作，请使用其他名称")
+}
+
 impl Editor {
+    pub(super) fn remove_tag(&mut self, id: &str) {
+        self.tags.retain(|tag| tag != id);
+        if let Draft::Macro(steps) = &mut self.draft {
+            for step in steps {
+                step.filter.retain(|tag| tag != id);
+            }
+        }
+    }
+
+    pub(super) fn has_draft(&self, settings: &Settings, cx: &App) -> bool {
+        !matches!(self.draft, Draft::Macro(_))
+            || self.error.is_some()
+            || self
+                .index
+                .is_none_or(|i| settings.macros[i].name != self.name.read(cx).value().trim())
+    }
+
+    fn can_submit(&self, settings: &Settings, cx: &App) -> bool {
+        let name = self.name.read(cx).value();
+        match &self.draft {
+            Draft::Profile => profile_name_error(
+                settings,
+                &name,
+                self.index
+                    .map(|i| settings.current().profiles[i].id.as_str()),
+            )
+            .is_none(),
+            Draft::Macro(steps) => {
+                !steps.is_empty()
+                    && macro_name_error(settings, &name, self.index).is_none()
+                    && steps.iter().all(|step| step.step(cx).is_ok())
+            }
+            Draft::App { exe } => valid_exe(exe.read(cx).value().trim()),
+        }
+    }
+
     fn apply(
         &self,
         settings: &mut Settings,
@@ -271,24 +445,17 @@ impl Editor {
             return Err("请填写名称".into());
         }
         match &self.draft {
-            Draft::Profile { copy } => {
+            Draft::Profile => {
                 if let Some(i) = self.index {
                     settings.current_mut().profiles[i].name = name;
                 } else {
-                    let profiles = &settings.current().profiles;
-                    let id = fresh_id("profile", profiles.iter().map(|p| p.id.as_str()), undo);
-                    let profile = if let Some(i) = copy {
-                        Profile {
-                            id,
-                            name,
-                            ..profiles[*i].clone()
-                        }
-                    } else {
-                        Profile::new(id, name, settings.remote())
-                    };
-                    let current = settings.current_mut();
-                    current.active_profile = profile.id.clone();
-                    current.profiles.push(profile);
+                    let source = settings
+                        .current()
+                        .profiles
+                        .iter()
+                        .position(|p| p.id == settings.current().active_profile)
+                        .ok_or("当前按键方案不存在")?;
+                    append_profile(settings, source, name, undo);
                 }
             }
             Draft::App { exe, .. } => {
@@ -313,10 +480,11 @@ impl Editor {
                 }
             }
             Draft::Macro(fields) => {
-                if settings.macros.iter().enumerate().any(|(i, m)| {
-                    Some(i) != self.index && m.name.trim().to_lowercase() == name.to_lowercase()
-                }) {
-                    return Err("组合动作名称已存在，请换一个名称".into());
+                if let Some(error) = macro_name_error(settings, &name, self.index) {
+                    return Err(error.into());
+                }
+                if fields.is_empty() {
+                    return Err("请先添加至少一个步骤".into());
                 }
                 let steps = fields
                     .iter()
@@ -333,15 +501,12 @@ impl Editor {
                     item.steps = steps;
                 } else {
                     let id = fresh_id("macro", settings.macros.iter().map(|m| m.id.as_str()), undo);
-                    settings.macros.insert(
-                        0,
-                        Macro {
-                            id,
-                            name,
-                            tags: self.tags.clone(),
-                            steps,
-                        },
-                    );
+                    settings.macros.push(Macro {
+                        id,
+                        name,
+                        tags: self.tags.clone(),
+                        steps,
+                    });
                 }
             }
         }
@@ -350,17 +515,44 @@ impl Editor {
 
     pub(super) fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
         let mut form = column().gap_4();
-        let name = title_input(&self.name, "名称");
+        let name = title_input(
+            &self.name,
+            if matches!(self.draft, Draft::Macro(_)) {
+                "组合动作名称"
+            } else {
+                "应用名称（可选）"
+            },
+        );
         match &self.draft {
-            Draft::Profile { copy } => {
-                let label = if copy.is_some() {
-                    "副本名称"
+            Draft::Profile => {
+                let draft = self.name.read(cx).value();
+                let error = if self.index.is_none() && draft.is_empty() {
+                    None
                 } else {
-                    "方案名称"
+                    profile_name_error(
+                        &dashboard.settings,
+                        &draft,
+                        self.index
+                            .map(|i| dashboard.settings.current().profiles[i].id.as_str()),
+                    )
+                };
+                let (title, symbol) = if self.index.is_some() {
+                    ("重命名按键方案", Symbol::Pencil)
+                } else {
+                    ("新建按键方案", Symbol::Plus)
                 };
                 form = form
-                    .child(heading(label).text_size(px(17.)).line_height(px(21.)))
-                    .child(name.min_h(px(32.)).max_h(px(32.)));
+                    .child(
+                        row()
+                            .child(Icon::new(symbol).size(px(17.)))
+                            .child(heading(title).text_size(px(17.)).line_height(px(21.))),
+                    )
+                    .child(mapping::profile_name_field(
+                        &dashboard.settings,
+                        &self.name,
+                        error,
+                        cx,
+                    ));
             }
             Draft::App { exe } => {
                 let choices = dashboard
@@ -381,10 +573,12 @@ impl Editor {
                         }) = &this.library.editor
                         {
                             exe.update(cx, |field, cx| field.set_value(value, w, cx));
+                            cx.notify();
                         }
                     },
                 );
                 form = form
+                    .child(heading("添加应用").text_size(px(18.)).line_height(px(22.)))
                     .child(field("应用名称（可选）", name, cx))
                     .child(caption("进程名", cx))
                     .child(
@@ -394,6 +588,9 @@ impl Editor {
                             .child(Button::new("exe-name").small().body_label("从文件选择")
                                 .on_click(cx.listener(|this, _, w, cx| this.pick_exe_name(w, cx)))),
                     )
+                    .when(!exe.read(cx).value().trim().is_empty() && !self.can_submit(&dashboard.settings, cx), |d| {
+                        d.child(caption("请填写应用的进程名，如 Code.exe", cx).text_color(cx.theme().danger))
+                    })
                     .child(caption(
                         "仅按文件名匹配，不保存路径。要允许启动程序，请在添加后选择启动文件。重复添加会保留绑定并重新启用。",
                         cx,
@@ -401,57 +598,33 @@ impl Editor {
             }
             Draft::Macro(steps) => {
                 let choices: Rc<[_]> = step_choices(&dashboard.settings, self.index).into();
+                let name_error =
+                    macro_name_error(&dashboard.settings, &self.name.read(cx).value(), self.index);
                 form = form
                     .child(row().child(div().flex_1().min_w(px(0.)).child(name)).when(
-                        self.index.is_some_and(|i| {
-                            dashboard.settings.macros[i].name != self.name.read(cx).value().trim()
-                        }),
+                        name_error.is_none()
+                            && self.index.is_some_and(|i| {
+                                dashboard.settings.macros[i].name
+                                    != self.name.read(cx).value().trim()
+                            }),
                         |d| {
                             d.child(
-                                action_button("save-name", "保存名称").on_click(
-                                    cx.listener(|this, _, w, cx| this.apply_editor(w, cx)),
-                                ),
+                                action_button("save-name", "保存名称")
+                                    .disabled(!self.can_submit(&dashboard.settings, cx))
+                                    .on_click(
+                                        cx.listener(|this, _, w, cx| this.apply_editor(w, cx)),
+                                    ),
                             )
                         },
                     ))
+                    .when_some(name_error, |d, error| {
+                        d.child(caption(error, cx).text_color(cx.theme().danger))
+                    })
                     .child(
                         row()
                             .child(div().font_weight(FontWeight::SEMIBOLD).child("标签"))
-                            .child(
-                                Button::new("macro-tags")
-                                    .small()
-                                    .flex_1()
-                                    .h(px(28.))
-                                    .dropdown_caret(true)
-                                    .body_label(if self.tags.is_empty() {
-                                        "无标签".to_owned()
-                                    } else {
-                                        dashboard
-                                            .settings
-                                            .tags()
-                                            .filter(|t| self.tags.contains(&t.id))
-                                            .map(|t| t.name.as_str())
-                                            .collect::<Vec<_>>()
-                                            .join(" · ")
-                                            .chars()
-                                            .take(28)
-                                            .collect()
-                                    })
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.library.expanded_tags = !this.library.expanded_tags;
-                                        cx.notify();
-                                    })),
-                            ),
+                            .child(dashboard.tag_popover(Some(&self.tags), cx)),
                     )
-                    .when(dashboard.library.expanded_tags, |d| {
-                        d.child(
-                            div()
-                                .id("editor-tags")
-                                .max_h(px(120.))
-                                .overflow_y_scrollbar()
-                                .child(dashboard.tag_buttons(Some(&self.tags), cx)),
-                        )
-                    })
                     .when_some(self.error.clone(), |d, error| {
                         d.child(
                             caption(format!("暂未保存 · {error}"), cx)
@@ -468,6 +641,11 @@ impl Editor {
                             .min_h(px(0.))
                             .overflow_y_scroll()
                             .track_scroll(&self.scroll)
+                            .when(steps.is_empty(), |d| {
+                                d.child(
+                                    caption("还没有步骤，点击下方“添加步骤”开始配置。", cx).py_3(),
+                                )
+                            })
                             .children(steps.iter().enumerate().map(|(i, row)| {
                                 row.render(i, steps.len(), choices.clone(), dashboard, cx)
                             }))
@@ -507,33 +685,45 @@ impl Editor {
                     })),
                 )
                 .child(
-                    action_button("commit", "保存")
-                        .primary()
-                        .on_click(cx.listener(|this, _, w, cx| this.apply_editor(w, cx))),
+                    action_button(
+                        "commit",
+                        if matches!(self.draft, Draft::Profile) && self.index.is_none() {
+                            "创建"
+                        } else {
+                            "保存"
+                        },
+                    )
+                    .disabled(!self.can_submit(&dashboard.settings, cx))
+                    .primary()
+                    .on_click(cx.listener(|this, _, w, cx| this.apply_editor(w, cx))),
                 ),
         )
     }
 }
 
 fn fresh_macro_name(macros: &[Macro]) -> String {
-    let used: std::collections::HashSet<_> = macros.iter().map(|m| m.name.trim()).collect();
-    (1..)
-        .map(|n| format!("组合动作 {n}"))
-        .find(|name| !used.contains(name.as_str()))
-        .unwrap()
+    unique_name("新组合动作", "", macros.iter().map(|m| m.name.as_str()))
+}
+
+fn step_menu(settings: &Settings, selected: &Action) -> Vec<(String, Action)> {
+    mapping::action_menu(settings, selected, 0)
+        .into_iter()
+        .filter(|(_, action)| action.can_be_step())
+        .collect()
 }
 
 fn step_choices(settings: &Settings, editing: Option<usize>) -> Vec<(String, Action)> {
-    let mut choices = vec![
-        (
-            shortcut::ACTION_NAME.into(),
-            Action::Shortcut(String::new()),
-        ),
-        ("输入文字".into(), Action::Text(String::new())),
-    ];
-    choices.extend(action_choices(settings).into_iter().filter(|(_, action)| {
-        action.can_be_step() && !matches!(action, Action::Text(_) | Action::Shortcut(_))
-    }));
+    let mut choices = action_choices(settings)
+        .into_iter()
+        .filter(|(_, action)| mapping::reference(action).is_some())
+        .map(|(label, action)| {
+            if matches!(action, Action::Macro(_)) {
+                (settings.action_label(&action), action)
+            } else {
+                (label, action)
+            }
+        })
+        .collect::<Vec<_>>();
     if let Some(i) = editing {
         let own = &settings.macros[i].id;
         let callers = settings.macro_callers(&Action::Macro(own.clone()));
@@ -551,6 +741,7 @@ enum StepInput {
 impl StepInput {
     fn new(action: Action, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
         match action {
+            Action::Shortcut(_) if !mapping::custom_shortcut(&action) => Self::Other(action),
             Action::Shortcut(keys) => {
                 let keys = input(&keys, shortcut::EMPTY, w, cx);
                 // The shortcut recorder writes with set_value, which suppresses InputEvent.
@@ -586,7 +777,6 @@ struct StepFields {
     slider: Entity<SliderState>,
     precise: bool,
     filter: Vec<String>,
-    filtering: bool,
 }
 
 impl StepFields {
@@ -634,7 +824,6 @@ impl StepFields {
             slider,
             precise: false,
             filter: vec![],
-            filtering: false,
         }
     }
 
@@ -653,6 +842,9 @@ impl StepFields {
                     return Err("的文字不能为空");
                 }
                 Action::Text(value.to_string())
+            }
+            StepInput::Other(action) if mapping::needs_reference(action) => {
+                return Err("请选择要执行的组合动作、常用语或应用");
             }
             StepInput::Other(action) => action.clone(),
         };
@@ -700,13 +892,13 @@ impl StepFields {
                     })),
             )
             .child(
-                button("step-delete", Symbol::CircleMinus, "移除")
-                    .disabled(count == 1)
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                button("step-delete", Symbol::CircleMinus, "移除步骤").on_click(cx.listener(
+                    move |this, _, _, cx| {
                         this.change_steps(cx, |steps, _| {
                             steps.remove(i);
                         })
-                    })),
+                    },
+                )),
             )
     }
 
@@ -714,99 +906,114 @@ impl StepFields {
         &self,
         i: usize,
         count: usize,
-        mut choices: Rc<[(String, Action)]>,
+        choices: Rc<[(String, Action)]>,
         dashboard: &Dashboard,
         cx: &Context<Dashboard>,
     ) -> Div {
-        let mut excluded = false;
-        let mut matches = false;
-        if !self.filter.is_empty() {
-            let eligible: std::collections::HashSet<_> = dashboard
-                .settings
-                .macros
-                .iter()
-                .filter(|m| m.matches_tags(&self.filter))
-                .map(|m| &m.id)
-                .collect();
-            choices = choices
-                .iter()
-                .filter(|(_, action)| {
-                    let Action::Macro(id) = action else {
-                        return true;
-                    };
-                    if eligible.contains(id) {
-                        matches = true;
-                        return true;
-                    }
-                    if matches!(&self.input, StepInput::Other(current) if current == action) {
-                        excluded = true;
-                        return true;
-                    }
-                    false
-                })
-                .cloned()
-                .collect();
-        }
-        let label = match &self.input {
-            StepInput::Shortcut(_) => shortcut::ACTION_NAME.to_owned(),
-            StepInput::Text(_) => "输入文字".to_owned(),
-            StepInput::Other(action) => choices
-                .iter()
-                .find(|(_, a)| a == action)
-                .map(|(label, _)| label.clone())
-                .unwrap_or_else(|| action.label()),
+        let selected = match &self.input {
+            StepInput::Shortcut(_) => Action::Shortcut(String::new()),
+            StepInput::Text(_) => Action::Text(String::new()),
+            StepInput::Other(action) => action.clone(),
         };
-        let select = shared_picker(
-            Button::new(("step", i)).flex_1().h(px(28.)),
-            label,
-            choices,
-            cx,
-            move |this, action, w, cx| {
-                this.change_steps(cx, |steps, cx| {
-                    let current = &mut steps[i].input;
-                    if !matches!(
-                        (&*current, &action),
-                        (StepInput::Text(_), Action::Text(_))
-                            | (StepInput::Shortcut(_), Action::Shortcut(_))
-                    ) {
-                        *current = StepInput::new(action, w, cx);
-                    }
-                });
-            },
-        );
-        let group = column()
+        let picker = |id: &'static str, label: String, items: Vec<(String, Action)>| {
+            shared_picker(
+                Button::new((id, i)).flex_1().h(px(24.)),
+                label,
+                items.into(),
+                cx,
+                move |this, action, w, cx| {
+                    this.change_steps(cx, |steps, cx| {
+                        let Some(step) = steps.get_mut(i) else {
+                            return;
+                        };
+                        let keep_input = match (&step.input, &action) {
+                            (StepInput::Text(_), Action::Text(_)) => true,
+                            (StepInput::Shortcut(_), Action::Shortcut(key)) => key.is_empty(),
+                            _ => false,
+                        };
+                        if !keep_input {
+                            step.input = StepInput::new(action, w, cx);
+                        }
+                    });
+                },
+            )
+        };
+        let menu = step_menu(&dashboard.settings, &selected);
+        let field = |name: &'static str| row().child(div().w(px(52.)).flex_shrink_0().child(name));
+        let mut group = column()
             .p_3()
             .gap_2()
             .rounded_md()
-            .bg(cx.theme().muted)
+            .bg(cx.theme().foreground.opacity(0.045))
             .child(Self::step_header(i, count, cx))
-            .child(
-                row()
-                    .child(div().w(px(52.)).child("执行动作"))
-                    .child(select)
-                    .child(
-                        Button::new(("filter-step", i))
-                            .small()
-                            .h(px(28.))
-                            .body_label(if self.filtering { "收起" } else { "筛选" })
-                            .tooltip("筛选嵌套组合动作")
-                            .when(!self.filter.is_empty(), |b| b.primary())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.change_steps(cx, |steps, _| {
-                                    steps[i].filtering = !steps[i].filtering
-                                })
-                            })),
-                    ),
-            )
-            .when(self.filtering, |el| {
-                el.child(dashboard.tag_selection(Some(&self.filter), Some(i), cx))
-            })
-            .when(!self.filter.is_empty() && !matches, |el| {
-                el.child(caption("没有匹配的组合动作，请切换标签。", cx))
-            })
-            .when(excluded, |el| {
-                el.child(caption("已选动作不在筛选结果中，当前步骤保持不变。", cx))
+            .child(field("执行动作").child(picker("step", mapping::action_title(&selected), menu)))
+            .when_some(mapping::action_note(&selected), |d, note| {
+                d.child(caption(note, cx).line_height(px(16.)))
             });
+        if let Some(kind) = mapping::reference(&selected) {
+            let (label, placeholder, empty) = match kind {
+                Target::Macro => ("组合动作", "选择组合动作", Action::Macro(String::new())),
+                Target::Phrase => ("常用语", "选择常用语", Action::Phrase(String::new())),
+                Target::App => ("应用", "选择应用", Action::OpenApp(String::new())),
+            };
+            let mut options = choices
+                .iter()
+                .filter(|(_, a)| mapping::reference(a) == Some(kind))
+                .cloned()
+                .collect::<Vec<_>>();
+            let chosen = options
+                .iter()
+                .find(|(_, a)| a == &selected)
+                .map(|(name, _)| name.clone())
+                .unwrap_or_else(|| {
+                    if mapping::needs_reference(&selected) {
+                        placeholder.to_owned()
+                    } else {
+                        dashboard.settings.action_label(&selected)
+                    }
+                });
+            let mut outside = false;
+            let mut no_matches = false;
+            if kind == Target::Macro {
+                group = group.child(field("筛选标签").child(dashboard.tag_picker(
+                    &self.filter,
+                    false,
+                    Some(i),
+                    cx,
+                )));
+                if !self.filter.is_empty() {
+                    let eligible = dashboard
+                        .settings
+                        .macros
+                        .iter()
+                        .filter(|m| m.matches_tags(&self.filter))
+                        .map(|m| &m.id)
+                        .collect::<std::collections::HashSet<_>>();
+                    options
+                        .retain(|(_, a)| matches!(a, Action::Macro(id) if eligible.contains(id)));
+                    no_matches = options.is_empty();
+                    outside = !mapping::needs_reference(&selected)
+                        && !options.iter().any(|(_, a)| a == &selected);
+                    if outside {
+                        options.insert(0, (format!("{chosen}（当前已选）"), selected.clone()));
+                    }
+                }
+            }
+            if kind != Target::App {
+                options.insert(0, (placeholder.to_owned(), empty));
+            }
+            group = group
+                .child(field(label).child(picker("step-target", chosen, options)))
+                .when(no_matches, |d| {
+                    d.child(caption("这些标签下没有组合动作，请切换标签。", cx))
+                })
+                .when(outside, |d| {
+                    d.child(caption(
+                        "当前已选动作不在这些标签下，现有绑定保持不变。",
+                        cx,
+                    ))
+                });
+        }
         let group = match &self.input {
             StepInput::Shortcut(keys) => group.child(dashboard.shortcut_binding(keys, i, cx)),
             StepInput::Text(text) => group.child(
@@ -875,6 +1082,63 @@ mod tests {
     use super::*;
 
     #[test]
+    fn profile_names_are_checked_without_the_fixed_prefix_and_copies_keep_the_mappings() {
+        let mut s = Settings::default();
+        let original = s.current().profiles[1].clone();
+        let duplicate = format!(" {} ", original.name.to_uppercase());
+        assert_eq!(
+            profile_name_error(&s, &duplicate, None),
+            Some("已存在同名方案，请使用其他名称")
+        );
+        assert!(profile_name_error(&s, &duplicate, Some(&original.id)).is_none());
+        assert_eq!(profile_name_error(&s, "  ", None), Some("方案名称不能为空"));
+        let name = unique_name(
+            &original.name,
+            "的复制",
+            s.current().profiles.iter().map(|p| p.name.as_str()),
+        );
+        append_profile(&mut s, 1, name, &UndoHistory::default());
+        assert_eq!(s.profile().bindings, original.bindings);
+        assert_ne!(s.profile().id, original.id);
+        assert_eq!(s.profile().name, format!("{}的复制", original.name));
+        s.validate().unwrap();
+        let long = "长".repeat(128);
+        let first = unique_name(&long, "的复制", std::iter::empty());
+        let second = unique_name(&long, "的复制", [first.as_str()].into_iter());
+        assert_eq!(second.chars().count(), 128);
+        assert!(second.ends_with("的复制 2"));
+    }
+
+    #[test]
+    fn step_picker_keeps_builtin_keys_and_requires_an_explicit_target() {
+        let settings = Settings::default();
+        let menu = step_menu(&settings, &Action::Shortcut(String::new()));
+        assert!(
+            menu.iter()
+                .any(|(_, action)| mapping::custom_shortcut(action))
+        );
+        assert!(
+            menu.iter()
+                .any(|(_, action)| *action == Action::Shortcut("Enter".into()))
+        );
+        assert!(!menu.iter().any(|(_, action)| matches!(
+            action,
+            Action::MouseMode | Action::Disabled | Action::Switcher
+        )));
+        assert!(
+            menu.iter()
+                .any(|(_, action)| matches!(action, Action::Phrase(id) if id.is_empty()))
+        );
+        let targets = step_choices(&settings, None);
+        assert!(
+            targets
+                .iter()
+                .all(|(_, action)| mapping::reference(action).is_some()
+                    && !mapping::needs_reference(action))
+        );
+    }
+
+    #[test]
     fn nested_choices_exclude_all_paths_to_the_current_macro_but_allow_its_children() {
         let mut s = Settings::default();
         let first = s.macros.len();
@@ -900,6 +1164,6 @@ mod tests {
             let action = Action::Macro(format!("local-{n}"));
             assert_eq!(choices.iter().any(|(_, a)| a == &action), n == 0);
         }
-        assert_eq!(fresh_macro_name(&s.macros), "组合动作 5");
+        assert_eq!(fresh_macro_name(&s.macros), "新组合动作 5");
     }
 }

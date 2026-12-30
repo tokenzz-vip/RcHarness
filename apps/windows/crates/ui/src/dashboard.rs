@@ -34,13 +34,16 @@ impl Page {
             _ => self.title(),
         }
     }
-    fn symbol(self) -> Icon {
+    pub(super) fn symbol(self) -> Icon {
         let data = match self {
             Self::Mapping => {
                 r#"<rect x="1.4" y="5.2" width="21.2" height="13.6" rx="2.4"/><path d="M5 9h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M5 12h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1m3.4 0h.1M8 15h8"/>"#
             }
             Self::Apps => {
-                r#"<rect x="3" y="3.4" width="7.3" height="7.3" rx="1.6"/><rect x="3" y="13.7" width="7.3" height="7.3" rx="1.6"/><rect x="13.3" y="13.7" width="7.3" height="7.3" rx="1.6"/><path d="M17 2l1.7 3.1L22 7l-3.3 1.6L17 12l-1.6-3.4L12 7l3.4-1.9Z"/>"#
+                return glyph(
+                    r#"<g stroke-width="2"><rect x="2" y="2" width="8" height="8" rx="2"/><rect x="2" y="14" width="8" height="8" rx="2"/><rect x="14" y="14" width="8" height="8" rx="2"/><path d="M18 2C19 5 20 6 23 7C20 8 19 9 18 12C17 9 16 8 13 7C16 6 17 5 18 2Z"/></g>"#,
+                    24.,
+                );
             }
             Self::Profiles => {
                 r#"<rect x=".8" y="5" width="10.4" height="5.7" rx="1.2"/><rect x="3" y="14" width="9.6" height="5" rx="1.2"/><rect x="14.4" y="6.6" width="8.5" height="11.6" rx="1.5"/>"#
@@ -72,6 +75,12 @@ fn glyph(body: &str, size: f32) -> Icon {
 
 fn shade(dark: bool, light: u32, night: u32) -> Hsla {
     rgb(if dark { night } else { light }).into()
+}
+pub(super) fn error_color(cx: &App) -> Hsla {
+    shade(cx.theme().is_dark(), 0xae3040, 0xff9697)
+}
+pub(super) fn warning(cx: &App) -> Hsla {
+    shade(cx.theme().is_dark(), 0x8b4a08, 0xffbe72)
 }
 pub(super) fn page_bg(cx: &App) -> Hsla {
     shade(cx.theme().is_dark(), 0xf7f7f7, 0x1a1a1a)
@@ -122,11 +131,7 @@ fn remote_menu_item(
             },
             |ids| ids.contains(&remote.id),
         );
-        let status = if connected {
-            "按键已连接"
-        } else {
-            "未检测到按键连接"
-        };
+        let status = if connected { "已连接" } else { "未连接" };
         row()
             .flex_1()
             .gap(px(12.))
@@ -139,7 +144,7 @@ fn remote_menu_item(
                 .flex_1(),
             )
             .child(connection_dot(connected))
-            .id("remote-option")
+            .id(SharedString::from(format!("remote-option-{}", remote.id)))
             .role(gpui_kit::Role::Label)
             .aria_label(format!("{}，{status}", remote.short_name))
             .tooltip(move |w, cx| Tooltip::new(status).build(w, cx))
@@ -210,9 +215,18 @@ pub(super) fn theme(settings: &Settings, cx: &mut App) {
         t.primary_hover = colors.action.opacity(0.87);
         t.primary_active = colors.action.opacity(0.76);
         t.primary_foreground = rgb(0xffffff).into();
+        // GPUI buttons resolve their own palette even after primary changes.
+        t.button_primary = t.primary;
+        t.button_primary_foreground = t.primary_foreground;
+        t.button_primary_hover = t.primary_hover;
+        t.button_primary_active = t.primary_active;
+        t.button_secondary = shade(dark, 0xefefef, 0x363636);
+        t.button_secondary_hover = shade(dark, 0xe1e1e1, 0x444444);
+        t.button_secondary_active = shade(dark, 0xd1d1d1, 0x515151);
         t.ring = colors.ink;
         t.background = shade(dark, 0xffffff, 0x262626);
         t.foreground = shade(dark, 0x202020, 0xf1f1f1);
+        t.button_secondary_foreground = t.foreground;
         t.muted_foreground = shade(dark, 0x5c5c5c, 0xbdbdbd);
         t.muted = shade(dark, 0xf2f2f2, 0x363636);
         t.border = shade(dark, 0xe1e1e1, 0x414141);
@@ -223,18 +237,18 @@ pub(super) fn toggle(on: bool, cx: &App) -> Div {
     row()
         .w(px(32.))
         .h(px(18.))
-        .p(px(1.5))
+        .p(px(2.))
         .rounded_full()
         .flex_shrink_0()
         .bg(if on {
             cx.theme().primary
         } else {
-            shade(cx.theme().is_dark(), 0xc5c5c5, 0x565656)
+            cx.theme().foreground.opacity(0.16)
         })
         .when(on, |d| d.justify_end())
         .child(
             div()
-                .size(px(15.))
+                .size(px(14.))
                 .rounded_full()
                 .bg(rgb(0xffffff))
                 .shadow_sm(),
@@ -247,6 +261,11 @@ impl Dashboard {
         div().px(px(8.)).py(px(2.)).w_full().flex_shrink_0().child(
             div()
                 .id(("nav", page as usize))
+                .tab_index(0)
+                .focus_visible(|d| d.border_1().border_color(colors.ink))
+                .role(gpui_kit::Role::Tab)
+                .aria_label(page.title())
+                .aria_selected(selected)
                 .rounded(px(10.))
                 .w_full()
                 .h(px(60.))
@@ -259,13 +278,23 @@ impl Dashboard {
                 .text_color(if selected {
                     colors.ink
                 } else {
-                    cx.theme().foreground.opacity(0.8)
+                    cx.theme().foreground.opacity(0.76)
                 })
-                .hover(|d| d.bg(cx.theme().foreground.opacity(0.045)))
+                .when(!selected, |d| {
+                    d.hover(|d| {
+                        d.bg(cx.theme().foreground.opacity(0.035))
+                            .text_color(cx.theme().foreground.opacity(0.95))
+                    })
+                    .active(|d| d.bg(cx.theme().foreground.opacity(0.075)))
+                })
                 .when(selected, |d| {
                     d.bg(colors.selection).font_weight(FontWeight::SEMIBOLD)
                 })
-                .on_click(cx.listener(move |this, _, w, cx| this.navigate(page, w, cx)))
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if this.page != page {
+                        this.navigate(page, w, cx);
+                    }
+                }))
                 .child(row().size(px(28.)).justify_center().child(page.symbol()))
                 .child(
                     div()
@@ -347,10 +376,10 @@ impl Dashboard {
             let status = if connected {
                 rgb(0x35c759).into()
             } else {
-                shade(t.is_dark(), 0x8b4a08, 0xffbe72)
+                warning(cx)
             };
             let dot = div().size(px(8.)).rounded_full().bg(status);
-            row().gap(px(8.)).child(glyph(r#"<rect x="8" y="1.5" width="8" height="21" rx="2"/><circle cx="12" cy="7" r="2.2"/><path d="M10.8 12h.1m2.2 0h.1M10.8 15h.1m2.2 0h.1M10.8 18h.1"/>"#,22.).text_color(t.muted_foreground))
+            row().gap(px(8.)).child(row().w(px(13.)).justify_center().child(glyph(r#"<rect x="8" y="1.5" width="8" height="21" rx="2"/><circle cx="12" cy="7" r="2.2"/><path d="M10.8 12h.1m2.2 0h.1M10.8 15h.1m2.2 0h.1M10.8 18h.1"/>"#,22.).text_color(t.muted_foreground).flex_shrink_0()))
                 .child(div().flex().flex_col().gap(px(3.)).line_height(px(15.)).child(label)
                     .child(row().text_size(px(CAPTION_SIZE)).font_weight(FontWeight::MEDIUM).gap(px(6.)).child(dot)
                         .child(div().text_color(status).child(if connected{"已连接"}else{"未连接"}))
@@ -358,7 +387,7 @@ impl Dashboard {
                             d.child(battery_icon(Some(v)).text_color(t.muted_foreground))
                              .child(caption(format!("{v}%"), cx))
                         })))
-                .child(div().ml(px(8.)).child(arrow))
+                .child(div().ml(px(12.)).child(arrow))
         } else {
             row()
                 .w_full()
@@ -381,7 +410,7 @@ impl Dashboard {
                     .rounded(px(6.))
                     .border_1()
                     .border_color(t.border)
-                    .px(px(if header { 10. } else { 8. }))
+                    .px(px(if header { 12. } else { 8. }))
                     .bg(if header {
                         t.muted.opacity(0.8)
                     } else {
@@ -509,6 +538,10 @@ impl Dashboard {
             .child(
                 row()
                     .id("mapping-state")
+                    .role(gpui_kit::Role::Switch)
+                    .aria_label(if enabled { "映射中" } else { "已暂停" })
+                    .aria_toggled(enabled.into())
+                    .tab_index(0)
                     .cursor_pointer()
                     .tooltip(|w, cx| {
                         Tooltip::new("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
@@ -518,97 +551,20 @@ impl Dashboard {
                     .on_click(cx.listener(|this, _, _, cx| this.toggle_mapping(cx)))
                     .child(
                         div()
-                            .when(!enabled, |d| {
-                                d.text_color(shade(t.is_dark(), 0x8b4a08, 0xffbe72))
-                            })
+                            .when(!enabled, |d| d.text_color(warning(cx)))
                             .child(if enabled { "映射中" } else { "已暂停" }),
                     )
                     .child(toggle(enabled, cx)),
             )
             .child(self.device_menu(true, cx))
     }
-
-    pub(super) fn notice(&self, cx: &Context<Self>) -> Option<Div> {
-        if self.status.is_empty()
-            || matches!(self.status.as_str(), "已保存" | "已完成设置" | "已取消替换")
-        {
-            return None;
-        }
-        let expanded = self.expanded_status.as_ref() == Some(&self.status);
-        let long = self.status.chars().count() > 52 || self.status.contains('\n');
-        Some(
-            div()
-                .absolute()
-                .top(px(HEADER_HEIGHT))
-                .right(px(PAGE_PADDING))
-                .w(px(370.))
-                .p(px(14.))
-                .bg(panel_bg(cx))
-                .rounded(px(10.))
-                .border_1()
-                .border_color(cx.theme().border)
-                .shadow_lg()
-                .child(
-                    row()
-                        .items_start()
-                        .child(
-                            div().flex_1().min_w(px(0.)).child(
-                                div()
-                                    .id("notice-text")
-                                    .text_size(px(13.))
-                                    .line_height(px(18.))
-                                    .max_h(px(if expanded { 216. } else { 54. }))
-                                    .overflow_y_scroll()
-                                    .child(self.status.clone()),
-                            ),
-                        )
-                        .child(
-                            Button::new("notice-dismiss")
-                                .small()
-                                .ghost()
-                                .body_label("×")
-                                .tooltip("关闭")
-                                .on_click(cx.listener(|this, _, _, cx| {
-                                    this.status.clear();
-                                    this.expanded_status = None;
-                                    cx.notify();
-                                })),
-                        ),
-                )
-                .when(long, |d| {
-                    d.child(
-                        row()
-                            .justify_end()
-                            .pt(px(8.))
-                            .child(
-                                Button::new("notice-copy")
-                                    .ghost()
-                                    .small()
-                                    .body_label("复制详情")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        cx.write_to_clipboard(ClipboardItem::new_string(
-                                            this.status.clone(),
-                                        ))
-                                    })),
-                            )
-                            .child(
-                                Button::new("notice-expand")
-                                    .small()
-                                    .body_label(if expanded { "收起" } else { "展开详情" })
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.expanded_status =
-                                            (!expanded).then(|| this.status.clone());
-                                        cx.notify();
-                                    })),
-                            ),
-                    )
-                }),
-        )
-    }
 }
 
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.tools.recording().is_some() && !self.focus.is_focused(window) {
+            self.tools.stop();
+        }
         if let Some(guide) = &self.guide {
             return self
                 .guide_page(guide, cx)
@@ -644,12 +600,15 @@ impl Render for Dashboard {
             .relative()
             .size_full()
             .track_focus(&self.focus)
+            .capture_key_up(cx.listener(Self::record_key_up))
+            .on_modifiers_changed(cx.listener(Self::record_modifiers))
             .flex()
             .bg(page_bg(cx))
             .text_color(cx.theme().foreground)
             .text_size(px(13.))
             .capture_key_down(cx.listener(|this, event: &KeyDownEvent, w, cx| {
-                if this.voice_picker_open(cx) {
+                // Open menus handle Enter, arrows and Esc before their parent sheet.
+                if gpui_kit::component::GlobalState::is_in_deferred_context(cx) {
                     return;
                 }
                 if this.tools.picking() {
@@ -665,8 +624,13 @@ impl Render for Dashboard {
                     cx.stop_propagation();
                     w.prevent_default();
                     this.save_sheet(cx);
+                } else if this.library_key(event, w, cx) {
+                    cx.stop_propagation();
+                    w.prevent_default();
                 } else if !event.is_held && event.keystroke.key == "escape" {
-                    if this.feedback.is_some() {
+                    if this.pending.is_some() || this.confirm_clear {
+                        this.cancel_confirmation(w, cx);
+                    } else if this.feedback.is_some() {
                         if !this.feedback_busy(cx) {
                             this.feedback = None;
                         }
@@ -691,16 +655,23 @@ impl Render for Dashboard {
                     .flex()
                     .flex_col()
                     .child(self.header(cx))
-                    .child(content),
+                    .child(content)
+                    .children(self.undo_controls(cx)),
             )
+            .when(!self.notices.needs_attention(), |root| {
+                root.children(self.notice(cx))
+            })
             .when(
                 self.page == Page::Mapping && !self.tools.picking(),
                 |root| root.children(self.mapping_sheet(cx)),
             )
+            .children(self.library_sheet(cx))
+            .children(self.import_sheet(cx))
+            .children(self.clear_statistics_sheet(cx))
             .children(self.feedback.as_ref().map(|form| form.render(self, cx)))
-            .children(self.notice(cx))
-            .when(self.page == Page::Mapping, |root| {
-                root.children(self.shortcut_picker(cx))
+            .children(self.shortcut_picker(cx))
+            .when(self.notices.needs_attention(), |root| {
+                root.children(self.notice(cx))
             })
     }
 }

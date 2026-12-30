@@ -11,10 +11,13 @@ mod google;
 #[cfg(windows)]
 mod raw;
 #[cfg(windows)]
+mod xiaomi;
+#[cfg(windows)]
 #[derive(Clone, Default)]
 pub(crate) struct Readers {
     google: google::Readers,
     g10: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    xiaomi_f5: xiaomi::VoiceKey,
 }
 
 #[cfg(windows)]
@@ -51,6 +54,21 @@ pub struct Monitor {
     pub(crate) readers: Readers,
     #[cfg(windows)]
     _worker: raw::Worker,
+}
+
+impl Monitor {
+    /// Only the verified Xiaomi keyboard collection can own this press.
+    pub(crate) fn protect_voice_f5(&self) -> bool {
+        #[cfg(windows)]
+        return self.readers.xiaomi_f5.arm();
+        #[cfg(not(windows))]
+        false
+    }
+
+    pub fn stop_voice_filter(&self) {
+        #[cfg(windows)]
+        self.readers.xiaomi_f5.disarm();
+    }
 }
 
 /// Take a read-only snapshot on a background thread. Do not register another

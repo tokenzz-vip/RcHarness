@@ -45,9 +45,9 @@ fn amount(value: u64, voice: bool) -> String {
     }
     let tenths = value.saturating_add(50) / 100;
     if tenths.is_multiple_of(10) {
-        (tenths / 10).to_string()
+        format!("{}秒", tenths / 10)
     } else {
-        format!("{}.{}", tenths / 10, tenths % 10)
+        format!("{}.{}秒", tenths / 10, tenths % 10)
     }
 }
 
@@ -90,7 +90,7 @@ fn annotations(bars: Vec<Rc<Bar>>, voice: bool) -> impl IntoElement {
                     labels.push(
                         Text::new(
                             bar.date.clone(),
-                            point(px(x.min(width - half)), px(y)),
+                            point(px(x.clamp(half, (width - half).max(half))), px(y)),
                             color,
                         )
                         .font_size(px(11.))
@@ -114,7 +114,7 @@ fn chart(summary: &UsageSummary, voice: bool, cx: &App) -> Div {
         Resolution::Year => "按年汇总",
     };
     let title = if voice {
-        "语音时长（秒）"
+        "语音时长"
     } else {
         "按键次数"
     };
@@ -160,9 +160,9 @@ fn chart(summary: &UsageSummary, voice: bool, cx: &App) -> Div {
     if peak == 0 {
         return panel.child(plot.flex().items_center().justify_center().child(caption(
             if voice {
-                "还没有语音记录。"
+                "此时间范围内还没有语音记录"
             } else {
-                "还没有按键记录。"
+                "此时间范围内还没有按键记录"
             },
             cx,
         )));
@@ -218,10 +218,10 @@ mod tests {
 
     #[test]
     fn usage_labels_include_zeros_and_round_only_voice_to_tenths() {
-        assert_eq!(amount(0, true), "0");
-        assert_eq!(amount(7000, true), "7");
-        assert_eq!(amount(7250, true), "7.3");
-        assert_eq!(amount(7999, true), "8");
+        assert_eq!(amount(0, true), "0秒");
+        assert_eq!(amount(7000, true), "7秒");
+        assert_eq!(amount(7250, true), "7.3秒");
+        assert_eq!(amount(7999, true), "8秒");
         assert_eq!(amount(7250, false), "7250");
     }
 

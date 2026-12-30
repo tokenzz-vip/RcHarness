@@ -105,7 +105,7 @@ fn single(token: &str) -> bool {
         .any(|key| key.eq_ignore_ascii_case(token))
 }
 
-fn canonical(key: &str) -> &str {
+pub(super) fn canonical(key: &str) -> &str {
     match key.to_ascii_lowercase().as_str() {
         "control" => "Ctrl",
         "meta" | "windows" => "Win",
@@ -167,6 +167,11 @@ impl Selection {
                 } else {
                     draft.main = Some(token.to_owned());
                 }
+            }
+            // A saved pair like LCtrl+RAlt has no single key to highlight.
+            // Preserve the pair in the preview until either side is chosen.
+            if value.contains('+') && draft.main.as_deref().is_some_and(single) {
+                draft.main = None;
             }
             // A legacy modifier-only binding has no main key to edit.
             if draft.main.is_none() {
@@ -269,6 +274,18 @@ mod tests {
         assert_eq!(draft.shortcut(), None);
         draft.choose("K");
         assert_eq!(draft.shortcut().as_deref(), Some("Shift+K"));
+    }
+
+    #[test]
+    fn a_pair_of_physical_modifiers_does_not_preselect_the_last_one() {
+        for (pair, last) in [("LCtrl+RAlt", "RAlt"), ("LWin+RWin", "RWin")] {
+            let mut draft = Selection::new(pair);
+            assert!(pair.split('+').all(|key| !draft.selected(key)));
+            assert_eq!(draft.shortcut().as_deref(), Some(pair));
+            draft.choose(last);
+            assert_eq!(draft.shortcut().as_deref(), Some(last));
+            assert!(draft.selected(last));
+        }
     }
 
     #[test]

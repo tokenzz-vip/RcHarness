@@ -123,11 +123,30 @@ struct Layout {
 }
 
 impl Layout {
+    // A photo without action cards shares the fitted button outlines and
+    // directional sectors, but has no leaders or offset within its frame.
+    fn photo(artwork: &str, width: f32, image_h: f32) -> Self {
+        Self {
+            left: &[],
+            right: &[],
+            markers: layout(artwork).1,
+            height: image_h,
+            gap: 0.,
+            card: 0.,
+            center: width,
+            width,
+            image_h,
+            top: 0.,
+            g10: artwork == G10_ARTWORK,
+            cast: artwork == "controller-dashboard-google-g9n9n.png",
+            pro: artwork == "controller-dashboard-xiaomi-remote.png",
+        }
+    }
+
     fn new(artwork: &str, width: f32, available: f32) -> Self {
-        let g10 = artwork == G10_ARTWORK;
-        let cast = artwork == "controller-dashboard-google-g9n9n.png";
-        let pro = artwork == "controller-dashboard-xiaomi-remote.png";
-        let (aspect, markers) = super::layout(artwork);
+        let aspect = layout(artwork).0;
+        let photo = Self::photo(artwork, aspect, 1.);
+        let Self { g10, cast, .. } = photo;
         let left: &[_] = if g10 {
             &[
                 "power",
@@ -184,17 +203,14 @@ impl Layout {
         Self {
             left,
             right,
-            markers,
             height,
             gap,
             card,
             center,
-            width: image_h * aspect,
-            image_h,
             top,
-            cast,
-            pro,
-            g10,
+            image_h,
+            width: image_h * aspect,
+            ..photo
         }
     }
     fn location(self, key: &str) -> (f32, f32) {
@@ -271,7 +287,7 @@ impl Layout {
             };
         (diameter, diameter)
     }
-    // Keep OK and all quadrants distinct while enlarging the narrow volume rocker.
+    // Separate keyboard focus rectangles. Mouse input uses input_at instead.
     fn hit_size(self, key: &str) -> (f32, f32) {
         let (w, h) = self.button(key);
         if DIRECTIONS.contains(&key) {
@@ -282,37 +298,98 @@ impl Layout {
             (w.max(14.), h)
         }
     }
-    // Test against the same 320 × 1024 outlines that paint the G10.
-    // In particular, neither the diagonals nor the gap around OK is a key.
-    fn g10_at(self, x: f32, y: f32) -> Option<&'static str> {
-        let scale = self.width / 320.;
+    fn corner_radius(self, key: &str, w: f32, h: f32) -> f32 {
+        if self.g10 && key != "buttonA" {
+            10. * self.width / 320.
+        } else {
+            w.max(h)
+        }
+    }
+
+    fn highlight(self, key: &str, center: (f32, f32), pressed: bool, cx: &App) -> Div {
+        let (w, h) = self.button(key);
+        let tint = cx.theme().ring;
+        div()
+            .absolute()
+            .left(px(center.0 - w / 2.))
+            .top(px(center.1 - h / 2.))
+            .w(px(w))
+            .h(px(h))
+            .rounded(px(self.corner_radius(key, w, h)))
+            .border(px(if pressed { 2. } else { 1.25 }))
+            .border_color(tint.opacity(if pressed { 1. } else { 0.9 }))
+            .bg(tint.opacity(if pressed { 0.24 } else { 0.10 }))
+    }
+
+    // The Chromecast's inner and outer ring are offset ellipses. Use the
+    // same sector vertices for painting and for pointer hit testing.
+    fn sector(self, angle: f32) -> [(f32, f32); 42] {
         let (cx, cy) = self.location("buttonA");
-        let (dx, dy) = (x - cx * self.width, y - cy * self.image_h);
-        let radius = dx.hypot(dy);
-        if radius <= 44. * scale {
-            return Some("buttonA");
+        std::array::from_fn(|index| {
+            let outer = index < 21;
+            let (x, rx, ry) = match (self.cast, outer) {
+                (true, true) => (0.448, self.width * 0.356, self.image_h * 0.135),
+                (true, false) => (cx, self.width * 0.139, self.image_h * 0.051),
+                (false, _) if self.g10 => {
+                    let r = self.width * (if outer { 116. } else { 48. }) / 320.;
+                    (cx, r, r)
+                }
+                _ => {
+                    let r = self.width * if outer { 0.415 } else { 0.225 };
+                    (cx, r, r)
+                }
+            };
+            let step = if outer { index } else { 41 - index };
+            let a = (angle + (step as f32 - 10.) * 4.2).to_radians();
+            (
+                x * self.width + rx * a.cos(),
+                cy * self.image_h + ry * a.sin(),
+            )
+        })
+    }
+
+    fn input_at(self, x: f32, y: f32) -> Option<&'static str> {
+        if !(0. ..self.width).contains(&x) || !(0. ..self.image_h).contains(&y) {
+            return None;
         }
-        if (48. * scale..=116. * scale).contains(&radius)
-            && dx.abs().min(dy.abs()) <= radius * 42_f32.to_radians().sin()
-        {
-            return Some(if dx.abs() > dy.abs() {
-                if dx < 0. { "dpadLeft" } else { "dpadRight" }
-            } else if dy < 0. {
-                "dpadUp"
-            } else {
-                "dpadDown"
-            });
-        }
-        self.markers.iter().find_map(|&(key, u, v)| {
-            if key == "buttonA" || DIRECTIONS.contains(&key) {
+        if let Some(key) = self.markers.iter().find_map(|&(key, u, v)| {
+            if DIRECTIONS.contains(&key) {
                 return None;
             }
             let (w, h) = self.button(key);
-            let r = 10. * scale;
-            let a = (x - u * self.width).abs() - w / 2. + r;
-            let b = (y - v * self.image_h).abs() - h / 2. + r;
-            (a.max(0.).hypot(b.max(0.)) <= r).then_some(key)
-        })
+            let a = (x - u * self.width).abs();
+            let b = (y - v * self.image_h).abs();
+            let inside = if self.g10 && key != "buttonA"
+                || self.cast && matches!(key, "leftShoulder" | "rightShoulder")
+            {
+                let r = self.corner_radius(key, w, h).min(w.min(h) / 2.);
+                (a - w / 2. + r).max(0.).hypot((b - h / 2. + r).max(0.)) <= r
+            } else {
+                (2. * a / w).hypot(2. * b / h) <= 1.
+            };
+            inside.then_some(key)
+        }) {
+            return Some(key);
+        }
+        let (_, cy) = self.location("buttonA");
+        if (y - cy * self.image_h).abs() > self.width * 0.5 {
+            return None;
+        }
+        for (key, angle) in DIRECTIONS.into_iter().zip([-90., 90., 180., 0.]) {
+            let vertices = self.sector(angle);
+            let mut inside = false;
+            let mut prev = vertices[vertices.len() - 1];
+            for (u, v) in vertices {
+                if (v > y) != (prev.1 > y) && x < (prev.0 - u) * (y - v) / (prev.1 - v) + u {
+                    inside = !inside;
+                }
+                prev = (u, v);
+            }
+            if inside {
+                return Some(key);
+            }
+        }
+        None
     }
 
     fn left_edge(self) -> f32 {
@@ -365,48 +442,30 @@ impl Layout {
                                 path.line_to(p(x - dir * 4., y + 2.5));
                             }
                             if let Ok(path) = path.build() {
-                                window.paint_path(path, if emphasis { t.primary } else { base });
+                                window.paint_path(path, if emphasis { t.ring } else { base });
                             }
                         }
                     }
                 }
                 // Light only the relevant sector of the ring. The Chromecast photo
                 // has offset inner and outer ellipses.
-                let (cx0, cy0) = self.location("buttonA");
                 for (key, angle) in DIRECTIONS.into_iter().zip([-90., 90., 180., 0.]) {
                     if !active(key) {
                         continue;
                     }
-                    let mut vertices = Vec::with_capacity(42);
-                    for outer in [true, false] {
-                        let (x, rx, ry) = match (self.cast, outer) {
-                            (true, true) => (0.448, self.width * 0.356, self.image_h * 0.135),
-                            (true, false) => (cx0, self.width * 0.139, self.image_h * 0.051),
-                            (false, _) if self.g10 => {
-                                let r = self.width * (if outer { 116. } else { 48. }) / 320.;
-                                (cx0, r, r)
-                            }
-                            (false, _) => {
-                                let r = self.width * if outer { 0.415 } else { 0.225 };
-                                (cx0, r, r)
-                            }
-                        };
-                        for i in 0..=20 {
-                            let a = (angle + (i as f32 - 10.) * if outer { 4.2 } else { -4.2 })
-                                .to_radians();
-                            vertices.push(p(
-                                self.left_edge() + x * self.width + rx * a.cos(),
-                                self.top + cy0 * self.image_h + ry * a.sin(),
-                            ));
-                        }
-                    }
+                    let vertices = self
+                        .sector(angle)
+                        .map(|(x, y)| p(self.left_edge() + x, self.top + y));
+                    let pressed = held.contains(key);
                     for (mut path, color) in [
                         (
                             PathBuilder::fill(),
-                            t.primary
-                                .opacity(if held.contains(key) { 0.24 } else { 0.10 }),
+                            t.ring.opacity(if pressed { 0.24 } else { 0.10 }),
                         ),
-                        (PathBuilder::stroke(px(1.6)), t.primary),
+                        (
+                            PathBuilder::stroke(px(if pressed { 2. } else { 1.25 })),
+                            t.ring.opacity(if pressed { 1. } else { 0.9 }),
+                        ),
                     ] {
                         path.add_polygon(&vertices, true);
                         if let Ok(path) = path.build() {
@@ -420,6 +479,26 @@ impl Layout {
         .inset_0()
         .size_full()
     }
+}
+
+pub(crate) fn live_highlights(
+    artwork: &str,
+    width: f32,
+    height: f32,
+    held: std::collections::BTreeSet<&'static str>,
+    cx: &App,
+) -> Div {
+    let photo = Layout::photo(artwork, width, height);
+    let mut layer = div().absolute().inset_0().size_full();
+    for &(key, x, y) in photo.markers {
+        if held.contains(key) && !DIRECTIONS.contains(&key) {
+            layer = layer.child(photo.highlight(key, (x * width, y * height), true, cx));
+        }
+    }
+    if held.iter().any(|key| DIRECTIONS.contains(key)) {
+        layer = layer.child(photo.connectors(None, held));
+    }
+    layer
 }
 
 pub(crate) type OverviewAnchors = Vec<(&'static str, f32)>;
@@ -440,7 +519,6 @@ impl Dashboard {
         let t = cx.theme();
         let hits = l.markers.iter().enumerate().map(|(i, &(key, x, y))| {
             let directional = DIRECTIONS.contains(&key);
-            let (w, h) = l.button(key);
             let pressed = self.physical_pressed(key);
             let active = self.emphasized(key);
             let (hit_w, hit_h) = l.hit_size(key);
@@ -448,34 +526,26 @@ impl Dashboard {
                 .id(("remote-key", i))
                 .role(Role::Button)
                 .aria_label(mapping_name(self.settings.remote(), key))
+                .aria_description("编辑此按键的动作")
+                .tab_index(0)
+                .focus_visible(|d| d.rounded_full().border_1().border_color(t.ring))
                 .absolute()
                 .left(px(l.left_edge() + x * l.width - hit_w / 2.))
                 .top(px(l.top + y * l.image_h - hit_h / 2.))
                 .w(px(hit_w))
                 .h(px(hit_h))
-                .cursor_pointer()
                 .when(active && !directional, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px((hit_w - w) / 2.))
-                            .top(px((hit_h - h) / 2.))
-                            .w(px(w))
-                            .h(px(h))
-                            .rounded(px(if l.g10 && key != "buttonA" {
-                                10. * l.width / 320.
-                            } else {
-                                w.max(h)
-                            }))
-                            .border(px(if pressed { 2. } else { 1.5 }))
-                            .border_color(t.primary)
-                            .bg(t.primary.opacity(if pressed { 0.24 } else { 0.10 })),
-                    )
+                    d.child(l.highlight(key, (hit_w / 2., hit_h / 2.), pressed, cx))
                 })
-                .on_hover(
-                    cx.listener(move |this, inside, _, cx| this.preview_key(key, *inside, cx)),
+                .on_click(
+                    cx.listener(move |this, event: &gpui_kit::ClickEvent, w, cx| {
+                        // Mouse clicks belong to the outline overlay. The keyboard
+                        // and assistive technologies activate these focus targets.
+                        if !matches!(event, gpui_kit::ClickEvent::Mouse(_)) {
+                            this.open_trigger(key, 0, w, cx);
+                        }
+                    }),
                 )
-                .on_click(cx.listener(move |this, _, w, cx| this.open_trigger(key, 0, w, cx)))
                 .test_support()
         });
         div()
@@ -509,56 +579,59 @@ impl Dashboard {
                     .line_height(px(14.)),
             )
             .children(hits)
-            .when(l.g10, |d| {
+            .child({
                 use gpui_kit::{ClickEvent, MouseMoveEvent};
                 let origin = std::rc::Rc::new(std::cell::Cell::new(point(px(0.), px(0.))));
                 let marker = origin.clone();
                 let at = move |position: gpui_kit::Point<gpui_kit::Pixels>| {
                     let p = position - origin.get();
-                    l.g10_at(p.x.into(), p.y.into())
+                    l.input_at(p.x.into(), p.y.into())
                 };
                 let hover = at.clone();
-                d.child(
-                    div()
-                        .id("g10-outline")
-                        .absolute()
-                        .occlude()
-                        .left(px(l.left_edge()))
-                        .top(px(l.top))
-                        .w(px(l.width))
-                        .h(px(l.image_h))
-                        .child(
-                            canvas(
-                                move |bounds, _, _| marker.set(bounds.origin),
-                                |_, _, _, _| {},
-                            )
-                            .size_full(),
+                div()
+                    .id("remote-outline")
+                    .absolute()
+                    .occlude()
+                    .left(px(l.left_edge()))
+                    .top(px(l.top))
+                    .w(px(l.width))
+                    .h(px(l.image_h))
+                    .child(
+                        canvas(
+                            move |bounds, _, _| marker.set(bounds.origin),
+                            |_, _, _, _| {},
                         )
-                        .when(self.diagram.is_some(), |d| d.cursor_pointer())
-                        .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
-                            let key = hover(e.position);
-                            if this.edit.is_none() && !this.confirm_reset && this.diagram != key {
-                                this.diagram = key;
-                                cx.notify();
-                            }
-                        }))
-                        .on_hover(cx.listener(|this, inside: &bool, _, cx| {
-                            if !*inside && let Some(key) = this.diagram {
-                                this.preview_key(key, false, cx);
-                            }
-                        }))
-                        .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                            let Some(key) = at(e.position()) else {
-                                return;
-                            };
-                            if let ClickEvent::Mouse(mouse) = e
-                                && at(mouse.down.position) != Some(key)
-                            {
-                                return;
-                            }
-                            this.open_trigger(key, 0, w, cx);
-                        })),
-                )
+                        .size_full(),
+                    )
+                    .when_some(self.diagram, |d, key| {
+                        let help = format!("点击编辑{}", mapping_name(self.settings.remote(), key));
+                        d.cursor_pointer().tooltip(move |w, cx| {
+                            gpui_kit::component::tooltip::Tooltip::new(help.clone()).build(w, cx)
+                        })
+                    })
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
+                        let key = hover(e.position);
+                        if this.edit.is_none() && !this.confirm_reset && this.diagram != key {
+                            this.diagram = key;
+                            cx.notify();
+                        }
+                    }))
+                    .on_hover(cx.listener(|this, inside: &bool, _, cx| {
+                        if !*inside && let Some(key) = this.diagram {
+                            this.preview_key(key, false, cx);
+                        }
+                    }))
+                    .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                        let Some(key) = at(e.position()) else {
+                            return;
+                        };
+                        if let ClickEvent::Mouse(mouse) = e
+                            && at(mouse.down.position) != Some(key)
+                        {
+                            return;
+                        }
+                        this.open_trigger(key, 0, w, cx);
+                    }))
             })
             .child(
                 l.connectors(
@@ -701,14 +774,43 @@ mod tests {
         for height in [411., 459., 468.] {
             let l = Layout::new(G10_ARTWORK, 971., height);
             for &(key, x, y) in l.markers {
-                assert_eq!(l.g10_at(x * l.width, y * l.image_h), Some(key));
+                assert_eq!(l.input_at(x * l.width, y * l.image_h), Some(key));
             }
-            let at = |x: f32, y: f32| l.g10_at(x * l.width / 320., y * l.image_h / 1024.);
+            let at = |x: f32, y: f32| l.input_at(x * l.width / 320., y * l.image_h / 1024.);
             assert_eq!(at(160., 243.), None);
             assert_eq!(at(220., 229.), None);
             assert_eq!(at(204., 213.), Some("dpadUp"));
             assert_eq!(at(160., 622.), Some("options"));
             assert_eq!(at(160., 429.), None);
+        }
+    }
+
+    #[test]
+    fn live_and_editor_outlines_follow_each_remote_at_both_sizes() {
+        for remote in remotes() {
+            let aspect = layout(&remote.artwork).0;
+            for height in [400., 356_f32.min(90. / aspect)] {
+                let l = Layout::photo(&remote.artwork, height * aspect, height);
+                for &(key, x, y) in l.markers {
+                    assert_eq!(
+                        l.input_at(x * l.width, y * l.image_h),
+                        Some(key),
+                        "{}",
+                        remote.id
+                    );
+                }
+                let (x, y) = l.location("buttonA");
+                let (x, y) = (x * l.width, y * l.image_h);
+                // The outer edge is still part of the key far beyond its marker.
+                let offset = l.width * 0.30;
+                assert_eq!(l.input_at(x + offset, y), Some("dpadRight"));
+                assert_eq!(l.input_at(x, y - offset), Some("dpadUp"));
+                assert_eq!(l.input_at(0., 0.), None);
+                assert_eq!(l.input_at(x, l.image_h * 0.94), None);
+                if !l.cast {
+                    assert_eq!(l.input_at(x + offset * 0.75, y - offset * 0.75), None);
+                }
+            }
         }
     }
 

@@ -154,6 +154,31 @@ impl Runtime {
         self.popup.hide();
         self.panel = None;
     }
+    fn input_panel(&mut self) -> Option<&mut Panel> {
+        self.panel.as_mut().filter(|p| p.captures_input())
+    }
+    fn toggle_overview(&mut self, s: &Settings) {
+        if self.panel.is_some() {
+            self.close();
+        } else {
+            self.panel = Some(Panel::overview(self.engine.mouse_mode(), &self.held));
+            self.refresh_panel(s);
+        }
+    }
+    fn refresh_overview(&mut self, s: &Settings) {
+        if let Some(Panel::Overview { mouse, held }) = &mut self.panel
+            && (*mouse != self.engine.mouse_mode() || *held != self.held)
+        {
+            *mouse = self.engine.mouse_mode();
+            held.clone_from(&self.held);
+            self.refresh_panel(s);
+        }
+    }
+    pub(super) fn refresh_shortcuts(&mut self, s: &Settings) {
+        if matches!(self.panel, Some(Panel::Overview { .. })) {
+            self.refresh_panel(s);
+        }
+    }
     fn refresh_panel(&mut self, s: &Settings) {
         if let Some(p) = &self.panel {
             self.popup.show(&p.content(s));
@@ -168,7 +193,7 @@ impl Dashboard {
     pub(super) fn cancel(&mut self) {
         self.cancel_input(false);
     }
-    fn cancel_input(&mut self, keep_mouse_mode: bool) {
+    pub(super) fn cancel_input(&mut self, keep_mouse_mode: bool) {
         self.stop_audio_test();
         let rt = &mut self.runtime;
         rt.close();
@@ -202,10 +227,10 @@ impl Dashboard {
         if self.runtime.dirty.take().is_some()
             && let Err(e) = self.settings.save(&self.path)
         {
-            self.status = format!("自动保存失败 · {e}");
+            self.notices.error(format!("自动保存失败 · {e}"));
         }
     }
-    pub(super) fn restart(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn restart(&mut self, cx: &mut Context<Self>) -> bool {
         self.cancel_input(true);
         if let Some(g) = &mut self.guide
             && g.step >= GuideStep::Audio
@@ -219,7 +244,7 @@ impl Dashboard {
             }
             self.runtime.reconnect(&self.settings, self.guide.as_ref());
         }
-        self.save(cx);
+        self.save(cx)
     }
     pub(super) fn toggle_mapping(&mut self, cx: &mut Context<Self>) {
         if self.guide.is_none() {
@@ -252,15 +277,12 @@ impl Dashboard {
         let effects = rt
             .engine
             .set_mouse_mode(&mut self.settings, rt.now(), enabled);
-        if let Some(Panel::Overview { mouse }) = &mut rt.panel {
-            *mouse = enabled;
-            rt.refresh_panel(&self.settings);
-        }
+        rt.refresh_overview(&self.settings);
         self.effects(effects);
         cx.notify();
     }
 
-    fn show_panel(&mut self, p: Panel) {
+    fn show_modal_panel(&mut self, p: Panel) {
         self.cancel_input(true);
         self.runtime.panel = Some(p);
         self.runtime.refresh_panel(&self.settings);
@@ -279,7 +301,7 @@ impl Dashboard {
                     .any(|a| a.enabled && a.exe.eq_ignore_ascii_case(&exe))
                     && let Err(e) = platform::activate(&exe)
                 {
-                    self.status = e;
+                    self.notices.error(e);
                 }
             }
             Response::Execute(action) => {
@@ -292,7 +314,13 @@ impl Dashboard {
     }
 
     fn effects(&mut self, effects: Vec<Effect>) {
+        let mut starting_voice = false;
         for effect in effects {
+            if matches!(effect, Effect::DrainVoice(_) | Effect::Voice(false))
+                && let Some(monitor) = &self.runtime.monitor
+            {
+                monitor.stop_voice_filter();
+            }
             let starting_g10 = matches!(effect, Effect::VoiceTap(_, TapEdge::Start))
                 && self.settings.remote().is_g10()
                 && self.settings.current().remote_mic;
@@ -339,6 +367,7 @@ impl Dashboard {
                     }
                 }
                 Effect::Voice(on) => {
+                    starting_voice = on;
                     self.runtime.voice_key.capture(on);
                     if on {
                         self.stop_audio_test();
@@ -370,18 +399,15 @@ impl Dashboard {
                     held,
                     at_ms,
                 } => {
-                    if let Some(panel) = Panel::switcher(
+                    let panel = Panel::switcher(
                         &self.settings,
                         &self.running_apps(),
                         &self.runtime.front,
                         trigger,
                         held,
                         at_ms,
-                    ) {
-                        self.show_panel(panel);
-                    } else {
-                        self.status = "当前没有已启用且正在运行的应用".into();
-                    }
+                    );
+                    self.show_modal_panel(panel);
                 }
                 Effect::OpenApp(exe) => {
                     if self
@@ -391,15 +417,24 @@ impl Dashboard {
                         .any(|a| a.enabled && a.exe.eq_ignore_ascii_case(&exe))
                         && let Err(e) = platform::open_app(&exe)
                     {
-                        self.status = e;
+                        self.notices.error(e);
                     }
                 }
-                Effect::Overview => self.show_panel(Panel::Overview {
-                    mouse: self.runtime.engine.mouse_mode(),
-                }),
-                Effect::PhrasePad => self.show_panel(Panel::phrases(&self.settings)),
+                Effect::Overview => self.runtime.toggle_overview(&self.settings),
+                Effect::PhrasePad => self.show_modal_panel(Panel::phrases(&self.settings)),
                 _ => {
-                    if let Err(e) = self.runtime.sender.send(&effect) {
+                    let rt = &mut self.runtime;
+                    let result = if std::mem::take(&mut starting_voice)
+                        && let Some(monitor) = &rt.monitor
+                    {
+                        rt.sender.send_voice_start(&effect, monitor)
+                    } else {
+                        rt.sender.send(&effect)
+                    };
+                    if let Err(e) = result {
+                        if let Some(monitor) = &rt.monitor {
+                            monitor.stop_voice_filter();
+                        }
                         if let Some(g) = &mut self.guide {
                             g.reset_trial();
                         }
@@ -421,7 +456,7 @@ impl Dashboard {
                         }
                         rt.sender.release();
                         rt.tap_sync.reset();
-                        self.status = e;
+                        self.notices.error(e);
                         break;
                     }
                     if starting_g10 {
@@ -439,10 +474,11 @@ impl Dashboard {
         let live = self.readiness();
         let rt = &mut self.runtime;
         if key == "options" && self.settings.mapping_enabled {
+            let captured = rt.input_panel().is_some();
             let tap = self.settings.current().voice_toggle
                 && self.settings.remote().supports_mic_toggle()
                 && !rt.engine.switching()
-                && rt.panel.is_none();
+                && !captured;
             let stopping = rt.engine.voice_busy() && !rt.engine.voice_active();
             if source == Source::HidTap && !tap {
                 return;
@@ -453,7 +489,7 @@ impl Dashboard {
                 || live.voice_ready && !output_missing
                 || rt.engine.voice_active()
                 || rt.engine.switching()
-                || rt.panel.is_some();
+                || captured;
             let allowed = can_start && !(tap && stopping);
             let accepted = if self.settings.remote().is_g10() {
                 rt.voice_key
@@ -463,12 +499,15 @@ impl Dashboard {
             };
             if !accepted {
                 if !can_start && input == Input::Down {
-                    self.status = if output_missing {
-                        "请先选择可用的接收设备。"
+                    if output_missing {
+                        self.notices
+                            .fault(NoticeSource::Receiver, "请先选择可用的接收设备。");
                     } else {
-                        "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。"
+                        self.notices.fault(
+                            NoticeSource::Voice,
+                            "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。",
+                        );
                     }
-                    .into();
                 }
                 return;
             }
@@ -495,7 +534,7 @@ impl Dashboard {
         if input == Input::Down && self.guide.is_none() {
             rt.dirty.get_or_insert_with(Instant::now);
         }
-        if rt.panel.is_none()
+        if rt.input_panel().is_none()
             && input != Input::Cancel
             && rt.engine.next_deadline_ms().is_some_and(|t| t <= ms)
         {
@@ -505,7 +544,7 @@ impl Dashboard {
             self.effects(due);
         }
         let rt = &mut self.runtime;
-        if let Some(p) = rt.panel.as_mut() {
+        if let Some(p) = rt.input_panel() {
             let response = p.handle(key, input, ms);
             self.respond(response);
         } else {
@@ -574,6 +613,7 @@ impl Dashboard {
                         continue;
                     }
                     self.runtime.voice_ready = true;
+                    self.notices.resolve(NoticeSource::Voice);
                     self.runtime.voice_status = "蓝牙语音已连接".into();
                 }
                 voice::Event::Battery(level) => {
@@ -689,9 +729,9 @@ impl Dashboard {
                 tap_sync::Action::Drained(id) => rt.engine.drained(id, now),
                 tap_sync::Action::Closed | tap_sync::Action::NoResponse => {
                     if action == tap_sync::Action::NoResponse {
-                        self.status =
-                            "未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。"
-                                .into();
+                        self.notices.warn(
+                            "未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。",
+                        );
                         if let Some(guide) = &mut self.guide {
                             guide.reset_trial();
                         }
@@ -743,7 +783,7 @@ impl Dashboard {
                 TrayAction::Repository => cx.open_url(updates::REPOSITORY),
                 TrayAction::Website => cx.open_url(updates::WEBSITE),
                 TrayAction::Show | TrayAction::Guide | TrayAction::Reset => {
-                    if self.runtime.engine.switching() || self.runtime.panel.is_some() {
+                    if self.runtime.engine.switching() || self.runtime.input_panel().is_some() {
                         self.cancel_input(true);
                     }
                     cx.activate(true);
@@ -766,20 +806,13 @@ impl Dashboard {
                 TrayAction::Mapping => self.toggle_mapping(cx),
                 TrayAction::Mouse => self.toggle_mouse(cx),
                 TrayAction::Overview if !self.settings.mapping_enabled => continue,
-                TrayAction::Overview => {
-                    if self.runtime.panel.is_some() {
-                        self.runtime.close();
-                    } else {
-                        self.show_panel(Panel::Overview {
-                            mouse: self.runtime.engine.mouse_mode(),
-                        });
-                    }
-                }
+                TrayAction::Overview => self.runtime.toggle_overview(&self.settings),
             }
         }
         let mut changed = false;
         if self.runtime.check_app.elapsed() >= Duration::from_millis(250) {
             self.runtime.check_app = Instant::now();
+            changed |= self.notices.expire(self.runtime.check_app);
             self.poll_updates(cx);
             if self.page == Page::Statistics {
                 let today = platform::local_day();
@@ -809,19 +842,15 @@ impl Dashboard {
                 && let Some(exe) = platform::foreground()
                 && self.runtime.front != exe
             {
-                if matches!(
-                    self.runtime.panel,
-                    Some(Panel::Phrases { .. } | Panel::Switcher { .. })
-                ) {
+                if self.runtime.input_panel().is_some() {
                     self.runtime.close();
                 }
+                self.library.active_app = None;
                 self.runtime.front = exe;
                 if self.settings.activate_app(&self.runtime.front) {
                     self.confirm_reset = false;
                     self.runtime.dirty.get_or_insert_with(Instant::now);
-                    if self.runtime.panel.is_some() {
-                        self.runtime.refresh_panel(&self.settings);
-                    }
+                    self.runtime.refresh_shortcuts(&self.settings);
                 }
                 changed = true;
             }
@@ -831,6 +860,18 @@ impl Dashboard {
         {
             match action {
                 platform::PopupAction::Close => self.runtime.close(),
+                platform::PopupAction::AppPress => {
+                    if let Some(Panel::Switcher { auto_confirm, .. }) = self.runtime.panel.as_mut()
+                    {
+                        *auto_confirm = false;
+                    }
+                }
+                platform::PopupAction::App(exe) => {
+                    if let Some(panel @ Panel::Switcher { .. }) = self.runtime.panel.as_ref() {
+                        let response = panel.click_app(&exe, &self.settings, &platform::running());
+                        self.respond(response);
+                    }
+                }
                 platform::PopupAction::Phrase(index) => {
                     let now = self.runtime.now();
                     if let Some(panel @ Panel::Phrases { .. }) = self.runtime.panel.as_mut() {
@@ -846,14 +887,16 @@ impl Dashboard {
         if self.guide.is_some() || was_mapping {
             let rt = &mut self.runtime;
             let now = rt.now();
-            if let Some(panel) = rt.panel.as_mut() {
+            if let Some(panel) = rt.input_panel() {
                 let response = panel.advance(now);
                 self.respond(response);
             } else if rt.engine.next_deadline_ms().is_some_and(|ms| ms <= now) {
+                let was_mouse = rt.engine.mouse_mode();
                 let effects = rt
                     .engine
                     .advance(self.trial.as_deref_mut().unwrap_or(&mut self.settings), now);
-                changed |= effects.iter().any(|e| !matches!(e, Effect::Move(..)));
+                changed |= was_mouse != rt.engine.mouse_mode()
+                    || effects.iter().any(|e| !matches!(e, Effect::Move(..)));
                 self.effects(effects);
             }
             if self.guide.is_none() && !self.settings.mapping_enabled {
@@ -861,6 +904,8 @@ impl Dashboard {
                 changed = true;
             }
         }
+        // A deadline may toggle mouse mode without emitting a desktop effect.
+        self.runtime.refresh_overview(&self.settings);
         if self
             .runtime
             .last_key

@@ -1,10 +1,11 @@
 //! Dedicated message-only window. Unrecognised devices stop at RID_HEADER.
-//! No hooks, character translation, keyboard logging, or native key suppression.
+//! A verified Xiaomi F5 hold can request a temporary repeat filter.
 use super::{
     Event, Readers,
     decode::{Buttons, Family},
     device::{self, Collection, G10Accessory},
     google::{SAMPLE_READY, STALE},
+    xiaomi::RepeatFilter,
 };
 use rcharness_core::{gestures::Input, model::Remote};
 use std::{
@@ -21,7 +22,10 @@ use windows::{
     Win32::{
         Foundation::{HANDLE, HWND, LPARAM, WPARAM},
         System::Threading::GetCurrentThreadId,
-        UI::{Input::*, WindowsAndMessaging::*},
+        UI::{
+            Input::{KeyboardAndMouse::VK_F5, *},
+            WindowsAndMessaging::*,
+        },
     },
     core::{Error, PCWSTR, w},
 };
@@ -173,6 +177,7 @@ struct Listener {
     sampled: HashMap<usize, Instant>,
     pending: HashMap<usize, (u64, u64, Collection)>,
     buttons: Buttons,
+    f5_filter: Option<RepeatFilter>,
     generation: u64,
     model_tx: Sender<ModelResult>,
     model_rx: Receiver<ModelResult>,
@@ -192,6 +197,7 @@ impl Listener {
             sampled: HashMap::new(),
             pending: HashMap::new(),
             buttons: Buttons::default(),
+            f5_filter: None,
             generation: 0,
             model_tx,
             model_rx,
@@ -363,6 +369,7 @@ impl Listener {
     }
 
     fn remove(&mut self, id: usize) {
+        self.release_f5(id);
         self.pending.remove(&id);
         self.readers.google.remove(id);
         if self.accessories.remove(&id).is_some() {
@@ -377,6 +384,40 @@ impl Listener {
         if self.active.is_empty() {
             let _ = self.send.send(Event::Disconnected);
         }
+    }
+
+    fn release_f5(&mut self, id: usize) {
+        if self
+            .f5_filter
+            .as_ref()
+            .is_some_and(|filter| filter.owner == id)
+        {
+            self.f5_filter = None;
+        }
+    }
+
+    fn keyboard(&mut self, id: usize, event: RAWKEYBOARD) {
+        let Some(key) = self.family.virtual_key(event.VKey) else {
+            return;
+        };
+        let pressed = event.Flags & RI_KEY_BREAK as u16 == 0;
+        let keys = pressed.then_some(key).into_iter().collect();
+        let changes = self.buttons.report(id, event.VKey, keys);
+        if self.family == Family::Xiaomi && event.VKey == VK_F5.0 {
+            if !pressed {
+                self.release_f5(id);
+            } else if changes.contains(&("options", Input::Down)) {
+                match RepeatFilter::install(id, &self.readers.xiaomi_f5) {
+                    Ok(filter) => self.f5_filter = Some(filter),
+                    Err(e) => {
+                        let _ = self
+                            .send
+                            .send(Event::Error(format!("无法过滤小米语音键连发 · {e}")));
+                    }
+                }
+            }
+        }
+        self.emit(changes);
     }
 
     fn emit(&self, changes: Vec<(&'static str, Input)>) {
@@ -486,13 +527,7 @@ impl Listener {
         match (collection, RID_DEVICE_INFO_TYPE(header.dwType)) {
             (Collection::Keyboard, RIM_TYPEKEYBOARD) if data.len() >= size_of::<RAWKEYBOARD>() => {
                 let event = unsafe { data.as_ptr().cast::<RAWKEYBOARD>().read_unaligned() };
-                let Some(key) = self.family.virtual_key(event.VKey) else {
-                    return;
-                };
-                let pressed = event.Flags & RI_KEY_BREAK as u16 == 0;
-                let keys = pressed.then_some(key).into_iter().collect();
-                let changes = self.buttons.report(id, event.VKey, keys);
-                self.emit(changes);
+                self.keyboard(id, event);
             }
             (Collection::Hid(_) | Collection::GoogleIndexed(_), RIM_TYPEHID) => self.hid(id, data),
             _ => {}
@@ -531,6 +566,56 @@ impl Listener {
 mod tests {
     use super::*;
     use rcharness_core::model::remotes;
+
+    #[test]
+    fn xiaomi_f5_ownership_follows_the_verified_keyboard_until_break_or_removal() {
+        let f5 = RAWKEYBOARD {
+            VKey: VK_F5.0,
+            MakeCode: 0x3f,
+            ..Default::default()
+        };
+        let up = RAWKEYBOARD {
+            Flags: RI_KEY_BREAK as u16,
+            ..f5
+        };
+        for remote in remotes() {
+            let family = Family::for_id(&remote.id).unwrap();
+            let (send, events) = mpsc::channel();
+            let readers = Readers::default();
+            let owner = |l: &Listener| l.f5_filter.as_ref().map(|filter| filter.owner);
+            let mut listener = Listener::new(remote, family, send, readers.clone());
+            listener.activate(11, Collection::Keyboard);
+            assert!(matches!(events.try_recv(), Ok(Event::Connected)));
+            listener.keyboard(11, f5);
+            if family != Family::Xiaomi {
+                assert_eq!(owner(&listener), None);
+                assert!(events.try_recv().is_err());
+                continue;
+            }
+            let edge = || match events.try_recv().unwrap() {
+                Event::Button {
+                    key: "options",
+                    input,
+                    ..
+                } => input,
+                e => panic!("unexpected {e:?}"),
+            };
+            assert_eq!(edge(), Input::Down);
+            assert_eq!(owner(&listener), Some(11));
+            listener.keyboard(11, f5);
+            listener.keyboard(20, up);
+            assert!(events.try_recv().is_err());
+            assert_eq!(owner(&listener), Some(11));
+            listener.keyboard(11, up);
+            assert_eq!(edge(), Input::Up);
+            assert_eq!(owner(&listener), None);
+            listener.keyboard(11, f5);
+            assert_eq!(edge(), Input::Down);
+            listener.remove(11);
+            assert_eq!(edge(), Input::Cancel);
+            assert_eq!(owner(&listener), None);
+        }
+    }
 
     #[test]
     #[ignore = "read-only descriptor replay requires an indexed G9N9N on Windows"]

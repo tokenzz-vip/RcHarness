@@ -158,9 +158,11 @@ fn stop_mapping_releases_held_keys_and_disarms_all_timers() {
 
 #[test]
 fn voice_toggle_consumes_stopping_key_and_releases_original_shortcut() {
-    let mut s = Settings::default();
+    let mut s = Settings {
+        selected_remote: "google-g9n9n".into(),
+        ..Settings::default()
+    };
     let mut engine = Engine::default();
-    s.current_mut().voice_toggle = true;
     let pulse = |edge| Effect::VoiceTap("Ctrl+Alt+V".into(), edge);
     assert_eq!(
         engine.handle(&mut s, 10, "options", Down),
@@ -268,6 +270,82 @@ fn macro_uses_post_step_delays_and_cancel_discards_remaining_work() {
     engine.run(&mut s, 200, action);
     engine.cancel(&mut s, 250);
     assert!(engine.advance(&mut s, 400).is_empty());
+}
+
+#[test]
+fn overview_deadline_preserves_an_unrelated_release_across_profile_changes() {
+    let mut s = Settings::default();
+    let mut engine = Engine::default();
+    s.profile_mut()
+        .bindings
+        .insert("buttonA".into(), single(Action::Shortcut("F8".into())));
+    s.current_mut().globals.insert(
+        "dpadUp".into(),
+        Binding {
+            single: Action::Overview,
+            double: Action::ScrollUp,
+            ..Binding::default()
+        },
+    );
+    assert_eq!(
+        engine.handle(&mut s, 0, "buttonA", Down),
+        [shortcut("F8", true)]
+    );
+    assert!(engine.handle(&mut s, 1, "dpadUp", Down).is_empty());
+    assert!(engine.handle(&mut s, 5, "dpadUp", Up).is_empty());
+    assert_eq!(engine.next_deadline_ms(), Some(305));
+    assert!(s.activate_app("ChatGPT.exe"));
+    assert_eq!(
+        engine.handle(&mut s, 305, "buttonA", Up),
+        [Effect::Overview, shortcut("F8", false)]
+    );
+    assert!(engine.cancel(&mut s, 306).is_empty());
+}
+
+#[test]
+fn toggling_overview_keeps_voice_motion_and_drag_until_physical_release() {
+    let mut s = Settings::default();
+    let mut engine = Engine::default();
+    let r = s.current_mut();
+    r.mouse_speed = 12;
+    r.remote_mic = false;
+    r.set_voice_toggle(false);
+    let voice = r.voice_shortcut.clone();
+    r.globals.insert("dpadUp".into(), single(Action::Overview));
+    engine.set_mouse_mode(&mut s, 0, true);
+    assert_eq!(
+        engine.handle(&mut s, 1, "options", Down),
+        [Effect::Voice(true), shortcut(&voice, true)]
+    );
+    assert_eq!(
+        engine.handle(&mut s, 2, "buttonB", Down),
+        [Effect::Click(true, true)]
+    );
+    assert_eq!(
+        engine.handle(&mut s, 3, "dpadLeft", Down),
+        [Effect::Move(-12, 0)]
+    );
+    for t in [4, 6] {
+        assert_eq!(engine.handle(&mut s, t, "dpadUp", Down), [Effect::Overview]);
+        assert!(engine.handle(&mut s, t + 1, "dpadUp", Up).is_empty());
+        assert!(engine.voice_active() && engine.mouse_mode());
+    }
+    assert_eq!(engine.advance(&mut s, 19), [Effect::Move(-12, 0)]);
+    assert!(engine.handle(&mut s, 20, "dpadLeft", Up).is_empty());
+    assert_eq!(
+        engine.handle(&mut s, 21, "buttonB", Cancel),
+        [Effect::Click(true, false)]
+    );
+    assert_eq!(
+        engine.handle(&mut s, 22, "options", Up),
+        [
+            Effect::Voice(false),
+            shortcut(&voice, false),
+            Effect::VoiceStopped(None)
+        ]
+    );
+    assert_eq!(engine.next_deadline_ms(), None);
+    assert!(engine.cancel(&mut s, 23).is_empty());
 }
 
 #[test]

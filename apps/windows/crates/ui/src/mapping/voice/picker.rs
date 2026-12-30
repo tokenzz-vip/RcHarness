@@ -3,7 +3,7 @@ use super::*;
 use gpui_kit::{
     Anchor, RenderOnce, StyleRefinement, canvas,
     component::{
-        GlobalState, Selectable,
+        Selectable,
         popover::{Popover, PopoverState},
         scroll::ScrollableElement,
     },
@@ -90,13 +90,6 @@ struct Picker {
 }
 
 impl Dashboard {
-    pub(crate) fn voice_picker_open(&self, cx: &App) -> bool {
-        self.edit
-            .as_ref()
-            .is_some_and(|edit| matches!(edit.mode, Mode::Voice(_)))
-            && GlobalState::is_in_deferred_context(cx)
-    }
-
     pub(crate) fn voice_picker(
         &self,
         tap: bool,
@@ -201,7 +194,15 @@ impl RenderOnce for Picker {
             .w_full()
             .h(px(36.))
             .px(px(11.))
-            .accessibility_label(format!("{title}，当前：{value}"))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(if data.open {
+                t.ring
+            } else {
+                t.foreground.opacity(0.12)
+            })
+            .tooltip("打开按键选择面板")
+            .accessibility_label(format!("{title}，当前：{}", shortcut::display(&value)))
             .child(
                 row()
                     .relative()
@@ -291,7 +292,16 @@ fn panel(
             .toggled(active)
             .selected(active)
             .disabled(disabled)
-            .accessibility_label(LABELS[i])
+            .accessibility_label(format!(
+                "{}，{}",
+                shortcut::display(VOICE_MODIFIER_KEYS[i]),
+                if active { "已选择" } else { "未选择" }
+            ))
+            .tooltip(if disabled {
+                "最多选择两个按键，先取消一个已选按键即可更换".to_owned()
+            } else {
+                shortcut::display(VOICE_MODIFIER_KEYS[i])
+            })
             .child(
                 row()
                     .gap(px(6.))

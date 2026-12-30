@@ -166,9 +166,55 @@ fn external_microphone_does_not_wait_for_bluetooth() {
 }
 
 #[test]
+fn xiaomi_always_holds_the_saved_shortcut_until_release_even_with_stale_tap_state() {
+    for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+        for remote_mic in [false, true] {
+            let mut settings = Settings {
+                selected_remote: id.into(),
+                ..Settings::default()
+            };
+            let r = settings.current_mut();
+            r.remote_mic = remote_mic;
+            r.audio_device = "Test cable".into();
+            r.set_voice_shortcut("RCtrl".into());
+            r.set_voice_toggle(true);
+            let mut engine = Engine::default();
+            let held = |down| Effect::Shortcut("RCtrl".into(), down);
+            assert_eq!(
+                engine.handle(&mut settings, 10, "options", Down),
+                [Effect::Voice(true), held(true)]
+            );
+            assert!(engine.advance(&mut settings, 4100).is_empty());
+            let end = engine.handle(&mut settings, 4200, "options", Up);
+            if remote_mic {
+                let [Effect::DrainVoice(session)] = end.as_slice() else {
+                    panic!("expected audio drain");
+                };
+                assert_eq!(
+                    engine.drained(*session, 4300),
+                    [held(false), Effect::VoiceStopped(Some(*session))]
+                );
+            } else {
+                assert_eq!(
+                    end,
+                    [
+                        Effect::Voice(false),
+                        held(false),
+                        Effect::VoiceStopped(None)
+                    ]
+                );
+            }
+            assert!(!engine.voice_busy());
+        }
+    }
+}
+
+#[test]
 fn second_tap_can_arrive_before_the_start_pulse_is_released() {
-    let mut settings = Settings::default();
-    settings.current_mut().voice_toggle = true;
+    let mut settings = Settings {
+        selected_remote: "google-g9n9n".into(),
+        ..Settings::default()
+    };
     let mut engine = Engine::default();
     assert_eq!(
         engine.handle(&mut settings, 0, "options", Down),
@@ -202,8 +248,10 @@ fn second_tap_can_arrive_before_the_start_pulse_is_released() {
 #[test]
 fn cancelling_each_toggle_phase_leaves_no_held_key_or_false_completion() {
     for phase in ["start", "dictating", "stop queued", "stop"] {
-        let mut settings = Settings::default();
-        settings.current_mut().voice_toggle = true;
+        let mut settings = Settings {
+            selected_remote: "google-g9n9n".into(),
+            ..Settings::default()
+        };
         let mut engine = Engine::default();
         let mut effects = engine.handle(&mut settings, 0, "options", Down);
         effects.extend(engine.handle(&mut settings, 10, "options", Up));

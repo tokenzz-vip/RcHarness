@@ -32,12 +32,12 @@ fn read_json(path: &Path) -> Result<String, String> {
 
 // Keep the complete original outside the rolling recovery slot. Never change
 // the selected import file and never overwrite an earlier migration backup.
-fn archive_original(path: &Path, raw: &str) -> Result<(), String> {
+fn archive_original(path: &Path, raw: &str, migration: &str) -> Result<(), String> {
     for index in 0..100 {
         let extension = if index == 0 {
-            "before-g10s.json".to_string()
+            format!("before-{migration}.json")
         } else {
-            format!("before-g10s-{index}.json")
+            format!("before-{migration}-{index}.json")
         };
         let archive = path.with_extension(extension);
         match File::create_new(&archive) {
@@ -161,8 +161,7 @@ impl Settings {
                 || config.remote_mic
                     && (!remote.has_voice() || config.audio_device.trim().is_empty())
                 || !config.voice_toggle && !remote.supports_voice_hold()
-                || config.voice_toggle
-                    && (!remote.has_voice() || (config.remote_mic && !remote.supports_mic_toggle()))
+                || config.voice_toggle && (!remote.has_voice() || !remote.supports_mic_toggle())
             {
                 return Err(format!(
                     "请检查 {} 的语音快捷键、触发方式与音频接收设备",
@@ -287,7 +286,7 @@ impl Settings {
         }
     }
 
-    fn decode(json: &str) -> Result<(Self, bool), String> {
+    fn decode(json: &str) -> Result<(Self, Option<&'static str>), String> {
         if json.len() > MAX_BYTES {
             return Err("配置文件超过 8 MiB".into());
         }
@@ -297,7 +296,7 @@ impl Settings {
         // Three-model v1 files need a new G10 configuration, built only
         // from still-existing macros. Earlier four-model files keep edits.
         let g10 = remotes().iter().find(|remote| remote.is_g10()).unwrap();
-        let migrated = if let Some(config) = settings.remotes.get_mut(G10_ID) {
+        let migrated_g10 = if let Some(config) = settings.remotes.get_mut(G10_ID) {
             config.migrate_g10(g10)
         } else {
             settings
@@ -314,8 +313,20 @@ impl Settings {
             }
             true
         };
+        // Older versions allowed Xiaomi tap mode with a computer microphone.
+        // Restore the saved hold binding, including on inactive remotes.
+        let mut migration = migrated_g10.then_some("g10s");
+        for remote in remotes() {
+            if !remote.supports_mic_toggle()
+                && let Some(config) = settings.remotes.get_mut(&remote.id)
+                && config.voice_toggle
+            {
+                config.set_voice_toggle(false);
+                migration.get_or_insert("voice");
+            }
+        }
         settings.validate()?;
-        Ok((settings, migrated))
+        Ok((settings, migration))
     }
 
     pub fn from_json(json: &str) -> Result<Self, String> {
@@ -387,8 +398,8 @@ impl Settings {
         if let Ok(raw) = read_json(path)
             && let Ok((previous, migrated)) = Self::decode(&raw)
         {
-            if migrated {
-                archive_original(path, &raw)?;
+            if let Some(migration) = migrated {
+                archive_original(path, &raw, migration)?;
             } else if previous == *self {
                 return Ok(false);
             }

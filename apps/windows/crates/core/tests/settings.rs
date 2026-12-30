@@ -266,9 +266,71 @@ fn pad_can_share_one_phrase_but_cannot_use_unrelated_inputs_or_deleted_ids() {
 }
 
 #[test]
+fn xiaomi_tap_settings_migrate_to_hold_for_both_microphones_and_inactive_models() {
+    for mic in [false, true] {
+        let mut s = Settings::default();
+        let expected = ["xiaomi-rc001", "xiaomi-rc003-ms"];
+        for id in expected {
+            s.selected_remote = id.into();
+            assert!(!s.remote().supports_mic_toggle() && s.remote().supports_voice_hold());
+            let r = s.current_mut();
+            r.audio_device = "Test cable".into();
+            r.remote_mic = mic;
+            r.set_voice_toggle(true);
+            r.voice_shortcut = "LAlt+LCtrl".into();
+            r.alternate_voice_shortcut = (id == "xiaomi-rc003-ms").then(|| "RCtrl".into());
+            assert!(s.validate().is_err());
+        }
+        let raw = serde_json::to_string(&s).unwrap();
+        let restored = Settings::from_json(&raw).unwrap();
+        assert_eq!(restored.remotes["xiaomi-rc003-ms"].voice_shortcut, "RCtrl");
+        assert_eq!(
+            restored.remotes["xiaomi-rc001"].voice_shortcut,
+            "LAlt+LCtrl"
+        );
+        for id in expected {
+            s.remotes.get_mut(id).unwrap().set_voice_toggle(false);
+        }
+        assert_eq!(restored, s);
+        assert_eq!(
+            Settings::from_json(&restored.to_json().unwrap()).unwrap(),
+            s
+        );
+    }
+}
+
+#[test]
+fn xiaomi_migration_archives_original_settings_before_first_save() {
+    let dir = std::env::temp_dir().join(format!("rcharness-voice-upgrade-{}", std::process::id()));
+    fs::create_dir(&dir).unwrap();
+    let path = dir.join("settings.json");
+    let mut legacy = Settings::default();
+    legacy.current_mut().set_voice_shortcut("RCtrl".into());
+    legacy.current_mut().set_voice_toggle(true);
+    let raw = serde_json::to_string(&legacy).unwrap();
+    fs::write(&path, &raw).unwrap();
+    let next = Settings::load(&path).unwrap();
+    assert_eq!(next.current().voice_shortcut, "RCtrl");
+    assert!(!next.current().voice_toggle);
+    next.save(&path).unwrap();
+    assert_eq!(
+        fs::read_to_string(path.with_extension("before-voice.json")).unwrap(),
+        raw
+    );
+    assert_eq!(Settings::load(&path).unwrap(), next);
+    next.save(&path).unwrap();
+    assert_eq!(fs::read_dir(&dir).unwrap().count(), 3);
+    fs::remove_dir_all(dir).unwrap();
+}
+
+#[test]
 fn voice_modes_keep_separate_shortcuts_and_upgrade_the_legacy_shared_value() {
-    let mut s = Settings::default();
+    let mut s = Settings {
+        selected_remote: "google-g9n9n".into(),
+        ..Settings::default()
+    };
     let r = s.current_mut();
+    r.set_voice_toggle(false);
     r.voice_shortcut = "Ctrl+Q".into();
     let mut s = Settings::from_json(&s.to_json().unwrap()).unwrap();
     let r = s.current_mut();

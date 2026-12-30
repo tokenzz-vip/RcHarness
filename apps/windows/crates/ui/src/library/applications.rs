@@ -34,6 +34,7 @@ pub(crate) fn app_icon(exe: &str, size: f32) -> AnyElement {
 impl Dashboard {
     pub(super) fn applications(&self, cx: &Context<Self>) -> AnyElement {
         let s = &self.settings;
+        let colors = dashboard::palette(s.accent, cx.theme().is_dark());
         let profiles = &s.current().profiles;
         let choices: Rc<[_]> = std::iter::once(("未绑定方案".to_owned(), None))
             .chain(
@@ -43,10 +44,10 @@ impl Dashboard {
             )
             .collect();
         let mut body = card(cx).w_full().px(px(15.)).pt(px(15.)).flex_shrink_0()
-            .child(row().child(Icon::new(Symbol::LayoutGrid).size(px(15.)).text_color(cx.theme().muted_foreground))
+            .child(row().child(Page::Apps.symbol().size(px(15.)).text_color(cx.theme().muted_foreground))
                 .child(heading("应用列表")).child(div().flex_1())
                 .child(action_button("library-add", "添加应用").primary().w(px(94.)).icon(Icon::new(Symbol::Plus))
-                    .on_click(cx.listener(|this, _, w, cx| this.edit_item(None, false, w, cx)))))
+                    .on_click(cx.listener(|this, _, w, cx| this.edit_item(None,w,cx)))))
             .child(div().py_4().line_height(px(16.)).text_color(cx.theme().muted_foreground).child(format!(
                 "当前遥控器：{}。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。", s.remote().short_name)));
         if s.apps.is_empty() {
@@ -54,14 +55,16 @@ impl Dashboard {
                 column()
                     .items_center()
                     .py_4()
-                    .child(heading("尚未添加应用").text_size(px(BODY_SIZE)))
-                    .child(caption("选择应用，为当前遥控器绑定专用按键方案。", cx))
+                    .child(empty_state(
+                        Page::Apps.symbol(),
+                        "尚未添加应用",
+                        "选择应用，为当前遥控器绑定专用按键方案。",
+                        cx,
+                    ))
                     .child(
                         Button::new("first-app")
                             .body_label("选择一个应用")
-                            .on_click(
-                                cx.listener(|this, _, w, cx| this.edit_item(None, false, w, cx)),
-                            ),
+                            .on_click(cx.listener(|this, _, w, cx| this.edit_item(None, w, cx))),
                     ),
             );
         }
@@ -87,11 +90,19 @@ impl Dashboard {
                 .unwrap_or_else(|| "未绑定方案".to_owned());
             let selected = app.enabled
                 && binding == Some(&s.current().active_profile)
-                && (self.runtime.front.eq_ignore_ascii_case(&app.exe)
-                    || self.library.active_app.as_ref() == Some(&app.exe));
+                && self
+                    .library
+                    .active_app
+                    .as_ref()
+                    .unwrap_or(&self.runtime.front)
+                    .eq_ignore_ascii_case(&app.exe);
+            let help = format!("切换到{}绑定的按键方案", app.name);
+            let toggle_help = format!("启用「{}」的应用绑定", app.name);
             let name = row()
                 .gap_3()
                 .id(("app-name", i))
+                .aria_label(help.clone())
+                .tooltip(move |w, cx| Tooltip::new(help.clone()).build(w, cx))
                 .flex_1()
                 .min_w(px(0.))
                 .when(app.enabled && binding.is_some(), |d| d.cursor_pointer())
@@ -132,17 +143,18 @@ impl Dashboard {
                                         .font_weight(FontWeight::SEMIBOLD)
                                         .child(app.name.clone()),
                                 )
-                                .when(selected, |r| {
-                                    r.child(
-                                        caption("当前", cx)
-                                            .font_weight(FontWeight::MEDIUM)
-                                            .px(px(6.))
-                                            .py(px(2.))
-                                            .line_height(px(15.))
-                                            .rounded_full()
-                                            .bg(cx.theme().muted),
-                                    )
-                                }),
+                                .child(
+                                    caption("当前", cx)
+                                        .font_weight(FontWeight::MEDIUM)
+                                        .px(px(6.))
+                                        .py(px(2.))
+                                        .line_height(px(15.))
+                                        .rounded_full()
+                                        .text_color(colors.ink)
+                                        .bg(colors.selection)
+                                        .flex_shrink_0()
+                                        .when(!selected, |d| d.opacity(0.)),
+                                ),
                         )
                         .child(
                             row()
@@ -159,26 +171,14 @@ impl Dashboard {
                                 .when(builtin, |r| r.child(caption("· 内置", cx))),
                         ),
                 );
-            let toggle = row()
+            let toggle = dashboard::toggle(app.enabled, cx)
                 .id(("toggle-app", i))
+                .tab_index(0)
+                .role(gpui_kit::Role::Switch)
+                .aria_toggled(app.enabled.into())
+                .aria_label(toggle_help.clone())
+                .tooltip(move |w, cx| Tooltip::new(toggle_help.clone()).build(w, cx))
                 .cursor_pointer()
-                .w(px(32.))
-                .h(px(18.))
-                .rounded_full()
-                .px(px(2.))
-                .bg(if app.enabled {
-                    cx.theme().primary
-                } else {
-                    cx.theme().border
-                })
-                .when(app.enabled, |d| d.justify_end())
-                .child(
-                    div()
-                        .size(px(14.))
-                        .rounded_full()
-                        .bg(rgb(0xffffff))
-                        .shadow_sm(),
-                )
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let app = &mut this.settings.apps[i];
                     app.enabled = !app.enabled;
@@ -228,41 +228,56 @@ impl Dashboard {
                         })),
                 )
                 .child(toggle)
-                .child(
-                    Button::new(("more-app", i))
+                .child({
+                    let exe = app.exe.clone();
+                    let trigger = Button::new(("more-app", i))
+                        .ghost()
                         .small()
                         .size(px(22.))
-                        .ghost()
                         .icon(Icon::new(Symbol::Ellipsis))
-                        .tooltip(format!("{} 的更多操作", app.name))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.library.more = (this.library.more != Some(i)).then_some(i);
-                            this.library.deleting = None;
-                            cx.notify();
-                        })),
-                );
-            body = body.child(line);
-            if self.library.more == Some(i) {
-                let exe = app.exe.clone();
-                let actions = row()
-                    .pb_3()
-                    .child(caption(exe.clone(), cx).flex_1().truncate())
-                    .child(self.program_button(i, app, cx))
-                    .child(
-                        Button::new(("open-app", i))
-                            .small()
-                            .body_label("打开应用")
-                            .disabled(!running && platform::program::selected(&exe).is_none())
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if let Err(e) = platform::open_app(&exe) {
-                                    this.status = e
-                                }
+                        .accessibility_label(format!("{} 的更多操作", app.name))
+                        .tooltip(format!("{} 的更多操作", app.name));
+                    let open = self.library.more == Some(i);
+                    Popover::new(("app-menu", i))
+                        .trigger(trigger)
+                        .anchor(gpui_kit::Anchor::TopRight)
+                        .open(open)
+                        .on_open_change(cx.listener(move |this, open: &bool, _, cx| {
+                            if *open {
+                                this.library.more = Some(i);
+                            } else if this.library.more == Some(i) {
                                 this.library.more = None;
-                                cx.notify();
-                            })),
-                    );
-                body = body.child(self.library_row(i, actions, !builtin, cx));
-            }
+                            }
+                            cx.notify();
+                        }))
+                        .p_1()
+                        .w(px(192.))
+                        .when(open, |menu| {
+                            let actions = column()
+                                .gap_1()
+                                .child(caption(exe.clone(), cx).px_2().truncate())
+                                .child(
+                                    Button::new(("open-app", i))
+                                        .small()
+                                        .w_full()
+                                        .ghost()
+                                        .body_label("打开应用")
+                                        .disabled(
+                                            !running && platform::program::selected(&exe).is_none(),
+                                        )
+                                        .on_click(cx.listener(move |this, _, _, cx| {
+                                            if let Err(e) = platform::open_app(&exe) {
+                                                this.notices.error(e)
+                                            }
+                                            this.library.more = None;
+                                            cx.notify();
+                                        })),
+                                )
+                                .child(self.program_button(i, app, cx).w_full());
+                            menu.child(self.library_row(i, actions, !builtin, cx))
+                        })
+                });
+            body = body.child(line);
         }
         scrolled(
             "application-list",

@@ -2,18 +2,24 @@ use super::*;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 mod diagram;
 
-pub(crate) use diagram::{layout, overview_layout};
+pub(crate) use diagram::{layout, live_highlights, overview_layout};
 use gpui_kit::Role;
 use gpui_kit::assets::IconName as Glyph;
 use gpui_kit::component::{Disableable, Icon, menu::DropdownMenu};
 mod sheet;
 mod voice;
 use sheet::Mode;
+pub(crate) use sheet::{
+    Reference, action_menu, action_note, action_title, custom_shortcut, needs_reference,
+    profile_name_field, reference,
+};
 
 pub(super) struct Edit {
     mode: Mode,
     key: String,
     slot: usize,
+    // Keep the custom editor open even when its current chord also has a preset.
+    custom_shortcut: [bool; 3],
     value: Entity<InputState>,
     _changes: Vec<gpui_kit::Subscription>,
 }
@@ -56,19 +62,19 @@ fn basic_actions() -> impl Iterator<Item = Action> {
     ];
     for key in [
         "Esc",
-        "Delete",
-        "Tab",
-        "Space",
         "Up",
         "Down",
         "Left",
         "Right",
-        "PageUp",
-        "PageDown",
         "Ctrl+C",
         "Ctrl+V",
         "BrowserBack",
         "BrowserForward",
+        "Delete",
+        "Tab",
+        "Space",
+        "PageUp",
+        "PageDown",
         "Ctrl+Z",
         "Ctrl+A",
         "Ctrl+Enter",
@@ -76,22 +82,22 @@ fn basic_actions() -> impl Iterator<Item = Action> {
         actions.push(Shortcut(key.into()));
     }
     actions.extend([
-        Switcher,
-        SwitchApp,
-        ShowDesktop,
-        TaskView,
-        Overview,
-        PhrasePad,
-        MouseMode,
-        LeftClick,
-        RightClick,
-        ScrollUp,
-        ScrollDown,
         VolumeUp,
         VolumeDown,
         Mute,
         PlayPause,
+        TaskView,
+        ShowDesktop,
+        LeftClick,
+        RightClick,
+        ScrollUp,
+        ScrollDown,
         StopMapping,
+        MouseMode,
+        SwitchApp,
+        Switcher,
+        PhrasePad,
+        Overview,
     ]);
     actions.into_iter()
 }
@@ -124,8 +130,8 @@ fn filtered_actions(s: &Settings, filter: &[String]) -> Vec<(String, Action)> {
             let name = s.action_label(&a);
             (
                 match a {
-                    Shortcut(ref key) if key == "BrowserBack" => "浏览器后退".into(),
-                    Shortcut(ref key) if key == "BrowserForward" => "浏览器前进".into(),
+                    Shortcut(_) => action_title(&a),
+                    OpenApp(ref exe) => app_name(s, exe),
                     Macro(_) => format!("组合 · {name}"),
                     Phrase(_) => format!("常用语 1 · {name}"),
                     PhraseEnglish(_) => format!("常用语 2 · {name}"),
@@ -137,27 +143,13 @@ fn filtered_actions(s: &Settings, filter: &[String]) -> Vec<(String, Action)> {
         .collect()
 }
 
-fn shortcut(event: &KeyDownEvent) -> Option<String> {
-    let m = event.keystroke.modifiers;
-    let mut keys: Vec<&str> = Vec::new();
-    for (active, name) in [
-        (m.control, "Ctrl"),
-        (m.alt, "Alt"),
-        (m.shift, "Shift"),
-        (m.platform, "Win"),
-    ] {
-        if active {
-            keys.push(name);
-        }
-    }
-    let key = match event.keystroke.key.as_str() {
-        "escape" => "Esc".to_owned(),
-        "return" => "Enter".to_owned(),
-        k => k.to_ascii_uppercase(),
-    };
-    keys.push(&key);
-    let shortcut = keys.join("+");
-    valid_shortcut(&shortcut).then_some(shortcut)
+fn app_name(settings: &Settings, exe: &str) -> String {
+    settings
+        .apps
+        .iter()
+        .find(|a| a.exe.eq_ignore_ascii_case(exe))
+        .map(|a| a.name.clone())
+        .unwrap_or_else(|| exe.to_owned())
 }
 
 fn set_action(
@@ -187,29 +179,6 @@ fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_
 }
 
 impl Dashboard {
-    pub(super) fn record_key(
-        &mut self,
-        event: &KeyDownEvent,
-        w: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        if let Some(field) = self.tools.recording() {
-            cx.stop_propagation();
-            w.prevent_default();
-            if event.is_held {
-                return;
-            }
-            if let Some(keys) = shortcut(event) {
-                field.update(cx, |value, cx| value.set_value(keys, w, cx));
-                self.tools.stop();
-                self.status = "请确认录制结果后保存".into();
-            } else {
-                self.status = "暂不支持这个键，请重新录制或手动输入".into();
-            }
-            cx.notify();
-        }
-    }
-
     fn preview_key(&mut self, key: &'static str, inside: bool, cx: &mut Context<Self>) {
         if self.edit.is_some() || self.confirm_reset {
             return;
@@ -248,7 +217,7 @@ impl Dashboard {
         let compact = height < 61.;
         let (title_size, inset) = trigger_metrics(width);
         let header = row()
-            .gap(px(INLINE_GAP))
+            .gap(px(if voice { INLINE_GAP } else { 6. }))
             .h(px(if compact { 14. } else { 16. }))
             .font_weight(FontWeight::SEMIBOLD)
             .child(symbol(key).size(px(14.)))
@@ -267,7 +236,7 @@ impl Dashboard {
                         .child("全局"),
                 )
             })
-            .when(pressed && !shared, |d| {
+            .when(pressed && !shared && !voice, |d| {
                 d.child(div().size(px(6.)).rounded_full().bg(rgb(0x35c759)))
             });
         let card = div()
@@ -304,14 +273,25 @@ impl Dashboard {
             .on_hover(cx.listener(move |this, inside, _, cx| this.preview_key(key, *inside, cx)))
             .child(header);
         if voice {
-            let title = r.voice_shortcut.clone();
+            let title = shortcut::display(&r.voice_shortcut);
             return card
                 .justify_center()
                 .gap(px(4.))
                 .cursor_pointer()
                 .role(Role::Button)
-                .aria_label("语音模式")
-                .child(div().text_color(t.muted_foreground).truncate().child(title))
+                .tab_index(0)
+                .focus_visible(|d| d.border_color(t.ring))
+                .aria_label("语音键 · 全局")
+                .aria_value(title.clone())
+                .child(
+                    div()
+                        .text_color(t.muted_foreground)
+                        .truncate()
+                        .child(title.clone()),
+                )
+                .tooltip(move |w, cx| {
+                    gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                })
                 .on_click(cx.listener(move |this, _, w, cx| this.open_trigger(key, 0, w, cx)))
                 .test_support()
                 .into_any_element();
@@ -345,18 +325,23 @@ impl Dashboard {
             } else {
                 div()
                     .truncate()
+                    .text_ellipsis_middle()
                     .text_size(px(title_size))
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(card_title(s, action))
             };
             let label = format!(
-                "{} · {} · {}",
+                "{} · {}：{}",
                 mapping_name(s.remote(), key),
                 gestures[slot],
                 if fixed {
                     "切换背光".to_string()
                 } else {
-                    s.action_label(action)
+                    match action {
+                        Action::Shortcut(_) => action_title(action),
+                        Action::OpenApp(exe) => app_name(s, exe),
+                        _ => s.action_label(action),
+                    }
                 }
             );
             let live = shared
@@ -368,6 +353,8 @@ impl Dashboard {
             let cell = div()
                 .id(("trigger", slot))
                 .role(Role::Button)
+                .tab_index(0)
+                .focus_visible(|d| d.bg(t.primary.opacity(0.12)))
                 .aria_label(label.clone())
                 .flex()
                 .flex_col()
@@ -382,6 +369,7 @@ impl Dashboard {
                 .child(
                     row()
                         .gap(px(4.))
+                        .whitespace_nowrap()
                         .text_color(t.muted_foreground)
                         .child(gestures[slot])
                         .when(live, |d| {
@@ -456,17 +444,7 @@ impl Dashboard {
                         )
                         .flex_1(),
                     )
-                    .child(
-                        div()
-                            .size(px(16.))
-                            .rounded(px(4.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(t.primary)
-                            .text_color(t.primary_foreground)
-                            .child(Icon::new(Glyph::ChevronsUpDown).size(px(13.))),
-                    ),
+                    .child(picker_indicator(cx)),
             )
             .dropdown_menu(move |mut menu, _, _| {
                 menu = menu.min_w(px(242.)).max_h(px(320.)).scrollable(true);
@@ -495,6 +473,7 @@ impl Dashboard {
                 div()
                     .id(("bound", i))
                     .size(px(20.))
+                    .when(i > 0, |d| d.ml(px(-4.)))
                     .flex_shrink_0()
                     .rounded_full()
                     .bg(panel_bg(cx))
@@ -517,14 +496,14 @@ impl Dashboard {
             .px(px(12.))
             .child(row().child("编辑方案").child(profile))
             .child(
-                Button::new("rename-active")
+                Button::new("rename-active").secondary()
                     .small()
                     .icon(Icon::new(Glyph::Pencil))
                     .h(px(28.))
                     .w(px(34.))
                     .disabled(r.active_profile == "default" && r.default_profile == "default")
                     .tooltip("重命名当前按键方案")
-                    .on_click(cx.listener(|this, _, w, cx| this.open_sheet(Mode::Rename, w, cx))),
+                    .on_click(cx.listener(|this, _, w, cx| this.rename_active_profile(w, cx))),
             )
             .child(div().h(px(20.)).w(px(1.)).bg(t.border))
             .child(
@@ -564,7 +543,7 @@ impl Dashboard {
                     }),
             )
             .child(
-                Button::new("manage-bindings")
+                Button::new("manage-bindings").secondary()
                     .small()
                     .h(px(28.))
                     .action_label("管理绑定")
@@ -573,7 +552,12 @@ impl Dashboard {
     }
     pub(super) fn mapping(&self, window: &Window, cx: &Context<Self>) -> AnyElement {
         let size = window.viewport_size();
-        let (width, height) = canvas_size(f32::from(size.width), f32::from(size.height));
+        let undo = if self.undo.last_name().is_some() {
+            46.
+        } else {
+            0.
+        };
+        let (width, height) = canvas_size(f32::from(size.width), f32::from(size.height) - undo);
         let actions = row()
             .w_full()
             .max_w(px(MAX_WIDTH))
@@ -582,6 +566,7 @@ impl Dashboard {
             .gap(px(CONTROLS_GAP))
             .child(
                 Button::new("global-keys")
+                    .secondary()
                     .small()
                     .h(px(28.))
                     .action_label("设置全局按键")
@@ -592,12 +577,13 @@ impl Dashboard {
             )
             .child(
                 Button::new("reset")
+                    .secondary()
                     .small()
                     .h(px(28.))
                     .accessibility_label("恢复默认")
                     .child(
                         control_label("恢复默认".into(), BODY_SIZE, FontWeight::MEDIUM)
-                            .text_color(rgb(0xce2c45)),
+                            .text_color(dashboard::error_color(cx)),
                     )
                     .tooltip("恢复当前方案的默认映射")
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -646,12 +632,7 @@ fn canvas_size(window_width: f32, window_height: f32) -> (f32, f32) {
 }
 
 pub(crate) fn mapping_name<'a>(remote: &Remote, key: &'a str) -> &'a str {
-    match key {
-        "power" => "电源键",
-        "options" => "语音键",
-        "buttonY" => "自定义键",
-        _ => remote.key_name(key),
-    }
+    remote.key_name(key)
 }
 
 // The filled confirmation ring, +/- speakers and D-pad have no matching
@@ -709,25 +690,13 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
     use Action::*;
     match a {
         Switcher => "应用列表",
+        RapidDelete => "快速删除",
+        SwitchApp => "切换应用",
         TaskView => "查看所有窗口",
         MouseMode => "鼠标模式",
         StopMapping => "停止映射",
-        VolumeUp => "系统音量 +",
-        VolumeDown => "系统音量 −",
-        Mute => "系统静音",
-        PhrasePad => "唤出常用语",
-        Shortcut(k) => match k.as_str() {
-            "Esc" => "Escape",
-            "PageUp" => "Page Up",
-            "PageDown" => "Page Down",
-            "BrowserBack" => "浏览器后退",
-            "BrowserForward" => "浏览器前进",
-            "Up" => "方向键 ↑",
-            "Down" => "方向键 ↓",
-            "Left" => "方向键 ←",
-            "Right" => "方向键 →",
-            _ => return k.clone(),
-        },
+        Shortcut(_) => return action_title(a),
+        OpenApp(exe) => return app_name(s, exe),
         Macro(_) => {
             let name = s.action_label(a);
             let label = name

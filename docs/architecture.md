@@ -46,4 +46,4 @@ G10S PRO BT 通过蓝牙直连。[按键适配器](../apps/windows/crates/platfo
 
 - `ci-macos.yml` 与 `ci-windows.yml` 按路径触发。修改共享数据、图片或许可证时两端都运行。
 - [macOS 发布](../.github/workflows/release.yml)沿用 `v*` 标签和原工作流文件名，保持 Sparkle 构建号的连续性。手动重试发布旧标签时，工作流会检查该标签的 SwiftPM 工程位置。签名和更新源详见[发布说明](app-updates.md)。
-- [Windows 预览](../.github/workflows/release-windows.yml)使用 `windows-vX.Y.Z-preview.N` 标签，复用 [Windows CI](../.github/workflows/ci-windows.yml) 的构建产物。仅标签构建向 Cargo 传入 `RC_HARNESS_WINDOWS_VERSION`。更新检查按数字版本筛选已上传非空 x64 ZIP 的 Windows 预览标签，忽略 Mac 版本。预发布不占用 Latest，避免影响已安装 Mac 客户端的更新源。
+- [Windows 预览](../.github/workflows/release-windows.yml)使用 `windows-vX.Y.Z-preview.N` 标签，复用 [Windows CI](../.github/workflows/ci-windows.yml) 的构建产物。仅标签构建向 Cargo 传入 `RC_HARNESS_WINDOWS_VERSION`。更新检查默认只接受 `windows-vX.Y.Z` 正式标签，勾选「包含预发布版」后也接受预览标签。候选的预发布标记须与标签一致，且须有已上传的非空 x64 ZIP。按数字版本比较，同一版本的正式版高于预览版。预发布不占用 Latest，避免影响已安装 Mac 客户端的更新源。

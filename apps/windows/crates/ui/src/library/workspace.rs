@@ -1,5 +1,34 @@
 use super::*;
 
+#[derive(Default)]
+pub(super) struct MacroFilter {
+    query: String,
+    tags: Vec<String>,
+}
+
+impl MacroFilter {
+    pub(super) fn remove_tag(&mut self, id: &str) {
+        self.tags.retain(|tag| tag != id);
+    }
+
+    // A rename or tag assignment can hide the edited macro. As in MacrosPage,
+    // only a change to the sidebar filter should move the editor to another row.
+    fn should_reselect(
+        &mut self,
+        query: &str,
+        tags: &[String],
+        selected: Option<usize>,
+        visible: &[usize],
+    ) -> bool {
+        if self.query == query && self.tags == tags {
+            return false;
+        }
+        query.clone_into(&mut self.query);
+        tags.clone_into(&mut self.tags);
+        selected.is_some_and(|i| !visible.contains(&i))
+    }
+}
+
 fn sidebar(
     title: &'static str,
     prompt: &'static str,
@@ -16,7 +45,11 @@ fn sidebar(
         .min_h(px(0.))
         .border_r_1()
         .border_color(cx.theme().border)
-        .bg(panel_bg(cx))
+        .bg(rgb(if cx.theme().is_dark() {
+            0x202020
+        } else {
+            0xf2f2f2
+        }))
         .child(
             row()
                 .h(px(48.))
@@ -60,21 +93,23 @@ fn workspace(page: Page, side: Div, detail: impl IntoElement, cx: &App) -> Div {
 
 fn add(title: &'static str, cx: &Context<Dashboard>) -> Button {
     Button::new("library-add")
+        .secondary()
         .small()
         .h(px(28.))
         .w(px(36.))
         .icon(Icon::new(Symbol::Plus))
+        .accessibility_label(title)
         .tooltip(title)
         .on_click(cx.listener(|this, _, w, cx| {
             this.library
                 .search
                 .update(cx, |f, cx| f.set_value("", w, cx));
-            this.edit_item(None, false, w, cx);
+            this.edit_item(None, w, cx);
         }))
 }
 
 impl Dashboard {
-    pub(super) fn profiles(&self, cx: &Context<Self>) -> Div {
+    pub(super) fn profiles(&mut self, w: &Window, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let colors = dashboard::palette(s.accent, cx.theme().is_dark());
         let config = s.current();
@@ -107,11 +142,31 @@ impl Dashboard {
                     .find(|(i, _, _)| config.profiles[*i].id == config.active_profile)
             })
             .or_else(|| items.first());
+        let visible: Vec<_> = items.iter().map(|(i, _, _)| *i).collect();
+        let current = target.and_then(|(i, _, _)| visible.iter().position(|n| n == i));
+        if let Some(row) = current {
+            self.library.reveal_selection(visible[row], row);
+        }
         let mut list = div()
             .flex_1()
             .min_h(px(0.))
-            .overflow_y_scrollbar()
             .id("profiles")
+            .track_focus(&self.library.list_focus)
+            .overflow_y_scroll()
+            .track_scroll(&self.library.list)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                if let Some(delta) = arrow_delta(event) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    if let Some(i) = current
+                        .and_then(|row| row.checked_add_signed(delta))
+                        .and_then(|row| visible.get(row))
+                    {
+                        this.library.profile_preview = Some(*i);
+                        cx.notify();
+                    }
+                }
+            }))
             .p_2()
             .border_t_1()
             .border_color(cx.theme().border);
@@ -127,9 +182,14 @@ impl Dashboard {
                     .collect::<Vec<_>>()
                     .join("、")
             };
+            let hint = format!("{title} · {summary}");
             list = list.child(
                 row()
                     .id(("preview-profile", i))
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .when(selected && self.library.list_focus.is_focused(w), |d| {
+                        d.border_1().border_color(colors.ink)
+                    })
                     .h(px(52.))
                     .mb_1()
                     .px_2()
@@ -145,7 +205,7 @@ impl Dashboard {
                             .items_center()
                             .justify_center()
                             .rounded(px(6.))
-                            .bg(cx.theme().muted)
+                            .bg(cx.theme().foreground.opacity(0.075))
                             .when(!selected, |d| d.text_color(cx.theme().muted_foreground))
                             .child(
                                 Icon::new(if apps.is_empty() {
@@ -171,7 +231,8 @@ impl Dashboard {
                     .when(config.default_profile == p.id, |d| {
                         d.child(caption("默认", cx).flex_shrink_0())
                     })
-                    .on_click(cx.listener(move |this, _, _, cx| {
+                    .on_click(cx.listener(move |this, _, w, cx| {
+                        this.library.list_focus.focus(w, cx);
                         this.library.profile_preview = Some(i);
                         this.library.deleting = None;
                         cx.notify();
@@ -186,12 +247,17 @@ impl Dashboard {
             None,
             cx,
         )
-        .child(list);
+        .child(list.vertical_scrollbar(&self.library.list));
         let Some((i, title, apps)) = target else {
             return workspace(
                 Page::Profiles,
                 side,
-                caption("没有匹配的方案，试试其他方案名称或绑定应用名称。", cx),
+                div().size_full().flex().items_center().child(empty_state(
+                    Icon::new(Symbol::Search),
+                    "没有匹配的方案",
+                    "试试其他方案名称或绑定应用名称。",
+                    cx,
+                )),
                 cx,
             );
         };
@@ -235,7 +301,13 @@ impl Dashboard {
                     .truncate(),
             )
             .when(default, |r| {
-                r.child(status("默认", cx.theme().muted_foreground))
+                r.child(
+                    status("默认", cx.theme().muted_foreground)
+                        .id("default-help")
+                        .tooltip(|w, cx| {
+                            Tooltip::new("前台应用没有绑定可用方案时，使用此方案。").build(w, cx)
+                        }),
+                )
             })
             .when(config.active_profile == p.id, |r| {
                 r.child(if s.mapping_enabled {
@@ -256,34 +328,49 @@ impl Dashboard {
                         this.navigate(Page::Mapping, w, cx);
                     })),
             );
-        let actions =
-            row()
-                .flex_grow(1.)
-                .justify_end()
-                .flex_wrap()
-                .when(!default, |r| {
-                    r.child(
-                        action_button("default-profile", "设为默认").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let remote = this.settings.current_mut();
-                                let was_default = remote.active_profile == remote.default_profile;
-                                remote.default_profile = remote.profiles[i].id.clone();
-                                if was_default {
-                                    this.settings.activate_app(&this.runtime.front);
-                                }
-                                this.save(cx);
-                            },
-                        )),
-                    )
-                })
-                .child(action_button("copy-profile", "复制方案").on_click(
-                    cx.listener(move |this, _, w, cx| this.edit_item(Some(i), true, w, cx)),
-                ))
-                .child(edit_button(i, "重命名", cx))
-                .child(
-                    action_button("manage-bindings", "管理绑定")
-                        .on_click(cx.listener(|this, _, w, cx| this.navigate(Page::Apps, w, cx))),
-                );
+        let actions = row()
+            .flex_grow(1.)
+            .justify_end()
+            .flex_wrap()
+            .when(!default, |r| {
+                r.child(
+                    action_button("default-profile", "设为默认").on_click(cx.listener(
+                        move |this, _, _, cx| {
+                            let remote = this.settings.current_mut();
+                            let was_default = remote.active_profile == remote.default_profile;
+                            remote.default_profile = remote.profiles[i].id.clone();
+                            if was_default {
+                                this.settings.activate_app(&this.runtime.front);
+                            }
+                            if this.save(cx) {
+                                this.notices.success(format!(
+                                    "已将「{}」设为当前型号的默认方案",
+                                    this.settings
+                                        .profile_label(&this.settings.current().profiles[i])
+                                ));
+                            }
+                        },
+                    )),
+                )
+            })
+            .child(
+                action_button("copy-profile", "复制方案")
+                    .on_click(cx.listener(move |this, _, w, cx| this.duplicate_profile(i, w, cx))),
+            )
+            .when(!default || p.id != "default", |d| {
+                d.child(edit_button(i, "重命名", cx))
+            });
+        let actions = self
+            .library_row(
+                i,
+                actions,
+                !default && !p.is_builtin() && apps.is_empty(),
+                cx,
+            )
+            .child(
+                action_button("manage-bindings", "管理绑定")
+                    .on_click(cx.listener(|this, _, w, cx| this.navigate(Page::Apps, w, cx))),
+            );
         let info = card(cx)
             .p(px(15.))
             .gap_3()
@@ -301,20 +388,43 @@ impl Dashboard {
                             .when(apps.is_empty(), |r| {
                                 r.child(caption("未绑定应用", cx).text_size(px(BODY_SIZE)))
                             })
-                            .children(apps.iter().map(|app| {
+                            .children(apps.iter().enumerate().map(|(index, app)| {
+                                let hint = if app.enabled {
+                                    app.name.clone()
+                                } else {
+                                    format!("{}（已停用）", app.name)
+                                };
                                 div()
+                                    .relative()
                                     .size(px(28.))
+                                    .flex_shrink_0()
                                     .p(px(2.))
-                                    .when(!app.enabled, |d| d.opacity(0.65))
-                                    .child(app_icon(&app.exe, 24.))
+                                    .id(("profile-app", index))
+                                    .aria_label(hint.clone())
+                                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                                    .child(
+                                        div()
+                                            .when(!app.enabled, |d| d.opacity(0.65))
+                                            .child(app_icon(&app.exe, 24.)),
+                                    )
+                                    .when(!app.enabled, |d| {
+                                        d.child(
+                                            div()
+                                                .absolute()
+                                                .bottom_0()
+                                                .right_0()
+                                                .rounded_full()
+                                                .bg(page_bg(cx))
+                                                .child(
+                                                    Icon::new(Symbol::CirclePause)
+                                                        .size(px(11.))
+                                                        .text_color(cx.theme().muted_foreground),
+                                                ),
+                                        )
+                                    })
                             })),
                     )
-                    .child(self.library_row(
-                        i,
-                        actions,
-                        !default && !p.is_builtin() && apps.is_empty(),
-                        cx,
-                    )),
+                    .child(actions),
             );
         workspace(
             Page::Profiles,
@@ -335,7 +445,8 @@ impl Dashboard {
 
     pub(super) fn macros(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Div {
         let colors = dashboard::palette(self.settings.accent, cx.theme().is_dark());
-        let query = self.library.search.read(cx).value().trim().to_lowercase();
+        let search = self.library.search.read(cx).value();
+        let query = search.trim().to_lowercase();
         let visible = self
             .settings
             .macros
@@ -346,34 +457,34 @@ impl Dashboard {
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
-        if self
-            .library
-            .editor
-            .as_ref()
-            .is_some_and(|e| e.index.is_some_and(|i| !visible.contains(&i)))
-        {
+        if self.library.macro_filter.should_reselect(
+            &search,
+            &self.library.tag_filter,
+            self.library.editor.as_ref().and_then(|e| e.index),
+            &visible,
+        ) {
             self.library.editor = None;
         }
         if self.library.editor.is_none()
             && let Some(&i) = visible.first()
         {
-            self.edit_item(Some(i), false, w, cx);
+            self.edit_item(Some(i), w, cx);
         }
         let selected = self.library.editor.as_ref().and_then(|e| e.index);
-        let summary = self
-            .settings
-            .tags()
-            .filter(|t| self.library.tag_filter.contains(&t.id))
-            .map(|t| t.name.as_str())
-            .collect::<Vec<_>>()
-            .join(" · ");
+        if let Some(i) = selected
+            && let Some(row) = visible.iter().position(|n| *n == i)
+        {
+            self.library.reveal_selection(i, row);
+        }
         let controls = row()
             .child(
                 Button::new("manage-tags")
+                    .secondary()
                     .small()
                     .w(px(36.))
                     .h(px(28.))
                     .icon(Icon::new(Symbol::Tag))
+                    .accessibility_label("管理标签")
                     .tooltip("管理标签")
                     .on_click(cx.listener(|this, _, w, cx| this.manage_tags(w, cx))),
             )
@@ -387,20 +498,46 @@ impl Dashboard {
             .border_t_1()
             .border_color(cx.theme().border)
             .track_scroll(&self.library.list);
-        if visible.is_empty() {
-            list = list.child(caption("没有匹配的组合动作", cx)).child(
-                Button::new("reset-filter")
-                    .small()
-                    .ghost()
-                    .body_label("显示全部动作")
-                    .on_click(cx.listener(|this, _, w, cx| {
-                        this.library
-                            .search
-                            .update(cx, |f, cx| f.set_value("", w, cx));
-                        this.library.tag_filter.clear();
-                        cx.notify();
-                    })),
-            );
+        if self.settings.macros.is_empty() {
+            list = list
+                .child(empty_state(
+                    Page::Macros.symbol(),
+                    "还没有组合动作",
+                    "把多个本机操作连成一次顺手的按键。",
+                    cx,
+                ))
+                .child(
+                    action_button("create-first", "创建第一个组合动作")
+                        .w_full()
+                        .primary()
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.library
+                                .search
+                                .update(cx, |f, cx| f.set_value("", w, cx));
+                            this.edit_item(None, w, cx);
+                        })),
+                );
+        } else if visible.is_empty() {
+            list = list
+                .child(empty_state(
+                    Icon::new(Symbol::Search),
+                    "没有匹配的组合动作",
+                    "试试其他名称或标签。",
+                    cx,
+                ))
+                .child(
+                    Button::new("reset-filter")
+                        .small()
+                        .ghost()
+                        .body_label("显示全部动作")
+                        .on_click(cx.listener(|this, _, w, cx| {
+                            this.library
+                                .search
+                                .update(cx, |f, cx| f.set_value("", w, cx));
+                            this.library.tag_filter.clear();
+                            cx.notify();
+                        })),
+                );
         }
         for i in visible {
             let item = &self.settings.macros[i];
@@ -416,9 +553,11 @@ impl Dashboard {
             } else {
                 format!("{} 个步骤 · {tags}", item.steps.len())
             };
+            let name = item.name.clone();
             list = list.child(
                 row()
                     .id(("macro", i))
+                    .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx))
                     .px_3()
                     .mb_1()
                     .h(px(48.))
@@ -431,7 +570,7 @@ impl Dashboard {
                     .child(details(item.name.clone(), desc, cx))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if selected != Some(i) {
-                            this.edit_item(Some(i), false, w, cx)
+                            this.edit_item(Some(i), w, cx)
                         }
                     })),
             );
@@ -441,40 +580,22 @@ impl Dashboard {
             "搜索组合动作",
             &self.library.search,
             controls,
-            Some(
-                div().child(
-                    Button::new("tag-summary")
-                        .w_full()
-                        .small()
-                        .h(px(28.))
-                        .dropdown_caret(true)
-                        .body_label(if summary.is_empty() {
-                            "全部标签".into()
-                        } else {
-                            summary.chars().take(16).collect::<String>()
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.library.expanded_filter = !this.library.expanded_filter;
-                            cx.notify();
-                        })),
-                ),
-            ),
+            Some(row().child(self.tag_popover(None, cx))),
             cx,
         )
-        .when(self.library.expanded_filter, |d| {
-            d.child(
-                div()
-                    .id("tag-scroller")
-                    .max_h(px(148.))
-                    .overflow_y_scroll()
-                    .px_3()
-                    .pb_2()
-                    .child(self.tag_buttons(None, cx)),
-            )
-        })
         .child(list.vertical_scrollbar(&self.library.list));
         let Some(editor) = &self.library.editor else {
-            return workspace(Page::Macros, side, caption("选择一个组合动作", cx), cx);
+            return workspace(
+                Page::Macros,
+                side,
+                div().size_full().flex().items_center().child(empty_state(
+                    Page::Macros.symbol(),
+                    "选择一个组合动作",
+                    "选择后可编辑执行步骤和遥控器绑定。",
+                    cx,
+                )),
+                cx,
+            );
         };
         let mut right = card(cx)
             .h_full()
@@ -491,7 +612,7 @@ impl Dashboard {
             )
             .child(editor.render(self, cx).flex_1().min_h(px(0.)));
         if let Some(i) = selected {
-            let mut actions = self.library_row(
+            let actions = self.library_row(
                 i,
                 row()
                     .justify_between()
@@ -501,15 +622,41 @@ impl Dashboard {
                 true,
                 cx,
             );
-            if self.library.deleting != Some(i) {
-                actions = actions.child(
-                    binding::button(i, Action::Macro(self.settings.macros[i].id.clone()), cx)
-                        .disabled(editor.error.is_some())
-                        .primary(),
-                );
-            }
+            let actions = actions.child(
+                binding::button(i, Action::Macro(self.settings.macros[i].id.clone()), cx)
+                    .disabled(editor.error.is_some())
+                    .tooltip(if editor.error.is_some() {
+                        "请先完成步骤配置"
+                    } else {
+                        "把此动作绑定到遥控器按键"
+                    })
+                    .primary(),
+            );
             right = right.child(actions);
         }
         workspace(Page::Macros, side, right, cx)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::MacroFilter;
+
+    #[test]
+    fn macro_selection_follows_filter_changes_but_not_edits() {
+        let mut filter = MacroFilter::default();
+        let tags = ["a".to_owned()];
+        let both = ["a".to_owned(), "b".to_owned()];
+        assert!(!filter.should_reselect("", &both, Some(2), &[1, 2]));
+        filter.remove_tag("b");
+        assert!(!filter.should_reselect("", &tags, Some(2), &[1]));
+        assert!(!filter.should_reselect("", &tags, Some(2), &[1, 2]));
+        // Removing A in the editor must not send the next tag click to row 1.
+        assert!(!filter.should_reselect("", &tags, Some(2), &[1]));
+        assert!(filter.should_reselect("copy", &tags, Some(2), &[1]));
+        // A rename can remove the last match without closing the editor.
+        assert!(!filter.should_reselect("copy", &tags, Some(1), &[]));
+        assert!(filter.should_reselect("copy", &[], Some(1), &[2]));
+        assert!(!filter.should_reselect("", &[], None, &[1, 2]));
     }
 }

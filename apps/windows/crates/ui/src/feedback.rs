@@ -114,9 +114,9 @@ impl Feedback {
             cx.open_url(&draft.url);
             form.message = Some(
                 if draft.paste_body {
-                    "已复制正文，请在 GitHub 粘贴并手动发布"
+                    "正文已复制，请粘贴到 GitHub 的描述栏后发布。"
                 } else {
-                    "请在 GitHub 核对并手动发布"
+                    "已打开 GitHub，请在浏览器中确认发布。"
                 }
                 .into(),
             );
@@ -150,38 +150,11 @@ impl Feedback {
     }
 
     pub(super) fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        div()
-            .absolute()
-            .inset_0()
-            .occlude()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(rgb(0).opacity(0.18))
-            .child(
-                div()
-                    .id("feedback-form")
-                    .w(px(540.))
-                    .max_h(relative(0.95))
-                    .overflow_y_scroll()
-                    .rounded(px(16.))
-                    .border_1()
-                    .border_color(cx.theme().border)
-                    .bg(panel_bg(cx))
-                    .shadow_lg()
-                    .p(px(PAGE_PADDING - 1.))
-                    .child(self.form(dashboard, cx)),
-            )
+        sheet("feedback-form", 540., self.form(dashboard, cx), cx)
     }
 
     fn form(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        let page = column().gap(px(16.)).child(
-            div()
-                .text_size(px(18.))
-                .line_height(px(22.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .child("提交反馈"),
-        );
+        let page = column().gap(px(16.)).child(dialog_title("提交反馈"));
         if let Submission::Published(number) = self.submission {
             return page.child(format!("已创建 Issue #{number}")).child(
                 row()
@@ -195,8 +168,9 @@ impl Feedback {
                         Button::new("finish-feedback")
                             .primary()
                             .body_label("完成")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, w, cx| {
                                 this.feedback = None;
+                                this.focus.focus(w, cx);
                                 cx.notify()
                             })),
                     ),
@@ -229,7 +203,7 @@ impl Feedback {
         let error = match self.submission {
             Submission::Failed(SubmissionError::RateLimited) => Some("提交过于频繁，请稍后重试。"),
             Submission::Failed(SubmissionError::Unconfirmed) => {
-                Some("未能确认提交结果，请先查看 GitHub Issues。")
+                Some("未能确认提交结果。请先查看 GitHub Issues，再决定是否重试。")
             }
             _ if !title.trim().is_empty() && !body.trim().is_empty() => {
                 draft.as_ref().err().copied()
@@ -266,7 +240,14 @@ impl Feedback {
                             .text_size(px(13.))
                             .disabled(disabled),
                     )
-                    .child(caption("报告问题时，请尽量附上复现步骤。", cx)),
+                    .child(caption(
+                        if dashboard.settings.remote().is_g10() {
+                            "报告按键问题时，请说明连接方式、按下的键和飞鼠开关状态。"
+                        } else {
+                            "报告问题时，请尽量附上复现步骤。"
+                        },
+                        cx,
+                    )),
             )
             .child(caption(
                 format!("RcHarness {} · Windows", preferences::version()),
@@ -302,7 +283,10 @@ impl Feedback {
             .when_some(error, |d, e| {
                 d.child(div().text_color(cx.theme().danger).child(e))
             })
-            .when_some(self.message.clone(), |d, msg| d.child(caption(msg, cx)))
+            .when_some(
+                self.message.clone().filter(|_| error.is_none()),
+                |d, msg| d.child(caption(msg, cx)),
+            )
             .child(
                 row()
                     .when(disabled, |d| d.child("正在提交"))
@@ -326,8 +310,9 @@ impl Feedback {
                             .small()
                             .disabled(disabled)
                             .body_label("取消")
-                            .on_click(cx.listener(|this, _, _, cx| {
+                            .on_click(cx.listener(|this, _, w, cx| {
                                 this.feedback = None;
+                                this.focus.focus(w, cx);
                                 cx.notify()
                             })),
                     )

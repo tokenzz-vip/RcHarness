@@ -1,6 +1,6 @@
 //! Win32 can decode a PNG icon resource directly. Keep only the current
 //! switcher's visible icons and release owned handles when it closes.
-use super::visible_apps;
+use super::AppLayout;
 use windows::Win32::{
     Foundation::{HWND, RECT},
     Graphics::Gdi::HDC,
@@ -86,19 +86,12 @@ pub(super) struct AppIcons {
 impl AppIcons {
     pub(super) fn load(
         apps: &[(String, String)],
-        selected: usize,
-        width: i32,
+        layout: &AppLayout,
         dpi: i32,
         previous: Option<&std::rc::Rc<Self>>,
     ) -> std::rc::Rc<Self> {
-        let available = width - 48 * dpi / 96;
-        let range = visible_apps(
-            apps.len(),
-            selected,
-            (available * 96 / (132 * dpi)).clamp(1, 6) as usize,
-        );
-        let start = range.start;
-        let visible = &apps[range];
+        let start = layout.visible.start;
+        let visible = &apps[layout.visible.clone()];
         let size = 76 * dpi / 96;
         if let Some(old) = previous
             && old.start == start
@@ -133,9 +126,6 @@ impl AppIcons {
             })
             .collect();
         std::rc::Rc::new(Self { start, size, icons })
-    }
-    pub(super) fn len(&self) -> usize {
-        self.icons.len()
     }
     pub(super) fn draw(&self, index: usize, dc: HDC, area: RECT) {
         if let Some(icon) = &self.icons[index].1 {

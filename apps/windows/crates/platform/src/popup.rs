@@ -23,6 +23,8 @@ pub struct PopupContent {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PopupBody {
     Shortcuts {
+        mouse: bool,
+        pressed: Vec<bool>,
         remote: &'static Remote,
         /// Row index and leader end point in thousandths of the image height.
         columns: [Vec<(usize, u16)>; 2],
@@ -40,9 +42,13 @@ pub enum PopupBody {
     Phrases(Box<[[String; 3]; 5]>),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PopupAction {
     Close,
+    // Suspend the remote's timeout while the mouse is choosing a card.
+    AppPress,
+    // Use the frame's executable rather than an index into a refreshed list.
+    App(String),
     Phrase(usize),
 }
 
@@ -75,7 +81,25 @@ impl PopupBody {
             Self::Shortcuts { .. } => {
                 inside(overview_close(width, height, dpi)).then_some(PopupAction::Close)
             }
-            Self::Apps { .. } => None,
+            Self::Apps { apps, selected } => {
+                let layout = AppLayout::new(width, height, dpi, apps.len(), *selected);
+                layout
+                    .visible
+                    .clone()
+                    .find(|&i| {
+                        let card @ [left, top, right, bottom] = layout.card(i);
+                        if !inside(card) {
+                            return false;
+                        }
+                        let r = (10 * dpi / 96)
+                            .min((right - left) / 2)
+                            .min((bottom - top) / 2);
+                        let dx = (r - (x - left).min(right - 1 - x)).max(0);
+                        let dy = (r - (y - top).min(bottom - 1 - y)).max(0);
+                        dx * dx + dy * dy <= r * r
+                    })
+                    .map(|i| PopupAction::App(apps[i].0.clone()))
+            }
             Self::Phrases(_) => {
                 if inside([
                     width - 40 * dpi / 96,
@@ -133,6 +157,49 @@ fn visible_apps(count: usize, selected: usize, limit: usize) -> std::ops::Range<
     start..start + len
 }
 
+/// Icon loading, drawing and hit testing share the same visible slice and
+/// centered card bounds, including at fractional display scales.
+#[cfg(any(windows, test))]
+struct AppLayout {
+    visible: std::ops::Range<usize>,
+    top: i32,
+    bottom: i32,
+    left: i32,
+    step: i32,
+    gap: i32,
+}
+
+#[cfg(any(windows, test))]
+impl AppLayout {
+    fn new(width: i32, height: i32, dpi: i32, count: usize, selected: usize) -> Self {
+        let px = |n| n * dpi / 96;
+        let available = width - 2 * px(24).min(width / 9);
+        let limit = (available / px(132).max(1)).clamp(1, 6);
+        let visible = visible_apps(count, selected, limit as usize);
+        let step = (available / (visible.len() as i32).max(1)).min(px(132));
+        let left = (width - step * visible.len() as i32) / 2;
+        let top = (height - px(140)).max(height / 3) / 2;
+        Self {
+            visible,
+            top,
+            bottom: height - top,
+            left,
+            step,
+            gap: px(4),
+        }
+    }
+
+    fn card(&self, index: usize) -> [i32; 4] {
+        let x = self.left + (index - self.visible.start) as i32 * self.step;
+        [
+            x + self.gap,
+            self.top,
+            x + self.step - self.gap,
+            self.bottom,
+        ]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -142,6 +209,8 @@ mod tests {
         let phrases = PopupBody::Phrases(Box::default());
         assert_eq!(phrases.size(1920, 1040, 144), (444, 510));
         let mut overview = PopupBody::Shortcuts {
+            mouse: false,
+            pressed: vec![],
             remote: &rcharness_core::model::remotes()[0],
             columns: [vec![(0, 0); 4], vec![(0, 0); 5]],
             scopes: vec![],
@@ -184,6 +253,47 @@ mod tests {
             assert_eq!(hit(268, 24), Some(PopupAction::Close));
             for (x, y) in [(148, 35), (188, 202), (148, 205), (3, 162)] {
                 assert_eq!(hit(x, y), None);
+            }
+        }
+    }
+
+    #[test]
+    fn switcher_clicks_target_the_rendered_executable_including_scrolled_cards() {
+        for dpi in [96, 120, 144, 192] {
+            for count in [0_usize, 1, 3, 6, 12] {
+                for selected in [0, count / 2, count.saturating_sub(1)] {
+                    let body = PopupBody::Apps {
+                        apps: (0..count)
+                            .map(|i| (format!("{i}.exe"), "App".into()))
+                            .collect(),
+                        selected,
+                    };
+                    let (w, h) = body.size(1920, 1080, dpi);
+                    let layout = AppLayout::new(w, h, dpi, count, selected);
+                    assert_eq!(body.hit(w, h, dpi, w / 2, 0), None);
+                    if count == 0 {
+                        assert_eq!(body.hit(w, h, dpi, w / 2, h / 2), None);
+                    } else {
+                        assert!(layout.visible.contains(&selected));
+                    }
+                    for i in layout.visible.clone() {
+                        let [left, top, right, bottom] = layout.card(i);
+                        assert!(left >= 0 && right <= w && top >= 0 && bottom <= h);
+                        assert_eq!(
+                            body.hit(w, h, dpi, (left + right) / 2, h / 2),
+                            Some(PopupAction::App(format!("{i}.exe")))
+                        );
+                        for (x, y) in [
+                            (left, top),
+                            (left - 1, h / 2),
+                            (right, h / 2),
+                            (left, top - 1),
+                            (left, bottom),
+                        ] {
+                            assert_eq!(body.hit(w, h, dpi, x, y), None);
+                        }
+                    }
+                }
             }
         }
     }

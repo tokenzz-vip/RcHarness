@@ -230,10 +230,38 @@ impl Sender {
         self.send_with(effect, post)
     }
 
-    fn send_with(&mut self, effect: &Effect, mut receive: impl Receiver) -> Result<(), String> {
+    pub fn send_voice_start(
+        &mut self,
+        effect: &Effect,
+        monitor: &crate::input::Monitor,
+    ) -> Result<(), String> {
+        self.send_guarded(effect, || monitor.protect_voice_f5(), post)
+    }
+
+    fn send_with(&mut self, effect: &Effect, receive: impl Receiver) -> Result<(), String> {
+        self.send_guarded(effect, || false, receive)
+    }
+
+    fn send_guarded(
+        &mut self,
+        effect: &Effect,
+        protect_f5: impl FnOnce() -> bool,
+        mut receive: impl Receiver,
+    ) -> Result<(), String> {
         self.retry_releases(&mut receive)?;
         let previous = self.keys.clone();
-        let events = self.plan(effect)?;
+        let mut events = self.plan(effect)?;
+        // SendInput does not clear physically held keys. Close the native F5
+        // before pressing the dictation chord in the same ordered batch. Never
+        // release a key owned by another mapping or by the chord itself.
+        let f5 = Key::Virtual(0x74);
+        if matches!(effect, Effect::Shortcut(_, true))
+            && !events.is_empty()
+            && !self.keys.contains_key(&f5)
+            && protect_f5()
+        {
+            events.insert(0, Event::Key(f5, false));
+        }
         if !events.is_empty()
             && let Err(sent) = receive(&events)
         {
@@ -308,6 +336,89 @@ impl Drop for Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn xiaomi_f5_releases_before_the_voice_chord_and_never_owns_its_stop() {
+        let mut sender = Sender::default();
+        let right = Key::Virtual(0xa3);
+        let shortcut = |down| Effect::Shortcut("RCtrl".into(), down);
+        sender
+            .send_guarded(
+                &shortcut(true),
+                || true,
+                |events: &[Event]| {
+                    assert_eq!(
+                        events,
+                        [
+                            Event::Key(Key::Virtual(0x74), false),
+                            Event::Key(right, true)
+                        ]
+                    );
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert_eq!(
+            sender.plan(&shortcut(false)).unwrap(),
+            [Event::Key(right, false)]
+        );
+        assert!(sender.keys.is_empty());
+        sender
+            .send_guarded(
+                &shortcut(true),
+                || false,
+                |events: &[Event]| {
+                    assert_eq!(events, [Event::Key(right, true)]);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        sender.plan(&shortcut(false)).unwrap();
+        sender.plan(&Effect::Shortcut("F5".into(), true)).unwrap();
+        sender
+            .send_guarded(
+                &shortcut(true),
+                || panic!("mapped F5 already held"),
+                |events: &[Event]| {
+                    assert_eq!(events, [Event::Key(right, true)]);
+                    Ok(())
+                },
+            )
+            .unwrap();
+        assert!(sender.keys.contains_key(&Key::Virtual(0x74)));
+    }
+
+    #[test]
+    fn failed_voice_start_never_releases_an_unaccepted_modifier() {
+        for accepted in [0, 1, 2] {
+            let mut sender = Sender::default();
+            let mut batches = 0;
+            let start = Effect::Shortcut("Ctrl+Alt".into(), true);
+            let result = sender.send_guarded(
+                &start,
+                || true,
+                |events: &[Event]| {
+                    batches += 1;
+                    if batches == 1 {
+                        assert_eq!(
+                            events,
+                            [
+                                Event::Key(Key::Virtual(0x74), false),
+                                Event::Key(Key::Virtual(0x11), true),
+                                Event::Key(Key::Virtual(0x12), true)
+                            ]
+                        );
+                        return Err(accepted);
+                    }
+                    assert_eq!(events, [Event::Key(Key::Virtual(0x11), false)]);
+                    Ok(())
+                },
+            );
+            assert!(result.is_err());
+            assert_eq!(batches, if accepted == 2 { 2 } else { 1 });
+            assert!(sender.keys.is_empty() && sender.chords.is_empty());
+        }
+    }
 
     #[test]
     fn keypad_and_main_keys_have_independent_lifetimes() {

@@ -38,11 +38,9 @@ pub enum Effect {
 }
 
 impl Effect {
-    fn opens_panel(&self) -> bool {
-        matches!(
-            self,
-            Self::Switcher { .. } | Self::PhrasePad | Self::Overview
-        )
+    // The read-only overview leaves pending gestures and key releases live.
+    fn captures_input(&self) -> bool {
+        matches!(self, Self::Switcher { .. } | Self::PhrasePad)
     }
 }
 
@@ -422,11 +420,12 @@ impl Engine {
                 return;
             }
             self.abort_drain(out);
+            let toggle = current.voice_toggle && settings.remote().supports_mic_toggle();
             self.voice = Some(Voice {
                 started: None,
                 remote_mic: current.remote_mic,
-                toggle: current.voice_toggle,
-                shortcut: current.voice_shortcut.clone(),
+                toggle,
+                shortcut: current.voice_shortcut_for(toggle).to_owned(),
             });
             out.push(Effect::Voice(true));
             if !current.remote_mic || !settings.remote().is_g10() {
@@ -459,7 +458,7 @@ impl Engine {
         // should select the next window. Resolve it before routing the key.
         if input != Input::Cancel {
             out.extend(self.advance(settings, at_ms));
-            if out.last().is_some_and(Effect::opens_panel) {
+            if out.last().is_some_and(Effect::captures_input) {
                 return out;
             }
         }
@@ -552,7 +551,7 @@ impl Engine {
             if output.pressed {
                 if matches!(
                     action,
-                    Action::SwitchApp | Action::Switcher | Action::PhrasePad | Action::Overview
+                    Action::SwitchApp | Action::Switcher | Action::PhrasePad
                 ) {
                     // Clear all timers *before* producing the panel effect. A
                     // stalled poll must not replay later actions into the panel.
@@ -575,8 +574,7 @@ impl Engine {
                             held,
                             at_ms: output.at_ms,
                         }),
-                        Action::PhrasePad => out.push(Effect::PhrasePad),
-                        _ => out.push(Effect::Overview),
+                        _ => out.push(Effect::PhrasePad),
                     }
                     return;
                 }
@@ -679,7 +677,7 @@ impl Engine {
         let mut out = self.advance(settings, now);
         if settings.mapping_enabled
             && !self.switching()
-            && !out.last().is_some_and(Effect::opens_panel)
+            && !out.last().is_some_and(Effect::captures_input)
         {
             self.tap(settings, now, action, &mut out);
         }

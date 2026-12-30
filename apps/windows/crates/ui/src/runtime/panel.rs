@@ -6,14 +6,19 @@ use rcharness_core::{
     engine::{MouseBinding, Navigation, Selection, mouse_binding},
     gestures::{Gesture, GestureRecognizer, Input, Output},
 };
+use std::collections::BTreeSet;
 
 pub(super) enum Panel {
     Overview {
         mouse: bool,
+        held: BTreeSet<&'static str>,
     },
     Switcher {
         apps: Vec<(String, String)>,
         selected: usize,
+        // An app appearing in an initially empty switcher cannot inherit
+        // the opening press's confirmation timer.
+        auto_confirm: bool,
         navigation: Navigation,
         target: Option<FocusTarget>,
     },
@@ -44,6 +49,9 @@ fn candidates(s: &Settings, running: &[String]) -> Vec<(String, String)> {
 }
 
 fn navigate(apps: &[(String, String)], selected: &mut usize, selection: Selection) -> Response {
+    if apps.is_empty() && !matches!(selection, Selection::Cancel) {
+        return Response::Stay;
+    }
     match selection {
         Selection::Previous => *selected = (*selected + apps.len() - 1) % apps.len(),
         Selection::Next => *selected = (*selected + 1) % apps.len(),
@@ -62,6 +70,17 @@ pub(super) enum Response {
 }
 
 impl Panel {
+    pub(super) fn captures_input(&self) -> bool {
+        matches!(self, Self::Phrases { .. } | Self::Switcher { .. })
+    }
+
+    pub(super) fn overview(mouse: bool, held: &BTreeSet<&'static str>) -> Self {
+        Self::Overview {
+            mouse,
+            held: held.clone(),
+        }
+    }
+
     pub(super) fn phrases(s: &Settings) -> Self {
         let items: Map<_> = s
             .phrase_pad
@@ -74,7 +93,7 @@ impl Panel {
             })
             .collect();
         let hint = if items.is_empty() {
-            "尚未分配常用语，请先在「常用语」中分配。"
+            "先在常用语页分配常用语"
         } else {
             "单击输入内容1 · 双击输入内容2"
         };
@@ -92,21 +111,38 @@ impl Panel {
         trigger: String,
         held: bool,
         at_ms: u64,
-    ) -> Option<Self> {
+    ) -> Self {
         let apps = candidates(s, running);
-        if apps.is_empty() {
-            return None;
-        }
         let selected = apps
             .iter()
             .position(|(exe, _)| exe.eq_ignore_ascii_case(front))
             .unwrap_or(0);
-        Some(Self::Switcher {
+        Self::Switcher {
+            auto_confirm: !apps.is_empty(),
             apps,
             selected,
             navigation: Navigation::for_remote(s.remote(), trigger, held, at_ms),
             target: target(),
-        })
+        }
+    }
+
+    /// A click names the executable from the frame that was actually drawn.
+    /// Never use its old index as a fallback after apps have changed.
+    pub(super) fn click_app(&self, exe: &str, settings: &Settings, running: &[String]) -> Response {
+        let Self::Switcher { apps, .. } = self else {
+            return Response::Stay;
+        };
+        if !self.focused()
+            || !apps.iter().any(|(name, _)| name.eq_ignore_ascii_case(exe))
+            || !settings
+                .apps
+                .iter()
+                .any(|a| a.enabled && a.exe.eq_ignore_ascii_case(exe))
+            || !running.iter().any(|name| name.eq_ignore_ascii_case(exe))
+        {
+            return Response::Close;
+        }
+        Response::Execute(Action::OpenApp(exe.to_owned()))
     }
 
     /// Refresh the process list without losing the selected executable.
@@ -115,11 +151,13 @@ impl Panel {
             return Response::Stay;
         };
         let next = candidates(s, running);
-        if next.is_empty() {
-            return Response::Close;
-        }
         if *apps == next {
             return Response::Stay;
+        }
+        if apps.is_empty() {
+            *apps = next;
+            *selected = 0;
+            return Response::Redraw;
         }
         let Some(index) = next
             .iter()
@@ -135,7 +173,7 @@ impl Panel {
 
     pub(super) fn content(&self, s: &Settings) -> PopupContent {
         match self {
-            Self::Overview { mouse } => {
+            Self::Overview { mouse, held } => {
                 let rows = s
                     .remote()
                     .physical_inputs()
@@ -144,8 +182,9 @@ impl Panel {
                         let name = crate::mapping::mapping_name(s.remote(), key).to_owned();
                         if key == "options" {
                             let mut row = [name, "—".into(), "—".into(), "—".into()];
-                            row[if s.current().voice_toggle { 1 } else { 3 }] =
-                                s.current().voice_shortcut.clone();
+                            let tap = s.current().voice_toggle && s.remote().supports_mic_toggle();
+                            row[if tap { 1 } else { 3 }] =
+                                crate::shortcut::display(s.current().voice_shortcut_for(tap));
                             return row;
                         }
                         let pointer = |key: &str, binding: &Binding| {
@@ -203,15 +242,15 @@ impl Panel {
                 });
                 PopupContent {
                     title: "查看快捷键".into(),
-                    subtitle: format!(
-                        "{} · {}{}",
-                        s.profile_label(s.profile()),
-                        remote.short_name,
-                        if *mouse { " · 鼠标模式" } else { "" }
-                    ),
+                    subtitle: format!("{} · {}", s.profile_label(s.profile()), remote.short_name),
                     hint: String::new(),
                     accent: s.accent,
                     body: PopupBody::Shortcuts {
+                        mouse: *mouse,
+                        pressed: remote
+                            .physical_inputs()
+                            .map(|key| held.iter().any(|input| remote.physical_input(input) == key))
+                            .collect(),
                         remote,
                         columns,
                         scopes: remote
@@ -244,6 +283,7 @@ impl Panel {
                 title: "运行中的应用".into(),
                 subtitle: apps.len().to_string(),
                 hint: match navigation.trigger() {
+                    _ if apps.is_empty() => "Esc 关闭",
                     "buttonA" => "← → 选择     停留 2 秒切换     返回 / 主页 关闭",
                     "buttonB" | "home" if s.remote().is_g10() => {
                         "← → 选择     确认 OK 切换     菜单 关闭"
@@ -268,7 +308,14 @@ impl Panel {
                 body: PopupBody::Phrases(Box::new(std::array::from_fn(|i| {
                     let label = ["↑", "↓", "←", "→", "OK"][i].to_owned();
                     match items.get(PAD_KEYS[i]) {
-                        Some(phrase) => [label, phrase.title.clone(), phrase.english_title.clone()],
+                        Some(phrase) => {
+                            let title = [&phrase.title, &phrase.english_title]
+                                .into_iter()
+                                .find(|s| !s.trim().is_empty())
+                                .cloned()
+                                .unwrap_or_else(|| "未命名常用语".to_owned());
+                            [label, title, phrase.english_title.clone()]
+                        }
                         None => [label, "未分配".into(), String::new()],
                     }
                 }))),
@@ -301,8 +348,7 @@ impl Panel {
             return Response::Stay;
         };
         let Some(phrase) = items.get(key) else {
-            *hint = "此按键未分配常用语".into();
-            return Response::Redraw;
+            return Response::Stay;
         };
         let value = if event.gesture == Gesture::Double {
             &phrase.english_text
@@ -311,7 +357,12 @@ impl Panel {
         };
         if value.is_empty() {
             gestures.clear();
-            *hint = "此内容为空，请选择其他常用语".into();
+            *hint = if event.gesture == Gesture::Double {
+                "这条常用语的内容2为空。"
+            } else {
+                "这条常用语的内容1为空。"
+            }
+            .into();
             return Response::Redraw;
         }
         Response::Execute(Action::Text(value.clone()))
@@ -338,8 +389,15 @@ impl Panel {
                 apps,
                 selected,
                 navigation,
+                auto_confirm,
                 ..
-            } => navigate(apps, selected, navigation.advance(at)),
+            } => {
+                if *auto_confirm {
+                    navigate(apps, selected, navigation.advance(at))
+                } else {
+                    Response::Stay
+                }
+            }
             Self::Overview { .. } => Response::Stay,
         }
     }
@@ -362,7 +420,12 @@ impl Panel {
             return Response::Close;
         }
         match self {
-            Self::Phrases { gestures, .. } if PAD_KEYS.contains(&key) => {
+            Self::Phrases {
+                gestures, items, ..
+            } if PAD_KEYS.contains(&key) => {
+                if !items.contains_key(key) {
+                    return Response::Stay;
+                }
                 let events = gestures
                     .entry(key.into())
                     .or_insert_with(|| GestureRecognizer::new(true, false))
@@ -373,14 +436,20 @@ impl Panel {
                 apps,
                 selected,
                 navigation,
+                auto_confirm,
                 ..
-            } => navigate(apps, selected, navigation.handle(key, input, at)),
+            } => {
+                let selection = navigation.handle(key, input, at);
+                if !apps.is_empty() && matches!(selection, Selection::Next | Selection::Previous) {
+                    *auto_confirm = true;
+                }
+                navigate(apps, selected, selection)
+            }
             Self::Phrases { .. }
                 if input == Input::Down && matches!(key, "buttonB" | "home" | "menu") =>
             {
                 Response::Close
             }
-            Self::Overview { .. } if input == Input::Down => Response::Close,
             _ => Response::Stay,
         }
     }
@@ -424,15 +493,125 @@ mod tests {
         assert!(matches!(panel.advance(850), Response::Stay));
     }
     #[test]
+    fn mouse_selection_rechecks_the_displayed_executable_focus_and_live_apps() {
+        let mut s = Settings::default();
+        let names: Vec<_> = s.apps.iter().take(3).map(|a| a.exe.clone()).collect();
+        let mut panel = Panel::switcher(&s, &names[..2], &names[0], "power".into(), false, 0);
+        assert!(
+            matches!(panel.click_app(&names[1],&s,&names),Response::Execute(Action::OpenApp(exe)) if exe == names[1])
+        );
+        // Not displayed, no longer running, disabled or lost focus.
+        assert!(matches!(
+            panel.click_app(&names[2], &s, &names),
+            Response::Close
+        ));
+        assert!(matches!(
+            panel.click_app(&names[1], &s, &names[..1]),
+            Response::Close
+        ));
+        s.apps[1].enabled = false;
+        assert!(matches!(
+            panel.click_app(&names[1], &s, &names),
+            Response::Close
+        ));
+        let Panel::Switcher { target, .. } = &mut panel else {
+            unreachable!()
+        };
+        *target = None;
+        assert!(matches!(
+            panel.click_app(&names[0], &s, &names),
+            Response::Close
+        ));
+    }
+
+    #[test]
+    fn a_mouse_press_suspends_the_timeout_until_navigation_resumes() {
+        let s = Settings::default();
+        let names: Vec<_> = s.apps.iter().take(3).map(|a| a.exe.clone()).collect();
+        let mut panel = Panel::switcher(&s, &names, &names[0], "power".into(), false, 0);
+        let Panel::Switcher { auto_confirm, .. } = &mut panel else {
+            unreachable!()
+        };
+        *auto_confirm = false;
+        assert!(matches!(panel.advance(2000), Response::Stay));
+        assert!(matches!(
+            panel.handle("dpadRight", Input::Down, 2200),
+            Response::Redraw
+        ));
+        assert!(
+            matches!(panel.advance(4200),Response::Execute(Action::OpenApp(exe)) if exe == names[1])
+        );
+    }
+
+    #[test]
+    fn empty_switcher_cannot_confirm_a_late_arrival_without_user_input() {
+        let s = Settings::default();
+        let names: Vec<_> = s.apps.iter().take(2).map(|a| a.exe.clone()).collect();
+        let mut panel = Panel::switcher(&s, &[], "other", "power".into(), false, 0);
+        assert_eq!(panel.content(&s).subtitle, "0");
+        assert!(matches!(panel.refresh_apps(&s, &[]), Response::Stay));
+        assert!(matches!(
+            panel.handle("dpadLeft", Input::Down, 1),
+            Response::Stay
+        ));
+        assert!(matches!(
+            panel.handle("buttonA", Input::Down, 2),
+            Response::Stay
+        ));
+        assert!(matches!(panel.advance(3000), Response::Stay));
+        assert!(matches!(panel.refresh_apps(&s, &names), Response::Redraw));
+        assert!(matches!(panel.advance(3100), Response::Stay));
+        assert!(matches!(
+            panel.handle("dpadRight", Input::Down, 3150),
+            Response::Redraw
+        ));
+        assert!(
+            matches!(panel.advance(5150),Response::Execute(Action::OpenApp(exe)) if exe == names[1])
+        );
+        let mut panel = Panel::switcher(&s, &[], "other", "power".into(), false, 0);
+        assert!(matches!(
+            panel.handle("buttonB", Input::Down, 10),
+            Response::Close
+        ));
+    }
+
+    #[test]
+    fn empty_phrase_feedback_identifies_the_requested_side_and_falls_back_to_second_title() {
+        let mut s = Settings::default();
+        let id = s.phrase_pad["buttonA"].clone();
+        let phrase = s.phrases.iter_mut().find(|p| p.id == id).unwrap();
+        phrase.title = "  ".into();
+        phrase.english_title = "Second title".into();
+        phrase.text.clear();
+        phrase.english_text.clear();
+        let mut panel = Panel::phrases(&s);
+        let PopupBody::Phrases(cards) = panel.content(&s).body else {
+            unreachable!()
+        };
+        assert_eq!(cards[4][1], "Second title");
+        assert!(matches!(panel.click(4, 0), Response::Stay));
+        assert!(matches!(panel.advance(300), Response::Redraw));
+        assert_eq!(panel.content(&s).hint, "这条常用语的内容1为空。");
+        assert!(matches!(panel.click(4, 600), Response::Stay));
+        assert!(matches!(panel.click(4, 650), Response::Redraw));
+        assert_eq!(panel.content(&s).hint, "这条常用语的内容2为空。");
+        s.phrase_pad.clear();
+        let mut panel = Panel::phrases(&s);
+        assert!(matches!(panel.click(0, 0), Response::Stay));
+        assert!(matches!(panel.advance(1000), Response::Stay));
+        assert_eq!(panel.content(&s).hint, "先在常用语页分配常用语");
+    }
+
+    #[test]
     fn switcher_ignores_disabled_and_stopped_apps() {
         let mut s = Settings::default();
         s.apps[1].enabled = false;
         let names: Vec<_> = s.apps.iter().take(3).map(|a| a.exe.clone()).collect();
-        let mut panel = Panel::switcher(&s, &names, &names[0], "power".into(), false, 0).unwrap();
+        let mut panel = Panel::switcher(&s, &names, &names[0], "power".into(), false, 0);
         assert!(
             matches!(panel.handle("buttonA",Input::Down,0),Response::Execute(Action::OpenApp(e)) if e==names[0])
         );
-        let mut panel = Panel::switcher(&s, &names, &names[0], "power".into(), false, 0).unwrap();
+        let mut panel = Panel::switcher(&s, &names, &names[0], "power".into(), false, 0);
         panel.handle("dpadLeft", Input::Down, 1);
         assert!(
             matches!(panel.handle("buttonA",Input::Down,2),Response::Execute(Action::OpenApp(e)) if e==names[2])
@@ -443,7 +622,7 @@ mod tests {
     fn held_trigger_takes_priority_over_back_and_auto_activates_after_release() {
         let s = Settings::default();
         let names: Vec<_> = s.apps.iter().take(3).map(|a| a.exe.clone()).collect();
-        let mut list = Panel::switcher(&s, &names, "other", "buttonB".into(), true, 0).unwrap();
+        let mut list = Panel::switcher(&s, &names, "other", "buttonB".into(), true, 0);
         assert!(matches!(list.advance(349), Response::Stay));
         assert!(matches!(list.advance(350), Response::Redraw));
         assert!(matches!(
@@ -465,7 +644,7 @@ mod tests {
     fn refreshing_running_apps_tracks_selected_app_and_closes_if_empty() {
         let mut s = Settings::default();
         let names: Vec<_> = s.apps.iter().take(4).map(|a| a.exe.clone()).collect();
-        let mut list = Panel::switcher(&s, &names, &names[2], "power".into(), false, 0).unwrap();
+        let mut list = Panel::switcher(&s, &names, &names[2], "power".into(), false, 0);
         s.apps[1].enabled = false;
         assert!(matches!(list.refresh_apps(&s, &names), Response::Redraw));
         assert!(matches!(list.refresh_apps(&s, &names), Response::Stay));
@@ -524,6 +703,28 @@ mod tests {
     }
 
     #[test]
+    fn only_shortcuts_leave_input_and_timers_with_the_engine() {
+        let s = Settings {
+            selected_remote: G10_ID.into(),
+            ..Settings::default()
+        };
+        assert!(Panel::phrases(&s).captures_input());
+        assert!(Panel::switcher(&s, &[], "", "power".into(), false, 0).captures_input());
+        let p = Panel::overview(false, &BTreeSet::from(["home", "dpadLeft"]));
+        assert!(!p.captures_input());
+        let PopupBody::Shortcuts {
+            remote, pressed, ..
+        } = p.content(&s).body
+        else {
+            unreachable!()
+        };
+        assert_eq!(pressed.len(), remote.physical_inputs().count());
+        for (key, down) in remote.physical_inputs().zip(pressed) {
+            assert_eq!(down, matches!(key.as_str(), "buttonB" | "dpadLeft"));
+        }
+    }
+
+    #[test]
     fn mouse_overview_keeps_global_and_mode_switch_gestures() {
         let mut s = Settings::default();
         s.profile_mut().bindings.get_mut("buttonB").unwrap().long = Action::MouseMode;
@@ -534,7 +735,8 @@ mod tests {
                 ..Binding::default()
             },
         );
-        let PopupBody::Shortcuts { rows, .. } = (Panel::Overview { mouse: true }).content(&s).body
+        let PopupBody::Shortcuts { rows, .. } =
+            Panel::overview(true, &BTreeSet::new()).content(&s).body
         else {
             unreachable!()
         };
@@ -559,7 +761,7 @@ mod tests {
                 rows,
                 scopes,
                 ..
-            } = (Panel::Overview { mouse: false }).content(&s).body
+            } = Panel::overview(false, &BTreeSet::new()).content(&s).body
             else {
                 unreachable!()
             };
@@ -594,7 +796,8 @@ mod tests {
                 assert!(s.set_global_input(2, None));
                 s.current_mut().mouse_left = "menu".into();
             }
-            let PopupBody::Shortcuts { rows, .. } = (Panel::Overview { mouse }).content(&s).body
+            let PopupBody::Shortcuts { rows, .. } =
+                Panel::overview(mouse, &BTreeSet::new()).content(&s).body
             else {
                 unreachable!()
             };
@@ -611,8 +814,11 @@ mod tests {
 
     #[test]
     fn overview_puts_voice_shortcut_in_the_matching_gesture_column() {
-        let mut s = Settings::default();
-        let overview = Panel::Overview { mouse: false };
+        let mut s = Settings {
+            selected_remote: "google-g9n9n".into(),
+            ..Settings::default()
+        };
+        let overview = Panel::overview(false, &BTreeSet::new());
         for (toggle, column) in [(true, 1), (false, 3)] {
             s.current_mut().set_voice_toggle(toggle);
             let PopupBody::Shortcuts { rows, .. } = overview.content(&s).body else {
@@ -623,7 +829,10 @@ mod tests {
                 .iter()
                 .find(|row| row[0] == crate::mapping::mapping_name(s.remote(), "options"))
                 .unwrap();
-            assert_eq!(voice[column], s.current().voice_shortcut);
+            assert_eq!(
+                voice[column],
+                crate::shortcut::display(&s.current().voice_shortcut)
+            );
             assert_eq!(voice[4 - column], "—");
         }
     }

@@ -2,7 +2,7 @@ use super::dashboard::{palette, toggle};
 use super::*;
 use gpui_kit::{
     assets::IconName as Symbol,
-    component::{Disableable, Icon},
+    component::{Disableable, Icon, tooltip::Tooltip},
 };
 
 pub(super) use platform::updates::installed as version;
@@ -64,6 +64,10 @@ pub(super) fn segment(
         .h(px(22.))
         .flex_1()
         .cursor_pointer()
+        .tab_index(0)
+        .role(gpui_kit::Role::RadioButton)
+        .aria_label(label)
+        .aria_selected(selected)
         .text_size(px(BODY_SIZE))
         .rounded(px(5.))
         .hover(|d| d.bg(cx.theme().foreground.opacity(0.05)))
@@ -103,23 +107,34 @@ fn section(icon: Symbol, name: &'static str, cx: &App) -> Div {
     )
 }
 
-fn summary(settings: &Settings) -> String {
-    let profiles: usize = settings.remotes.values().map(|r| r.profiles.len()).sum();
-    let globals: usize = settings.remotes.values().map(|r| r.globals.len()).sum();
-    let bindings: usize = settings.apps.iter().map(|a| a.profiles.len()).sum();
-    format!(
-        "当前型号 {} · {} 个型号 · {} 个方案 · {} 个全局按键\n{} 个应用 · {} 个绑定 · {} 条常用语 · {} 个五向分配 · {} 个组合动作 · {} 次按键",
-        settings.remote().short_name,
-        settings.remotes.len(),
-        profiles,
-        globals,
-        settings.apps.len(),
-        bindings,
-        settings.phrases.len(),
-        settings.phrase_pad.len(),
-        settings.macros.len(),
-        settings.stats.presses
-    )
+pub(super) struct ImportPreview {
+    pub settings: Settings,
+    pub source: String,
+    pub restore: bool,
+    pub error: Option<String>,
+}
+
+fn import_counts(s: &Settings) -> [(&'static str, u64); 9] {
+    [
+        ("遥控器配置（含全局按键）", s.remotes.len() as u64),
+        (
+            "全局按键",
+            s.remotes.values().map(|r| r.globals.len() as u64).sum(),
+        ),
+        (
+            "按键方案",
+            s.remotes.values().map(|r| r.profiles.len() as u64).sum(),
+        ),
+        ("应用", s.apps.len() as u64),
+        (
+            "应用绑定",
+            s.apps.iter().map(|a| a.profiles.len() as u64).sum(),
+        ),
+        ("组合动作", s.macros.len() as u64),
+        ("常用语", s.phrases.len() as u64),
+        ("五向分配", s.phrase_pad.len() as u64),
+        ("按键总次数", s.stats.presses),
+    ]
 }
 
 // Both fields can also contain driver or OS errors with machine-specific data.
@@ -177,12 +192,7 @@ pub(super) fn diagnostic(
 
 fn duration(ms: u64) -> String {
     let seconds = ms / 1000;
-    format!(
-        "{}:{:02}:{:02}",
-        seconds / 3600,
-        seconds / 60 % 60,
-        seconds % 60
-    )
+    format!("{}:{:02}", seconds / 60, seconds % 60)
 }
 
 impl Dashboard {
@@ -190,6 +200,11 @@ impl Dashboard {
     // selecting another file drops the previous task, including late reads.
     fn preview_backup(&mut self, restore: bool, cx: &mut Context<Self>) {
         self.pending = None;
+        let operation = if restore {
+            NoticeSource::Restore
+        } else {
+            NoticeSource::Import
+        };
         let dialog = (!restore).then(|| {
             cx.prompt_for_paths(PathPromptOptions {
                 files: true,
@@ -211,7 +226,7 @@ impl Dashboard {
                     Ok(Ok(None)) => return,
                     _ => {
                         let _ = view.update(cx, |this, cx| {
-                            this.status = "无法打开配置文件选择窗口".into();
+                            this.notices.fault(operation, "无法打开配置文件选择窗口");
                             cx.notify();
                         });
                         return;
@@ -220,16 +235,24 @@ impl Dashboard {
             } else {
                 backup
             };
+            let source = path.to_string_lossy().into_owned();
             let result = cx
                 .background_spawn(async move { Settings::load(&path) })
                 .await;
             let _ = view.update(cx, |this, cx| {
                 match result {
                     Ok(settings) => {
-                        this.pending = Some(settings);
-                        this.status = "请核对配置，确认后再替换".into();
+                        this.notices.resolve(operation);
+                        this.pending = Some(ImportPreview {
+                            settings,
+                            source,
+                            restore,
+                            error: None,
+                        });
                     }
-                    Err(message) => this.status = format!("无法读取配置 · {message}"),
+                    Err(message) => this
+                        .notices
+                        .fault(operation, format!("无法读取配置 · {message}")),
                 }
                 cx.notify();
             });
@@ -251,51 +274,134 @@ impl Dashboard {
                         let updates = platform::updates::preferences_path(&current);
                         let guide = current.with_extension("setup");
                         let archive = current.with_extension("before-g10s.json");
-                        if [current, backup, recovery, updates, guide, archive]
+                        let voice = current.with_extension("before-voice.json");
+                        if [current, backup, recovery, updates, guide, archive, voice]
                             .iter()
                             .any(|protected| {
                                 path.as_os_str().eq_ignore_ascii_case(protected.as_os_str())
                             })
                         {
-                            return "请选择其他位置，避免覆盖当前配置或恢复副本".to_owned();
+                            return Err("请选择其他位置，避免覆盖当前配置或恢复副本".to_owned());
                         }
-                        match settings.save_export(&path) {
-                            Ok(()) => "已导出 Windows 配置".to_owned(),
-                            Err(error) => format!("导出失败 · {error}"),
-                        }
+                        settings
+                            .save_export(&path)
+                            .map_err(|error| format!("导出失败 · {error}"))
                     })
                     .await
                 }
-                _ => "无法打开保存窗口".to_owned(),
+                _ => Err("无法打开保存窗口".to_owned()),
             };
             let _ = view.update(cx, |this, cx| {
-                this.status = status;
+                match status {
+                    Ok(()) => {
+                        this.notices.resolve(NoticeSource::Export);
+                        this.notices.success("已导出 Windows 配置");
+                    }
+                    Err(error) => this.notices.fault(NoticeSource::Export, error),
+                }
                 cx.notify();
             });
         })
         .detach();
     }
 
+    pub(super) fn import_sheet(&self, cx: &Context<Self>) -> Option<Div> {
+        let preview = self.pending.as_ref()?;
+        let title = if preview.restore {
+            "恢复替换前配置"
+        } else {
+            "导入配置"
+        };
+        let source = preview.source.clone();
+        let heading = column().gap(px(8.))
+            .child(dialog_title(title))
+            .child(caption(source.clone(), cx).id("import-source")
+                .text_size(px(BODY_SIZE)).truncate()
+                .tooltip(move |w, cx| Tooltip::new(source.clone()).build(w, cx)))
+            .child(caption("将替换各遥控器的全局按键、鼠标设置、键位方案及应用绑定，以及共用的组合动作、常用语和五向分配。", cx).text_size(px(BODY_SIZE)));
+        let comparison = |name: &'static str, before: String, after: String| {
+            row()
+                .gap(px(24.))
+                .child(div().flex_1().child(name))
+                .child(
+                    div()
+                        .w(px(126.))
+                        .text_right()
+                        .truncate()
+                        .text_color(cx.theme().muted_foreground)
+                        .child(before.clone())
+                        .id((ElementId::from("before"), name))
+                        .tooltip(move |w, cx| Tooltip::new(before.clone()).build(w, cx)),
+                )
+                .child(
+                    div()
+                        .w(px(126.))
+                        .text_right()
+                        .truncate()
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(after.clone())
+                        .id((ElementId::from("after"), name))
+                        .tooltip(move |w, cx| Tooltip::new(after.clone()).build(w, cx)),
+                )
+        };
+        let counts = import_counts(&self.settings)
+            .into_iter()
+            .zip(import_counts(&preview.settings));
+        let table = column()
+            .p(px(PANEL_INSET))
+            .gap(px(10.))
+            .bg(cx.theme().foreground.opacity(0.045))
+            .rounded(px(10.))
+            .child(
+                comparison(
+                    "替换范围",
+                    "当前".into(),
+                    if preview.restore {
+                        "恢复后"
+                    } else {
+                        "导入后"
+                    }
+                    .into(),
+                )
+                .font_weight(FontWeight::MEDIUM)
+                .text_color(cx.theme().muted_foreground)
+                .text_size(px(CAPTION_SIZE)),
+            )
+            .child(separator(cx))
+            .child(comparison(
+                "当前型号",
+                self.settings.remote().short_name.clone(),
+                preview.settings.remote().short_name.clone(),
+            ))
+            .children(counts.map(|((name, before), (_, after))| {
+                comparison(name, before.to_string(), after.to_string())
+            }));
+        let form = column().gap(px(24.)).line_height(px(17.))
+            .child(heading)
+            .child(table)
+            .child(column().gap(px(6.))
+                .child(caption("仅导入你信任的配置。本机设置与统计也会被替换。映射和遥控器麦克风将关闭，请核对按键和音频设备后再开启。", cx)
+                    .text_color(dashboard::warning(cx)))
+                .child(caption("替换前会自动保存当前配置，可从设置中的“恢复替换前配置”找回，重启后仍可恢复。每次替换保留最近一份备份。", cx)))
+            .when_some(preview.error.clone(), |d, e| d.child(div().text_color(cx.theme().danger).child(e)))
+            .child(row().justify_end()
+                .child(Button::new("cancel-import").body_label("取消").on_click(cx.listener(|this, _, w, cx| {
+                    this.cancel_confirmation(w, cx);
+                })))
+                .child(Button::new("apply-import").primary()
+                    .body_label(if preview.restore { "恢复配置" } else { "替换配置" })
+                    .on_click(cx.listener(|this, _, w, cx| this.replace_settings(w, cx)))));
+        Some(sheet("import-preview", 528., form, cx))
+    }
+
+    pub(super) fn cancel_confirmation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.pending = None;
+        self.confirm_clear = false;
+        self.focus.focus(w, cx);
+        cx.notify();
+    }
+
     fn backup_controls(&self, cx: &Context<Self>) -> Div {
-        if let Some(next) = &self.pending {
-            return section(Symbol::ArrowUpDown, "配置导入与导出", cx)
-                .child(caption("当前配置", cx))
-                .child(summary(&self.settings))
-                .child(caption("替换后", cx))
-                .child(summary(next))
-                .child(caption("仅导入你已验证的配置。替换会覆盖本机设置与统计，并保留一份恢复副本。映射和遥控器麦克风将关闭。核对按键和音频设备后，可手动重新开启。", cx))
-                .child(row().justify_end()
-                    .child(Button::new("cancel-import").body_label("取消").on_click(cx.listener(|this, _, _, cx| {
-                        this.pending = None;
-                        this.status = "已取消替换".into();
-                        cx.notify();
-                    })))
-                    .child(Button::new("apply-import").primary().body_label("确认替换").on_click(cx.listener(|this, _, w, cx| {
-                        if let Some(next) = this.pending.take() {
-                            this.replace_settings(next, w, cx);
-                        }
-                    }))));
-        }
         let backup = self.path.with_extension("before-import.json");
         pref(
             Symbol::ArrowUpDown,
@@ -318,6 +424,11 @@ impl Dashboard {
                     Button::new("restore")
                         .small()
                         .body_label("恢复替换前配置")
+                        .tooltip(if backup.is_file() {
+                            "恢复最近一次替换前保存的配置"
+                        } else {
+                            "首次替换配置后可恢复，重启应用后仍保留"
+                        })
                         .disabled(!backup.is_file())
                         .on_click(cx.listener(|this, _, _, cx| this.preview_backup(true, cx))),
                 ),
@@ -332,20 +443,28 @@ impl Dashboard {
             .child(
                 row()
                     .id("startup")
+                    .tab_index(0)
+                    .role(gpui_kit::Role::Switch)
+                    .aria_label("登录时启动")
+                    .aria_toggled((startup).into())
                     .cursor_pointer()
                     .child("登录时启动")
                     .child(toggle(startup, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.status = match platform::set_startup(!startup) {
-                            Ok(()) => String::new(),
-                            Err(error) => format!("无法更改登录启动设置 · {error}"),
-                        };
+                        if let Err(error) = platform::set_startup(!startup) {
+                            this.notices
+                                .error(format!("无法更改登录启动设置 · {error}"));
+                        }
                         cx.notify();
                     })),
             )
             .child(
                 row()
                     .id("launch-panel")
+                    .tab_index(0)
+                    .role(gpui_kit::Role::Switch)
+                    .aria_label("启动时打开主面板")
+                    .aria_toggled((!self.settings.start_hidden).into())
                     .cursor_pointer()
                     .child("启动时打开主面板")
                     .child(toggle(!self.settings.start_hidden, cx))
@@ -361,8 +480,10 @@ impl Dashboard {
                 .map(|(i, (name, mode))| {
                     segment("theme", i, name, self.settings.theme == mode, cx).on_click(
                         cx.listener(move |this, _, _, cx| {
-                            this.settings.theme = mode.to_owned();
-                            this.save(cx);
+                            if this.settings.theme != mode {
+                                this.settings.theme = mode.to_owned();
+                                this.save(cx);
+                            }
                         }),
                     )
                 }),
@@ -395,6 +516,10 @@ impl Dashboard {
                 let selected = current == accent;
                 row()
                     .id(("accent", i))
+                    .tab_index(0)
+                    .role(gpui_kit::Role::RadioButton)
+                    .aria_label(name)
+                    .aria_selected(selected)
                     .size(px(30.))
                     .rounded_full()
                     .cursor_pointer()
@@ -420,8 +545,10 @@ impl Dashboard {
                         gpui_kit::component::tooltip::Tooltip::new(name).build(window, cx)
                     })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        this.settings.accent = accent;
-                        this.save(cx);
+                        if this.settings.accent != accent {
+                            this.settings.accent = accent;
+                            this.save(cx);
+                        }
                     }))
             }));
         let general = section(Symbol::Settings, "通用", cx)
@@ -436,6 +563,10 @@ impl Dashboard {
                 "显示方案所属遥控器的固定前缀，隐藏不影响已保存的方案。",
                 toggle(self.settings.show_prefix, cx)
                     .id("prefix")
+                    .tab_index(0)
+                    .role(gpui_kit::Role::Switch)
+                    .aria_label("显示键位方案前缀")
+                    .aria_toggled((self.settings.show_prefix).into())
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.show_prefix = !this.settings.show_prefix;
@@ -538,7 +669,7 @@ impl Dashboard {
                                 &this.runtime.voice_status,
                                 this.runtime.battery,
                             )));
-                            this.status = "诊断信息已复制到剪贴板".into();
+                            this.notices.success("诊断信息已复制");
                             cx.notify();
                         })),
                 )
@@ -556,7 +687,7 @@ impl Dashboard {
                         .small()
                         .body_label("提交反馈")
                         .on_click(cx.listener(|this, _, w, cx| {
-                            this.status.clear();
+                            this.backup_task = None;
                             this.feedback = Some(feedback::Feedback::new(w, cx));
                             cx.notify();
                         })),
@@ -586,49 +717,15 @@ impl Dashboard {
                     )
                 }),
         );
-        let controls = if self.confirm_clear {
-            row()
-                .child(caption(
-                    "将删除所有按键次数和语音时长记录，且无法恢复。",
-                    cx,
-                ))
-                .child(
-                    Button::new("cancel-clear")
-                        .small()
-                        .body_label("取消")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_clear = false;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new("confirm-clear")
-                        .danger()
-                        .small()
-                        .body_label("清除统计")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.confirm_clear = false;
-                            this.settings.stats = Stats::default();
-                            this.save(cx);
-                        })),
-                )
-        } else {
-            row().child(
-                Button::new("clear-stats")
-                    .small()
-                    .sized_label("清除统计", 11.)
-                    .disabled(self.settings.stats == Stats::default())
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_clear = true;
-                        cx.notify();
-                    })),
-            )
-        };
-
-        if self.confirm_clear {
-            return controls;
-        }
-        row().gap(px(16.)).child(periods).child(controls).child(
+        let clear = Button::new("clear")
+            .small()
+            .sized_label("清除统计", 11.)
+            .on_click(cx.listener(|this, _, w, cx| {
+                this.confirm_clear = true;
+                this.focus.focus(w, cx);
+                cx.notify();
+            }));
+        row().gap(px(16.)).child(periods).child(clear).child(
             row()
                 .child(
                     Icon::new(Symbol::Lock)
@@ -637,6 +734,43 @@ impl Dashboard {
                 )
                 .child(caption("数据仅存本机", cx)),
         )
+    }
+
+    pub(super) fn clear_statistics_sheet(&self, cx: &Context<Self>) -> Option<Div> {
+        self.confirm_clear.then(|| {
+            let content = column()
+                .gap(px(16.))
+                .child(dialog_title("清除使用统计？"))
+                .child(
+                    caption("将删除所有按键次数和语音时长记录，且无法恢复。", cx)
+                        .text_size(px(BODY_SIZE)),
+                )
+                .child(
+                    row()
+                        .justify_end()
+                        .child(Button::new("cancel-clear").body_label("取消").on_click(
+                            cx.listener(|this, _, w, cx| this.cancel_confirmation(w, cx)),
+                        ))
+                        .child(
+                            Button::new("confirm-clear")
+                                .danger()
+                                .body_label("清除统计")
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    let mut next = this.settings.clone();
+                                    next.stats = Stats::default();
+                                    match next.save(&this.path) {
+                                        Ok(()) => {
+                                            this.settings = next;
+                                            this.runtime.dirty = None;
+                                        }
+                                        Err(e) => this.notices.error(format!("清除统计失败 · {e}")),
+                                    }
+                                    this.cancel_confirmation(w, cx);
+                                })),
+                        ),
+                );
+            sheet("clear-statistics", 380., content, cx)
+        })
     }
 
     pub(crate) fn statistics(&self, cx: &mut Context<Self>) -> AnyElement {
@@ -693,11 +827,13 @@ impl Dashboard {
                     .child(caption(name, cx).text_size(px(13.)).line_height(px(16.)))
                     .child(
                         div()
-                            .text_size(px(26.))
+                            .text_size(px((278. / value.len() as f32).min(26.)))
                             .line_height(px(32.))
                             .truncate()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(value),
+                            .child(value.clone())
+                            .id(name)
+                            .tooltip(move |w, cx| Tooltip::new(value.clone()).build(w, cx)),
                     )
             }),
         );
@@ -761,13 +897,11 @@ impl Dashboard {
         column()
             .gap(px(16.))
             .child(
-                row()
-                    .justify_between()
-                    .child(caption(
-                        "统计所选时段内所有遥控器的使用情况，同名按键合并计数。",
-                        cx,
-                    ))
-                    .child(caption(charts::range(&summary), cx)),
+                caption("统计所选时段内所有遥控器的使用情况，同名按键合并计数。", cx)
+                    .id("usage-summary").tooltip({
+                        let range = charts::range(&summary);
+                        move |w, cx| gpui_kit::component::tooltip::Tooltip::new(range.clone()).build(w, cx)
+                    }),
             )
             .child(totals)
             .when(summary.has_undated_history, |page| {
@@ -792,12 +926,30 @@ impl Dashboard {
 
 #[cfg(test)]
 mod tests {
-    use super::{Settings, diagnostic, duration};
+    use super::{Settings, diagnostic, duration, import_counts};
 
     #[test]
-    fn duration_keeps_hours_beyond_one_day() {
-        assert_eq!(duration(0), "0:00:00");
-        assert_eq!(duration(90_061_999), "25:01:01");
+    fn import_preview_compares_the_same_rows_and_counts_cross_remote_bindings() {
+        let mut s = Settings::default();
+        let before = import_counts(&s);
+        let bindings = s.apps[0].profiles.len() as u64;
+        assert!(bindings > 1);
+        s.apps[0].profiles.clear();
+        s.phrases.pop();
+        s.stats.presses = 123;
+        let after = import_counts(&s);
+        assert_eq!(before.map(|row| row.0), after.map(|row| row.0));
+        assert_eq!(after[3], before[3]);
+        assert_eq!(after[4], ("应用绑定", before[4].1 - bindings));
+        assert_eq!(after[6], ("常用语", before[6].1 - 1));
+        assert_eq!(after[8], ("按键总次数", 123));
+    }
+
+    #[test]
+    fn duration_uses_total_minutes_and_two_digit_seconds() {
+        assert_eq!(duration(0), "0:00");
+        assert_eq!(duration(3_600_000), "60:00");
+        assert_eq!(duration(90_061_999), "1501:01");
     }
 
     #[test]

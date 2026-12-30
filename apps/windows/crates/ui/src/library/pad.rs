@@ -1,5 +1,5 @@
 use super::*;
-use gpui_kit::{ClickEvent, Focusable as _, PathBuilder, canvas, point};
+use gpui_kit::{ClickEvent, PathBuilder, canvas, point};
 use std::cell::Cell;
 use std::f32::consts::{FRAC_PI_2, PI, TAU};
 
@@ -37,6 +37,7 @@ impl Dashboard {
         let background = panel_bg(cx);
         let edge = cx.theme().foreground;
         let accent = cx.theme().primary;
+        let fill = if cx.theme().is_dark() { 0.12 } else { 0.115 };
         let disk = canvas(
             move |b, _, _| center.set(b.center()),
             move |bounds, _, window, _| {
@@ -65,7 +66,7 @@ impl Dashboard {
                         p.close();
                     }
                     if let Ok(p) = path.build() {
-                        window.paint_path(p, edge.opacity(if active { 0.16 } else { 0.10 }));
+                        window.paint_path(p, edge.opacity(if active { 0.16 } else { fill }));
                     }
                     if let Ok(p) = stroke.build() {
                         window.paint_path(p, if active { accent } else { edge.opacity(0.13) });

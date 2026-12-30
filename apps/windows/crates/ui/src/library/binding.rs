@@ -14,7 +14,9 @@ pub(super) fn button(i: usize, action: Action, cx: &Context<Dashboard>) -> Butto
     action_button(("bind-item", i), "绑定到遥控器")
         .icon(Icon::new(Symbol::Gamepad2))
         .tooltip("绑定到遥控器")
-        .on_click(cx.listener(move |this, _, _, cx| {
+        .on_click(cx.listener(move |this, _, w, cx| {
+            this.tools.stop();
+            this.focus.focus(w, cx);
             this.library.deleting = None;
             this.library.binding = Some(Assignment {
                 action: action.clone(),
@@ -38,7 +40,13 @@ impl Assignment {
         let global = config.globals.get(key);
         let current = profile.map(|p| s.profile_binding(p, key));
         let previous = current
-            .map(|b| s.action_label([&b.single, &b.double, &b.long][self.slot]))
+            .map(|b| {
+                let action = [&b.single, &b.double, &b.long][self.slot];
+                match action {
+                    Action::Shortcut(_) | Action::OpenApp(_) => mapping::card_title(s, action),
+                    _ => s.action_label(action),
+                }
+            })
             .unwrap_or_else(|| Action::Disabled.label());
         let scope = if global.is_some() {
             "全局按键 · 影响当前型号的所有方案".to_owned()
@@ -152,7 +160,7 @@ impl Assignment {
                             };
                             let mut next = this.settings.clone();
                             if let Err(e) = draft.apply(&mut next) {
-                                this.status = e.into();
+                                this.notices.error(e);
                                 cx.notify();
                                 return;
                             }
@@ -182,7 +190,13 @@ impl Dashboard {
                     if mapping::backlight(s.remote(), key, slot) {
                         Some((gesture, "切换背光".to_string()))
                     } else if *action != Action::Disabled {
-                        Some((gesture, s.action_label(action)))
+                        let label = match action {
+                            Action::Shortcut(_) | Action::OpenApp(_) => {
+                                mapping::card_title(s, action)
+                            }
+                            _ => s.action_label(action),
+                        };
+                        Some((gesture, label))
                     } else {
                         None
                     }
@@ -287,37 +301,26 @@ impl Dashboard {
     pub(super) fn deletion_preview(&self, i: usize, target: Action, cx: &Context<Self>) -> Div {
         let impact = self.settings.library_impact(&target);
         let blocked = impact.requires_unbinding();
-        let mut panel = column().gap_2().child(
-            row()
-                .child(
-                    div()
-                        .flex_1()
-                        .truncate()
-                        .text_size(px(18.))
-                        .line_height(px(22.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child(format!("删除「{}」", self.settings.action_label(&target))),
+        let title = match &target {
+            Action::Phrase(_) => self.settings.phrases[i].title.clone(),
+            Action::Macro(_) => self.settings.macros[i].name.clone(),
+            _ => self.settings.action_label(&target),
+        };
+        let used = blocked || !impact.slots.is_empty();
+        let mut panel = column()
+            .gap(px(24.))
+            .child(
+                heading(format!("删除「{title}」？"))
+                    .line_height(px(22.))
+                    .text_size(px(18.)),
+            )
+            .when(used, |d| {
+                d.child(
+                    caption("该项目正在被使用，删除将影响以下配置。", cx).text_size(px(BODY_SIZE)),
                 )
-                .child(
-                    Button::new(("cancel-delete", i))
-                        .small()
-                        .body_label("取消")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.library.deleting = None;
-                            cx.notify();
-                        })),
-                )
-                .when(!blocked, |line| {
-                    line.child(
-                        Button::new(("confirm-delete", i))
-                            .small()
-                            .danger()
-                            .body_label("确认删除")
-                            .on_click(cx.listener(move |this, _, _, cx| this.remove_item(i, cx))),
-                    )
-                }),
-        );
+            });
         if !impact.slots.is_empty() {
+            let count = impact.slots.len();
             let keys = impact
                 .slots
                 .into_iter()
@@ -325,7 +328,7 @@ impl Dashboard {
                 .collect::<Vec<_>>()
                 .join("、");
             panel = panel.child(
-                caption(format!("删除后将解除五向分配 · {keys}"), cx).text_size(px(BODY_SIZE)),
+                caption(format!("{count} 个五向分配将解除 · {keys}"), cx).text_size(px(BODY_SIZE)),
             );
         }
         if blocked {
@@ -381,13 +384,27 @@ impl Dashboard {
             panel = panel.child(
                 div()
                     .id(("impact", i))
-                    .max_h(px(180.))
+                    .max_h(px(300.))
+                    .bg(cx.theme().foreground.opacity(0.045))
+                    .rounded(px(10.))
+                    .p_4()
                     .overflow_y_scroll()
                     .children(macros)
                     .children(mappings),
             );
         }
         panel
+            .when(!blocked, |d| {
+                d.child(
+                    caption("删除后可在窗口底部撤销，恢复原内容、顺序及五向分配。", cx)
+                        .text_size(px(BODY_SIZE)),
+                )
+            })
+            .child(self.delete_buttons(
+                i,
+                (!blocked).then_some(if used { "仍然删除" } else { "删除" }),
+                cx,
+            ))
     }
 }
 

@@ -29,11 +29,7 @@ impl VoiceDraft {
         w: &mut Window,
         cx: &mut Context<Dashboard>,
     ) -> Self {
-        let alternate = r
-            .alternate_voice_shortcut
-            .as_ref()
-            .unwrap_or(&r.voice_shortcut)
-            .clone();
+        let alternate = r.voice_shortcut_for(!r.voice_toggle).to_owned();
         let other = cx.new(|cx| {
             InputState::new(w, cx)
                 .placeholder("例如 Ctrl+Alt+V")
@@ -74,13 +70,13 @@ impl Dashboard {
     pub(super) fn voice_cards(&self, draft: &VoiceDraft, cx: &Context<Self>) -> Div {
         let t = cx.theme();
         let remote = self.settings.remote();
-        let available = !draft.mic || remote.supports_mic_toggle();
+        let available = remote.supports_mic_toggle();
         let mic_note = if draft.mic {
-            "开启后使用遥控器麦克风，语音工具请选择对应的回环录音端。"
+            "请在输入法或听写工具中选择与「连接与语音」页接收设备配对的录音端。"
         } else if !self.readiness().output_ready {
             "若要使用遥控器麦克风，请先在「连接与语音」中选择接收设备。"
         } else {
-            "关闭后使用其他麦克风，需在语音工具内做调整。"
+            "请在输入法或听写工具中选择电脑上的麦克风。"
         };
         // Reuse the same microphone control as setup, replacing its immediate
         // change handler so that Cancel leaves both audio and bindings intact.
@@ -95,9 +91,6 @@ impl Dashboard {
                 }) = &mut this.edit
                 {
                     draft.mic = *on;
-                    if *on && !remote.supports_mic_toggle() {
-                        draft.toggle = false;
-                    }
                     this.tools = Default::default();
                     cx.notify();
                 }
@@ -108,20 +101,19 @@ impl Dashboard {
                 remote.short_name
             )
         } else if !available {
-            format!(
-                "使用遥控器麦克风时，{} 仅支持长按模式。关闭后可使用点按模式。",
-                remote.short_name
-            )
+            format!("{} 使用任一麦克风都只支持长按模式。", remote.short_name)
         } else if draft.mic {
             "Chromecast 点按收音为实验性功能。\n首次使用请确认松手后仍能收音，不兼容时可切回长按模式。".to_owned()
         } else {
-            "点按模式需与输入法的点按快捷键一致。\n首次使用请确认松手后仍能收音，不兼容时可切回长按模式。".to_owned()
+            "点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。".to_owned()
         };
         let cards = [(false, &draft.hold), (true, &draft.tap)]
             .into_iter()
             .map(|(tap, field)| {
                 let title = if tap { "点按模式" } else { "长按模式" };
-                let detail = if tap {
+                let detail = if tap && !available {
+                    "此型号不支持点按开始或结束听写。"
+                } else if tap {
                     "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。"
                 } else if draft.mic {
                     "按住说话，松手结束。尾音排空后释放快捷键。"
@@ -141,6 +133,9 @@ impl Dashboard {
                     .checked(draft.toggle == tap)
                     .disabled(disabled)
                     .on_change(cx.listener(move |this, _, _, cx| {
+                        if disabled {
+                            return;
+                        }
                         if let Some(Edit {
                             mode: Mode::Voice(draft),
                             ..
@@ -151,7 +146,7 @@ impl Dashboard {
                             cx.notify();
                         }
                     }));
-                column()
+                let card = column()
                     .gap(px(8.))
                     .p(px(10.))
                     .rounded(px(6.))
@@ -159,19 +154,21 @@ impl Dashboard {
                     .child(row().justify_between().child(select).when(disabled, |d| {
                         d.child(caption("此遥控器不可用", cx).font_weight(FontWeight::NORMAL))
                     }))
-                    .child(caption(detail, cx).line_height(px(16.)))
-                    .child(self.voice_picker(tap, Some(field), cx))
-                    .child(
-                        caption(
-                            if tap {
-                                "选择一个按键，或两个不同按键的组合。"
-                            } else {
-                                "选择一个按键。"
-                            },
-                            cx,
-                        )
-                        .line_height(px(16.)),
+                    .child(caption(detail, cx).line_height(px(16.)));
+                if tap && !available {
+                    return card;
+                }
+                card.child(self.voice_picker(tap, Some(field), cx)).child(
+                    caption(
+                        if tap {
+                            "选择一个按键，或两个不同按键的组合。"
+                        } else {
+                            "选择一个按键。"
+                        },
+                        cx,
                     )
+                    .line_height(px(16.)),
+                )
             });
         column()
             .gap(px(16.))
@@ -180,7 +177,11 @@ impl Dashboard {
                     .text_size(px(BODY_SIZE))
                     .line_height(px(17.))
                     .text_color(t.muted_foreground)
-                    .child("两种模式分别绑定快捷键，请与语音工具的设置保持一致。"),
+                    .child(if available {
+                        "两种模式分别绑定快捷键，请与语音工具的设置保持一致。"
+                    } else {
+                        "请将长按快捷键设为与语音工具相同的按键。"
+                    }),
             )
             .child(
                 row()
@@ -199,7 +200,10 @@ mod tests {
 
     #[test]
     fn voice_edit_preserves_the_other_mode_even_for_legacy_settings() {
-        let mut s = Settings::default();
+        let mut s = Settings {
+            selected_remote: "google-g9n9n".into(),
+            ..Settings::default()
+        };
         let r = s.current_mut();
         r.voice_shortcut = "Ctrl+Alt+V".into();
         r.alternate_voice_shortcut = None;

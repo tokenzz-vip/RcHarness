@@ -134,6 +134,21 @@ fn reorder(settings: &mut Settings, query: &str, source: &str, target: &str) -> 
     from != to
 }
 
+fn preview(phrase: &Phrase) -> String {
+    let source = if phrase.text.trim().is_empty() {
+        &phrase.english_text
+    } else {
+        &phrase.text
+    };
+    source
+        .lines()
+        .find(|line| !line.is_empty())
+        .unwrap_or_default()
+        .chars()
+        .take(120)
+        .collect()
+}
+
 pub(super) struct PhraseEditor {
     id: String,
     titles: [Entity<InputState>; 2],
@@ -142,13 +157,20 @@ pub(super) struct PhraseEditor {
 }
 
 impl PhraseEditor {
+    pub(super) fn has_draft(&self, settings: &Settings) -> bool {
+        self.error.is_some() || !settings.phrases.iter().any(|p| p.id == self.id)
+    }
     fn new(id: String, data: Option<&Phrase>, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
         let titles = [
-            data.map_or("新常用语", |p| p.title.as_str()),
-            data.map_or("", |p| p.english_title.as_str()),
+            (data.map_or("新常用语", |p| p.title.as_str()), "内容1标题"),
+            (data.map_or("", |p| p.english_title.as_str()), "内容2标题"),
         ]
-        .map(|value| {
-            let input = cx.new(|cx| InputState::new(w, cx).default_value(value.to_owned()));
+        .map(|(value, prompt)| {
+            let input = cx.new(|cx| {
+                InputState::new(w, cx)
+                    .placeholder(prompt)
+                    .default_value(value.to_owned())
+            });
             cx.subscribe(&input, |this, _, ev: &InputEvent, cx| {
                 if matches!(ev, InputEvent::Change) {
                     this.store_phrase(cx)
@@ -158,12 +180,13 @@ impl PhraseEditor {
             input
         });
         let texts = [
-            data.map_or("", |p| p.text.as_str()),
-            data.map_or("", |p| p.english_text.as_str()),
+            (data.map_or("", |p| p.text.as_str()), "内容1正文"),
+            (data.map_or("", |p| p.english_text.as_str()), "内容2正文"),
         ]
-        .map(|value| {
+        .map(|(value, prompt)| {
             let input = cx.new(|cx| {
                 TextareaState::new(w, cx)
+                    .placeholder(prompt)
                     .rows(6)
                     .default_value(value.to_owned())
             });
@@ -184,7 +207,12 @@ impl PhraseEditor {
     }
 
     fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        let title = self.titles[0].read(cx).value();
+        let title = self
+            .titles
+            .iter()
+            .map(|field| field.read(cx).value().to_string())
+            .find(|t| !t.trim().is_empty())
+            .unwrap_or_else(|| "未命名常用语".to_owned());
         let mut body = column().gap_4();
         for i in 0..2 {
             let text = self.texts[i].clone();
@@ -211,7 +239,14 @@ impl PhraseEditor {
                                     .h(px(16.))
                                     .px_0()
                                     .ghost()
-                                    .accessibility_label("复制")
+                                    .text_color(
+                                        dashboard::palette(
+                                            dashboard.settings.accent,
+                                            cx.theme().is_dark(),
+                                        )
+                                        .ink,
+                                    )
+                                    .accessibility_label(format!("复制内容 {}正文", i + 1))
                                     .child(control_label(
                                         "复制".into(),
                                         CAPTION_SIZE,
@@ -223,7 +258,7 @@ impl PhraseEditor {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             text.read(cx).value().to_string(),
                                         ));
-                                        this.status = "常用语已复制".into();
+                                        this.notices.success("常用语已复制");
                                         cx.notify();
                                     })),
                             ),
@@ -264,7 +299,9 @@ impl PhraseEditor {
                 row()
                     .justify_between()
                     .child(
-                        heading(title.to_string())
+                        heading(title.clone())
+                            .id("phrase-editor-title")
+                            .tooltip(move |w, cx| Tooltip::new(title.clone()).build(w, cx))
                             .text_size(px(18.))
                             .line_height(px(22.))
                             .truncate()
@@ -351,6 +388,7 @@ impl Dashboard {
         } else {
             editor.error = None;
             self.settings = next;
+            self.runtime.refresh_shortcuts(&self.settings);
             self.runtime.dirty.get_or_insert_with(Instant::now);
             if new {
                 self.library.list.scroll_to_bottom();
@@ -379,11 +417,25 @@ impl Dashboard {
         let query = self.library.search.read(cx).value();
         let ordered = phrase_order(&self.settings, &query);
         let count = ordered.len();
-        let unassign = Button::new("unassign")
-            .small()
-            .ghost()
-            .h(px(32.))
-            .action_label("不分配")
+        let unassign = row()
+            .id("unassign")
+            .rounded_md()
+            .cursor_pointer()
+            .p_2()
+            .child(
+                div()
+                    .flex_1()
+                    .font_weight(FontWeight::MEDIUM)
+                    .child("不分配"),
+            )
+            .when(!self.settings.phrase_pad.contains_key(key), |d| {
+                d.bg(colors.selection).child(
+                    Icon::new(Symbol::Check)
+                        .size(px(14.))
+                        .text_color(colors.ink),
+                )
+            })
+            .hover(|d| d.bg(cx.theme().muted))
             .on_click(cx.listener(move |this, _, _, cx| {
                 let mut next = this.settings.clone();
                 next.phrase_pad.remove(key);
@@ -391,11 +443,17 @@ impl Dashboard {
             }));
         let mut list = column().gap_1();
         if ordered.is_empty() {
-            list = list.child(caption("没有符合条件的结果。", cx));
+            let (title, detail) = if query.is_empty() {
+                ("还没有常用语", "先在常用语库中新建一条")
+            } else {
+                ("没有匹配的常用语", "试试更短的关键词，或清除搜索")
+            };
+            list = list.child(empty_state(Icon::new(Symbol::Search), title, detail, cx));
         }
         for i in ordered {
             let p = &self.settings.phrases[i];
             let selected = self.settings.phrase_pad.get(key) == Some(&p.id);
+            let hint = p.title.clone();
             list = list.child(
                 row()
                     .id(("assign", i))
@@ -404,7 +462,8 @@ impl Dashboard {
                     .p_2()
                     .when(selected, |d| d.bg(colors.selection))
                     .when(!selected, |d| d.hover(|d| d.bg(cx.theme().muted)))
-                    .child(details(p.title.clone(), p.english_title.clone(), cx).gap_1())
+                    .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
+                    .child(details(p.title.clone(), preview(p), cx).gap_1())
                     .when(selected, |d| {
                         d.child(
                             Icon::new(Symbol::Check)
@@ -431,31 +490,13 @@ impl Dashboard {
                 this.library.assigning = None;
                 cx.notify();
             }))
-            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
-                if ev.keystroke.key == "escape" {
-                    this.library.assigning = None;
-                    cx.notify();
-                }
-            }))
             .child(
-                row()
-                    .child(mapping::symbol(key).size(px(14.)))
-                    .child(
-                        heading(format!("分配给「{}」", key_name(key)))
-                            .text_size(px(14.))
-                            .flex_1()
-                            .truncate(),
-                    )
-                    .child(
-                        Button::new("close-assign")
-                            .small()
-                            .ghost()
-                            .body_label("取消")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.library.assigning = None;
-                                cx.notify();
-                            })),
-                    ),
+                row().child(mapping::symbol(key).size(px(14.))).child(
+                    heading(format!("{} · 选择常用语", key_name(key)))
+                        .text_size(px(14.))
+                        .flex_1()
+                        .truncate(),
+                ),
             )
             .child(search_input(&self.library.search, "搜索常用语", cx))
             .child(unassign)
@@ -504,6 +545,15 @@ impl Dashboard {
             let p = &self.settings.phrases[i];
             self.library.phrase = Some(PhraseEditor::new(p.id.clone(), Some(p), w, cx));
         }
+        let current = order.iter().position(|&i| {
+            self.library
+                .phrase
+                .as_ref()
+                .is_some_and(|e| e.id == self.settings.phrases[i].id)
+        });
+        if let Some(row) = current {
+            self.library.reveal_selection(order[row], row);
+        }
         let chosen = self.library.phrase.as_ref().map(|e| e.id.as_str());
         let free = order
             .iter()
@@ -541,6 +591,20 @@ impl Dashboard {
         }
         let mut list = div()
             .id("phrase-list")
+            .track_focus(&self.library.list_focus)
+            .on_key_down(cx.listener(move |this, event: &KeyDownEvent, w, cx| {
+                if let Some(delta) = arrow_delta(event) {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    if let Some(row) = current.and_then(|i| i.checked_add_signed(delta))
+                        && let Some(&i) = phrase_order(&this.settings, "").get(row)
+                    {
+                        let p = &this.settings.phrases[i];
+                        this.library.phrase = Some(PhraseEditor::new(p.id.clone(), Some(p), w, cx));
+                        cx.notify();
+                    }
+                }
+            }))
             .flex_1()
             .min_h(px(0.))
             .overflow_y_scroll()
@@ -548,7 +612,12 @@ impl Dashboard {
             .pr(px(23.))
             .track_scroll(&self.library.list);
         if order.is_empty() {
-            list = list.child(caption("还没有常用语，点击“新建”开始添加。", cx));
+            list = list.child(empty_state(
+                Page::Phrases.symbol(),
+                "还没有常用语",
+                "点击“新建”开始添加。",
+                cx,
+            ));
         }
         for i in order {
             let phrase = &self.settings.phrases[i];
@@ -573,24 +642,14 @@ impl Dashboard {
                             .text_color(cx.theme().muted_foreground),
                     )
                 })
-                .child(details(
-                    phrase.title.clone(),
-                    phrase
-                        .text
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .chars()
-                        .take(60)
-                        .collect(),
-                    cx,
-                ))
+                .child(details(phrase.title.clone(), preview(phrase), cx))
                 .children(
                     markers
                         .into_iter()
                         .map(|s| mapping::symbol(s).size(px(12.)).text_color(colors.ink)),
                 )
                 .on_click(cx.listener(move |this, _, w, cx| {
+                    this.library.list_focus.focus(w, cx);
                     let p = &this.settings.phrases[i];
                     if this.library.phrase.as_ref().is_some_and(|e| e.id == p.id) {
                         return;
@@ -600,19 +659,20 @@ impl Dashboard {
                     cx.notify();
                 }))
                 .when(drag, |d| {
-                    d.on_drag(
-                        DragPhrase {
-                            id: id.clone(),
-                            title: phrase.title.clone(),
-                        },
-                        |item, _, _, cx| cx.new(|_| item.clone()),
-                    )
-                    .drag_over::<DragPhrase>(|d, _, _, cx| d.bg(cx.theme().primary.opacity(0.15)))
-                    .on_drop(cx.listener(
-                        move |this, source: &DragPhrase, _, cx| {
+                    d.tooltip(|w, cx| Tooltip::new("拖动此行调整顺序").build(w, cx))
+                        .on_drag(
+                            DragPhrase {
+                                id: id.clone(),
+                                title: phrase.title.clone(),
+                            },
+                            |item, _, _, cx| cx.new(|_| item.clone()),
+                        )
+                        .drag_over::<DragPhrase>(|d, _, _, cx| {
+                            d.bg(cx.theme().primary.opacity(0.15))
+                        })
+                        .on_drop(cx.listener(move |this, source: &DragPhrase, _, cx| {
                             this.move_phrase(&source.id, &id, cx)
-                        },
-                    ))
+                        }))
                 });
             list = list.child(entry);
         }
@@ -656,7 +716,7 @@ impl Dashboard {
                             .child(caption("未绑定项可拖动排序", cx))
                             .child(caption(format!("{} 条", self.settings.phrases.len()), cx)),
                     )
-                    .when(chosen.is_some(), |d| d.child(controls)),
+                    .when(current.is_some(), |d| d.child(controls)),
             )
             .child(list.vertical_scrollbar(&self.library.list));
         let editor = self.library.phrase.as_ref().map_or_else(
@@ -664,8 +724,17 @@ impl Dashboard {
                 card(cx)
                     .flex_1()
                     .p_4()
-                    .child(heading("常用语内容"))
-                    .child(caption("选择一条常用语", cx))
+                    .child(
+                        row()
+                            .child(Icon::new(Symbol::Pencil).size(px(15.)))
+                            .child(heading("常用语内容")),
+                    )
+                    .child(div().flex_1().flex().items_center().child(empty_state(
+                        Page::Phrases.symbol(),
+                        "选择一条常用语",
+                        "选择后可编辑两组标题和正文。",
+                        cx,
+                    )))
             },
             |e| e.render(self, cx),
         );
@@ -706,6 +775,18 @@ mod tests {
         assert_eq!(phrase_order(&s, ""), vec![2, 3, 0, 1]);
         s.phrase_pad.remove(PAD_KEYS[2]);
         assert_eq!(phrase_order(&s, ""), vec![2, 0, 1, 3]);
+    }
+
+    #[test]
+    fn list_and_assignment_preview_the_first_body_line_instead_of_the_second_title() {
+        let mut settings = Settings::default();
+        let p = &mut settings.phrases[0];
+        p.text = "\n正文一\n正文二".to_owned();
+        p.english_title = "标题二".to_owned();
+        p.english_text = "备用内容".to_owned();
+        assert_eq!(super::preview(p), "正文一");
+        p.text = "  ".to_owned();
+        assert_eq!(super::preview(p), "备用内容");
     }
 
     #[test]

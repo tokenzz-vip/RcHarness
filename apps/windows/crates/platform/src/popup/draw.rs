@@ -1,6 +1,6 @@
 //! Paint once into a compatible bitmap to keep held-key navigation flicker-free.
 use super::{
-    PopupBody, PopupContent,
+    AppLayout, PopupBody, PopupContent,
     images::{self, AppIcons},
 };
 mod overview;
@@ -38,11 +38,15 @@ struct Palette {
 
 impl Palette {
     fn new(dark: bool, accent: Accent) -> Self {
-        let accent = match accent {
-            Accent::Graphite => 0x414b5e,
-            Accent::Cobalt => 0x215bd4,
-            Accent::Teal => 0x04766e,
-            Accent::Iris => 0x6946c4,
+        let accent = match (accent, dark) {
+            (Accent::Graphite, false) => 0x363636,
+            (Accent::Graphite, true) => 0xeeeeee,
+            (Accent::Cobalt, false) => 0x174fa6,
+            (Accent::Cobalt, true) => 0x9cc6ff,
+            (Accent::Teal, false) => 0x075e59,
+            (Accent::Teal, true) => 0x82dcd0,
+            (Accent::Iris, false) => 0x583b9e,
+            (Accent::Iris, true) => 0xcab5ff,
         };
         if dark {
             Self {
@@ -176,15 +180,25 @@ impl Canvas {
         icons: Option<&AppIcons>,
         dark: bool,
     ) {
-        let (bg, selection, ink) = if dark {
-            (0x323234, 0x505053, 0xf1f1f1)
+        let (bg, ink) = if dark {
+            (0x323234, 0xf1f1f1)
         } else {
-            (0xc2c2c2, 0xdbdbdb, 0x393939)
+            (0xc2c2c2, 0x393939)
+        };
+        let selection = match (content.accent, dark) {
+            (Accent::Graphite, false) => 0xdbdbdb,
+            (Accent::Graphite, true) => 0x414141,
+            (Accent::Cobalt, false) => 0xd8e7fc,
+            (Accent::Cobalt, true) => 0x243e60,
+            (Accent::Teal, false) => 0xceeae5,
+            (Accent::Teal, true) => 0x1d4441,
+            (Accent::Iris, false) => 0xe7dff9,
+            (Accent::Iris, true) => 0x403458,
         };
         let (w, h) = (area.right, area.bottom);
         let pad = self.px(24).min(w / 9);
-        let top = (h - self.px(140)).max(h / 3) / 2;
-        let bottom = h - top;
+        let layout = AppLayout::new(w, h, self.dpi, apps.len(), selected);
+        let (top, bottom) = (layout.top, layout.bottom);
         self.card(area, bg, bg, 26);
         let title = rect(pad, top - self.px(31), w - pad, top - self.px(15));
         let icon_unit = self.px(6);
@@ -208,56 +222,59 @@ impl Canvas {
             ink,
             DT_CENTER,
         );
-        let Some(icons) = icons else { return };
-        let count = icons.len() as i32;
-        if count == 0 {
+        if apps.is_empty() {
+            let mid = h / 2;
+            self.label(
+                rect(pad, mid - self.px(49), w - pad, mid - self.px(8)),
+                "\u{e71d}",
+                self.symbol,
+                ink,
+                DT_CENTER,
+            );
+            self.label(
+                rect(pad, mid, w - pad, mid + self.px(20)),
+                "没有正在运行的应用",
+                self.bold,
+                ink,
+                DT_CENTER,
+            );
+            self.label(
+                rect(pad, mid + self.px(26), w - pad, mid + self.px(46)),
+                "请先在「应用绑定」中启用应用，再打开该应用。",
+                self.small,
+                ink,
+                DT_CENTER,
+            );
             return;
         }
-        let step = ((w - 2 * pad) / count).min(self.px(132));
-        let left = (w - step * count) / 2;
-        let gap = self.px(4);
+        let Some(icons) = icons else { return };
         let size = self
             .px(76)
-            .min(step - 2 * gap)
+            .min(layout.step - 2 * layout.gap)
             .min((bottom - top) * 3 / 5)
             .max(1);
         let y = (top + bottom - size - self.px(24)) / 2;
-        for i in 0..count {
-            let x = left + i * step;
-            let index = icons.start + i as usize;
-            let middle = x + step / 2;
+        for index in layout.visible.clone() {
+            let [left, _, right, _] = layout.card(index);
+            let middle = (left + right) / 2;
             if index == selected {
                 let inset = self.px(2);
-                let outline = if content.accent == Accent::Graphite {
-                    ink
-                } else {
-                    self.palette.accent
-                };
+                let outline = self.palette.accent;
+                self.card(rect(left, top, right, bottom), outline, outline, 10);
                 self.card(
-                    rect(x + gap, top, x + step - gap, bottom),
-                    outline,
-                    outline,
-                    10,
-                );
-                self.card(
-                    rect(
-                        x + gap + inset,
-                        top + inset,
-                        x + step - gap - inset,
-                        bottom - inset,
-                    ),
+                    rect(left + inset, top + inset, right - inset, bottom - inset),
                     selection,
                     selection,
                     8,
                 );
             }
             icons.draw(
-                i as usize,
+                index - icons.start,
                 self.dc,
                 rect(middle - size / 2, y, middle - size / 2 + size, y + size),
             );
             self.label(
-                rect(x + gap, y + size, x + step - gap, bottom - self.px(8)),
+                rect(left, y + size, right, bottom - self.px(8)),
                 &apps[index].1,
                 self.normal,
                 ink,
@@ -294,16 +311,16 @@ pub(super) fn paint(
                 let height = ((area.bottom - 204 * dpi / 96) / rows / 5).clamp(8, scaled(12));
                 let mut c = Palette::new(dark, content.accent);
                 if dark {
-                    c.background = 0x202021;
-                    c.card = 0x303031;
-                    c.border = 0x494949;
-                    c.muted = 0xcececf;
+                    c.background = 0x1a1a1a;
+                    c.card = 0x262626;
+                    c.border = 0x414141;
+                    c.muted = 0xbdbdbd;
                 } else {
                     c.background = 0xf7f7f7;
                     c.card = 0xffffff;
                     c.text = 0x262626;
-                    c.border = 0xe2e2e2;
-                    c.muted = 0x636363;
+                    c.border = 0xe1e1e1;
+                    c.muted = 0x5c5c5c;
                 }
                 (c, scaled(18), height, height, scaled(13))
             }
@@ -347,7 +364,15 @@ pub(super) fn paint(
             dc: target,
             palette,
             dpi,
-            symbol: font(bold, FW_NORMAL, w!("Segoe MDL2 Assets")),
+            symbol: font(
+                if matches!(&content.body,PopupBody::Apps{apps,..} if apps.is_empty()) {
+                    scaled(38)
+                } else {
+                    bold
+                },
+                FW_NORMAL,
+                w!("Segoe MDL2 Assets"),
+            ),
             heading: font(heading, heading_weight, w!("Microsoft YaHei UI")),
             bold: font(bold, FW_SEMIBOLD, w!("Microsoft YaHei UI")),
             normal: font(normal, normal_weight, w!("Microsoft YaHei UI")),

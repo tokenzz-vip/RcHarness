@@ -1,10 +1,13 @@
 //! Editors validate drafts before committing them to the active library.
 use super::*;
+use gpui_kit::Focusable;
 use gpui_kit::component::{
     Disableable, Sizable,
     input::{Input, InputEvent, InputState, Textarea, TextareaState},
     menu::DropdownMenu,
+    popover::Popover,
     scroll::ScrollableElement,
+    tooltip::Tooltip,
 };
 use rcharness_core::model::Action;
 use std::rc::Rc;
@@ -20,6 +23,7 @@ mod phrases;
 mod tags;
 mod workspace;
 use editor::Editor;
+pub(super) use editor::profile_name_error;
 pub(super) use rcharness_core::model::UndoHistory;
 
 pub(crate) fn picker<T: Clone + 'static>(
@@ -50,13 +54,20 @@ pub(crate) fn shared_picker<T: Clone + 'static>(
         .small()
         .when(grow, |b| b.flex_none().w_full())
         .accessibility_label(label.clone())
+        .pl(px(7.))
+        .pr(px(2.))
         .child(
-            control_label(label.clone(), BODY_SIZE, FontWeight::NORMAL)
-                .when(!grow, |d| d.max_w(px(154.)))
-                .truncate(),
+            row()
+                .w_full()
+                .min_w(px(0.))
+                .child(
+                    control_label(label.clone(), BODY_SIZE, FontWeight::NORMAL)
+                        .flex_1()
+                        .truncate(),
+                )
+                .child(picker_indicator(cx)),
         )
         .tooltip(label.clone())
-        .dropdown_caret(true)
         .disabled(choices.is_empty())
         .dropdown_menu(move |mut menu, _, _| {
             menu = menu.scrollable(true).max_h(px(320.)).min_w(px(154.));
@@ -94,22 +105,30 @@ pub(crate) struct Library {
     binding: Option<binding::Assignment>,
     profile_preview: Option<usize>,
     pub(super) tag_filter: Vec<String>,
+    macro_filter: workspace::MacroFilter,
     manager: Option<tags::Manager>,
     more: Option<usize>,
-    expanded_filter: bool,
-    expanded_tags: bool,
+    list_focus: FocusHandle,
+    revealed: Option<(usize, usize)>,
     list: gpui_kit::ScrollHandle,
     phrase: Option<phrases::PhraseEditor>,
-    active_app: Option<String>,
+    pub(super) active_app: Option<String>,
 }
 
 impl Library {
+    fn reveal_selection(&mut self, index: usize, row: usize) {
+        if self.revealed != Some((index, row)) {
+            self.revealed = Some((index, row));
+            self.list.scroll_to_item(row);
+        }
+    }
+
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Dashboard>) -> Self {
         let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.library.deleting = None;
-                this.library.profile_preview = None;
+                this.library.revealed = None;
                 cx.notify();
             }
         })
@@ -123,10 +142,11 @@ impl Library {
             binding: None,
             profile_preview: None,
             tag_filter: vec![],
+            macro_filter: Default::default(),
             manager: None,
             more: None,
-            expanded_filter: false,
-            expanded_tags: false,
+            list_focus: cx.focus_handle(),
+            revealed: None,
             list: Default::default(),
             phrase: None,
             active_app: None,
@@ -156,6 +176,7 @@ fn heading(text: impl Into<SharedString>) -> Div {
 
 fn action_button(id: impl Into<ElementId>, label: &'static str) -> Button {
     Button::new(id)
+        .secondary()
         .small()
         .h(px(28.))
         .px(px(9.))
@@ -205,32 +226,269 @@ fn details(title: String, description: String, cx: &App) -> Div {
         .gap(px(3.))
         .font_weight(FontWeight::MEDIUM)
         .child(div().truncate().line_height(px(16.)).child(title))
+        .when(!description.is_empty(), |d| {
+            d.child(
+                caption(description, cx)
+                    .font_weight(FontWeight::NORMAL)
+                    .line_height(px(15.))
+                    .truncate(),
+            )
+        })
+}
+
+fn empty_state(icon: Icon, title: &'static str, detail: &'static str, cx: &App) -> Div {
+    column()
+        .items_center()
+        .gap_2()
+        .py(px(35.))
+        .text_center()
         .child(
-            caption(description, cx)
-                .font_weight(FontWeight::NORMAL)
-                .line_height(px(15.))
-                .truncate(),
+            div().mb(px(5.)).child(
+                icon.size(px(32.))
+                    .text_color(cx.theme().muted_foreground.opacity(0.65)),
+            ),
         )
+        .child(heading(title).text_size(px(13.)))
+        .child(caption(detail, cx).max_w(px(360.)).line_height(px(16.)))
+}
+
+fn arrow_delta(event: &KeyDownEvent) -> Option<isize> {
+    if event.keystroke.modifiers.modified() {
+        return None;
+    }
+    match event.keystroke.key.as_str() {
+        "up" => Some(-1),
+        "down" => Some(1),
+        _ => None,
+    }
 }
 
 impl Dashboard {
-    fn undo_controls(&self, cx: &Context<Self>) -> Option<Div> {
-        let name = self.undo.last_name()?;
+    pub(super) fn undo_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        let name = self.undo.last_name()?.to_owned();
+        let blocked = self.edit.is_some()
+            || self.confirm_reset
+            || self.confirm_clear
+            || self.pending.is_some()
+            || self.feedback.is_some()
+            || self.tools.picking()
+            || self.tools.recording().is_some()
+            || self.library.manager.is_some()
+            || self.library.more.is_some()
+            || self.library.binding.is_some()
+            || self.library.assigning.is_some()
+            || self.library.deleting.is_some()
+            || self
+                .library
+                .editor
+                .as_ref()
+                .is_some_and(|editor| editor.has_draft(&self.settings, cx))
+            || self
+                .library
+                .phrase
+                .as_ref()
+                .is_some_and(|editor| editor.has_draft(&self.settings));
         Some(
             row()
+                .flex_shrink_0()
+                .h(px(46.))
+                .gap_3()
+                .px(px(PAGE_PADDING))
+                .border_t_1()
+                .border_color(cx.theme().border)
+                .bg(cx.theme().foreground.opacity(0.045))
                 .child(
-                    caption(format!("已删除「{name}」"), cx)
-                        .text_size(px(BODY_SIZE))
+                    div()
+                        .flex_1()
                         .truncate()
-                        .flex_1(),
+                        .text_size(px(BODY_SIZE))
+                        .child(format!("已删除「{name}」"))
+                        .id("undo-name")
+                        .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
                 )
                 .child(
                     Button::new("undo-delete")
-                        .small()
+                        .xsmall()
+                        .h(px(22.))
                         .sized_label("撤销删除", 11.)
+                        .tooltip("恢复最近删除的项目、顺序及分配；本次运行内可连续撤销")
+                        .disabled(blocked)
                         .on_click(cx.listener(|this, _, _, cx| this.change_library(None, cx))),
+                )
+                .child(
+                    Button::new("dismiss-undo")
+                        .xsmall()
+                        .ghost()
+                        .sized_label("×", CAPTION_SIZE)
+                        .accessibility_label("关闭删除撤销提示")
+                        .tooltip("关闭删除撤销提示")
+                        .disabled(blocked)
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.undo = UndoHistory::default();
+                            cx.notify();
+                        })),
                 ),
         )
+    }
+
+    pub(super) fn library_key(
+        &mut self,
+        event: &KeyDownEvent,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if !matches!(
+            self.page,
+            Page::Macros | Page::Profiles | Page::Apps | Page::Phrases
+        ) || self.feedback.is_some()
+            || event.is_held
+            || event.keystroke.modifiers.modified()
+        {
+            return false;
+        }
+        if let Some(manager) = &self.library.manager {
+            if event.keystroke.key == "escape" {
+                if manager.is_catalog() {
+                    self.library.manager = None;
+                } else {
+                    self.manage_tags(w, cx);
+                }
+            } else if matches!(event.keystroke.key.as_str(), "enter" | "return")
+                && manager.is_catalog()
+            {
+                self.library.manager = None;
+            } else {
+                return false;
+            }
+        } else if event.keystroke.key == "escape" {
+            if self.library.deleting.is_some() {
+                self.library.deleting = None;
+            } else if self.library.binding.is_some() {
+                self.library.binding = None;
+            } else if self.library.assigning.is_some() {
+                self.library.assigning = None;
+            } else if self.page != Page::Macros && self.library.editor.is_some() {
+                self.library.editor = None;
+            } else if self.library.search.focus_handle(cx).is_focused(w)
+                && !self.library.search.read(cx).value().is_empty()
+            {
+                self.library
+                    .search
+                    .update(cx, |f, cx| f.set_value("", w, cx));
+                self.library.revealed = None;
+                cx.notify();
+                return true;
+            } else {
+                return false;
+            }
+        } else {
+            return false;
+        }
+        self.focus.focus(w, cx);
+        cx.notify();
+        true
+    }
+
+    pub(super) fn library_sheet(&self, cx: &Context<Self>) -> Option<Div> {
+        if let Some(manager) = &self.library.manager {
+            return Some(sheet("tag-manager", 440., manager.render(self, cx), cx));
+        }
+        if let Some(binding) = &self.library.binding {
+            return Some(sheet(
+                "assignment",
+                440.,
+                binding.render(&self.settings, cx),
+                cx,
+            ));
+        }
+        if let Some(i) = self.library.deleting {
+            let (title, detail, action) = match self.page {
+                Page::Phrases => {
+                    return Some(sheet(
+                        "phrase-delete",
+                        528.,
+                        self.deletion_preview(
+                            i,
+                            Action::Phrase(self.settings.phrases.get(i)?.id.clone()),
+                            cx,
+                        ),
+                        cx,
+                    ));
+                }
+                Page::Macros => {
+                    return Some(sheet(
+                        "macro-delete",
+                        528.,
+                        self.deletion_preview(
+                            i,
+                            Action::Macro(self.settings.macros.get(i)?.id.clone()),
+                            cx,
+                        ),
+                        cx,
+                    ));
+                }
+                Page::Apps => (
+                    "移除应用绑定？".to_owned(),
+                    Some(format!(
+                        "将移除「{}」并解除方案绑定。按键方案和应用本身会保留。",
+                        self.settings.apps.get(i)?.name
+                    )),
+                    "移除应用绑定",
+                ),
+                Page::Profiles => (
+                    format!(
+                        "删除「{}」？",
+                        self.settings
+                            .profile_label(self.settings.current().profiles.get(i)?)
+                    ),
+                    None,
+                    "删除方案",
+                ),
+                _ => return None,
+            };
+            return Some(sheet(
+                "remove-confirm",
+                420.,
+                column()
+                    .gap_4()
+                    .child(heading(title).text_size(px(18.)).line_height(px(22.)))
+                    .when_some(detail, |d, t| {
+                        d.child(caption(t, cx).text_size(px(BODY_SIZE)))
+                    })
+                    .child(self.delete_buttons(i, Some(action), cx)),
+                cx,
+            ));
+        }
+        let editor = self.library.editor.as_ref()?;
+        if self.page == Page::Macros {
+            return None;
+        }
+        let width = if self.page == Page::Profiles {
+            420.
+        } else {
+            520.
+        };
+        Some(sheet("library-editor", width, editor.render(self, cx), cx))
+    }
+
+    fn delete_buttons(&self, i: usize, action: Option<&'static str>, cx: &Context<Self>) -> Div {
+        row()
+            .justify_end()
+            .child(
+                action_button(("cancel-delete", i), "取消").on_click(cx.listener(
+                    |this, _, _, cx| {
+                        this.library.deleting = None;
+                        cx.notify();
+                    },
+                )),
+            )
+            .when_some(action, |d, title| {
+                d.child(
+                    action_button(("confirm-delete", i), title)
+                        .danger()
+                        .on_click(cx.listener(move |this, _, _, cx| this.remove_item(i, cx))),
+                )
+            })
     }
 
     pub(crate) fn library_page(
@@ -241,7 +499,7 @@ impl Dashboard {
         let prompt = match self.page {
             Page::Profiles => "搜索方案或应用",
             Page::Macros => "搜索组合动作",
-            Page::Phrases => "搜索常用语",
+            Page::Phrases => "搜索标题或正文",
             _ => "搜索",
         };
         if self.library.search_prompt != prompt {
@@ -250,89 +508,24 @@ impl Dashboard {
                 .search
                 .update(cx, |field, cx| field.set_placeholder(prompt, window, cx));
         }
-        let subpage = |width, content: Div| {
-            div()
-                .flex()
-                .justify_center()
-                .when(self.page == Page::Macros, |d| d.p_5())
-                .child(card(cx).w_full().max_w(px(width)).p(px(19.)).child(content))
-        };
-        if let Some(manager) = &self.library.manager {
-            return scrolled("tag-manager", subpage(440., manager.render(self, cx)));
-        }
-        if let Some(binding) = &self.library.binding {
-            return scrolled(
-                "assignment",
-                subpage(440., binding.render(&self.settings, cx)),
-            );
-        }
-        if let Some(editor) = &self.library.editor
-            && self.page != Page::Macros
-        {
-            let width = if self.page == Page::Profiles {
-                420.
-            } else {
-                520.
-            };
-            return scrolled("library-editor", subpage(width, editor.render(self, cx)));
-        }
         let content = match self.page {
             Page::Apps => self.applications(cx),
             Page::Phrases => self.phrases(window, cx).into_any_element(),
-            Page::Profiles => self.profiles(cx).into_any_element(),
+            Page::Profiles => self.profiles(window, cx).into_any_element(),
             Page::Macros => self.macros(window, cx).into_any_element(),
             _ => unreachable!(),
         };
         div()
             .size_full()
+            .relative()
             .min_h(px(0.))
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .relative()
-                    .flex_1()
-                    .min_h(px(0.))
-                    .child(content)
-                    .when(self.page == Page::Macros, |page| {
-                        page.children(self.shortcut_picker(cx))
-                    }),
-            )
-            .children(self.undo_controls(cx))
+            .child(content)
             .into_any_element()
     }
 
     fn library_row(&self, i: usize, row: Div, can_delete: bool, cx: &Context<Self>) -> Div {
         if !can_delete {
             return row;
-        }
-        if self.library.deleting == Some(i) {
-            let target = match self.page {
-                Page::Phrases => Some(Action::Phrase(self.settings.phrases[i].id.clone())),
-                Page::Macros => Some(Action::Macro(self.settings.macros[i].id.clone())),
-                _ => None,
-            };
-            if let Some(target) = target {
-                return self.deletion_preview(i, target, cx);
-            }
-            return row
-                .child(
-                    Button::new(("cancel-delete", i))
-                        .small()
-                        .body_label("取消")
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.library.deleting = None;
-                            cx.notify();
-                        })),
-                )
-                .child(
-                    Button::new(("confirm-delete", i))
-                        .small()
-                        .danger()
-                        .body_label("确认删除")
-                        .on_click(cx.listener(move |this, _, _, cx| this.remove_item(i, cx))),
-                );
         }
         let id = ("delete", i);
         let remove = match self.page {
@@ -342,14 +535,22 @@ impl Dashboard {
                 .text_color(cx.theme().danger)
                 .sized_label("删除组合动作", CAPTION_SIZE),
             Page::Profiles => action_button(id, "删除方案").text_color(cx.theme().danger),
-            Page::Apps => Button::new(id).small().ghost().body_label("移除应用绑定"),
+            Page::Apps => Button::new(id)
+                .small()
+                .w_full()
+                .ghost()
+                .text_color(cx.theme().danger)
+                .body_label("移除应用绑定"),
             _ => Button::new(id)
                 .xsmall()
                 .h(px(18.))
                 .w(px(36.))
                 .sized_label("删除", 11.),
         };
-        row.child(remove.on_click(cx.listener(move |this, _, _, cx| {
+        row.child(remove.on_click(cx.listener(move |this, _, w, cx| {
+            this.tools.stop();
+            this.library.more = None;
+            this.focus.focus(w, cx);
             this.library.deleting = Some(i);
             cx.notify();
         })))
@@ -367,6 +568,10 @@ impl Dashboard {
     }
 
     fn change_library(&mut self, item: Option<LibraryItem>, cx: &mut Context<Self>) {
+        let removed_tag = match item {
+            Some(LibraryItem::Tag(i)) => self.settings.macro_tags.get(i).map(|t| t.id.clone()),
+            _ => None,
+        };
         let persist = |next: &Settings| next.save(&self.path);
         let result = match item {
             Some(item) => self
@@ -378,21 +583,31 @@ impl Dashboard {
         };
         match result {
             Ok(()) => {
+                self.runtime.refresh_shortcuts(&self.settings);
                 self.runtime.dirty = None;
-                self.library.editor = None;
+                // Deleting a tag does not reorder macros. Keep an unfinished step
+                // and any draft name while pruning the now-invalid selection.
+                if let Some(tag) = removed_tag {
+                    if let Some(editor) = &mut self.library.editor {
+                        editor.remove_tag(&tag);
+                        if editor.has_draft(&self.settings, cx) {
+                            self.library.macro_filter.remove_tag(&tag);
+                        }
+                    }
+                } else {
+                    self.library.editor = None;
+                }
                 self.library.more = None;
+                self.library.revealed = None;
                 self.library.phrase = None;
                 self.library
                     .tag_filter
                     .retain(|id| self.settings.tags().any(|tag| &tag.id == id));
-                self.status = if item.is_some() {
-                    "已删除"
-                } else {
-                    "已撤销删除"
+                if item.is_none() {
+                    self.notices.success("已撤销删除");
                 }
-                .into();
             }
-            Err(e) => self.status = e,
+            Err(e) => self.notices.error(e),
         }
         self.library.deleting = None;
         self.library.profile_preview = None;
@@ -404,7 +619,7 @@ impl Dashboard {
             next.activate_app(&self.runtime.front);
         }
         if let Err(message) = next.save(&self.path) {
-            self.status = message;
+            self.notices.error(message);
             cx.notify();
             return;
         }
@@ -414,13 +629,13 @@ impl Dashboard {
         self.library.binding = None;
         self.library.assigning = None;
         self.settings = next;
+        self.runtime.refresh_shortcuts(&self.settings);
         self.runtime.dirty = None;
-        self.status = "已保存".into();
         cx.notify();
     }
 }
 
 fn edit_button(i: usize, title: &'static str, cx: &Context<Dashboard>) -> Button {
     action_button(("edit", i), title)
-        .on_click(cx.listener(move |this, _, w, cx| this.edit_item(Some(i), false, w, cx)))
+        .on_click(cx.listener(move |this, _, w, cx| this.edit_item(Some(i), w, cx)))
 }

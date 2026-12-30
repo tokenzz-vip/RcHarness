@@ -8,7 +8,7 @@ impl Dashboard {
         } else if s.remote().supports("inputSource") {
             "电源键、主页键、输入源键"
         } else {
-            "电源键、主页键、自定义键"
+            "电源键、主页键、TV 键"
         };
         let key_label = |key: &str| mapping::mapping_name(s.remote(), key).to_owned();
         let mut group = column().gap(px(8.));
@@ -29,8 +29,9 @@ impl Dashboard {
             let selected = source.map_or_else(|| "未设置".into(), key_label);
             let old = source.map(str::to_owned);
             let remote = s.selected_remote.clone();
-            let choice = select_button(("global-target", index), selected.clone())
+            let choice = select_button(("global-target", index), selected.clone(), cx)
                 .w(px(180.))
+                .accessibility_label(format!("全局按键 {}，{selected}", index + 1))
                 .tooltip("选择全局按键，在「按键」页配置动作")
                 .disabled(index > 0 && slots[0].is_none());
             let owner = cx.weak_entity();
@@ -65,6 +66,7 @@ impl Dashboard {
                     Button::new(("remove-global", index))
                         .ghost()
                         .size(px(24.))
+                        .accessibility_label(format!("删除全局按键 {}", index + 1))
                         .tooltip("删除此全局按键")
                         .child(
                             Symbol::Remove

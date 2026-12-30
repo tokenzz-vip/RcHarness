@@ -50,7 +50,7 @@ impl Canvas {
         key: &str,
         titles: [&str; 3],
         row: &[String; 4],
-        scope: &str,
+        (scope, pressed): (&str, bool),
     ) {
         let c = &self.palette;
         let height = area.bottom - area.top;
@@ -60,20 +60,21 @@ impl Canvas {
         let top = area.top + pad / 2;
         let gestures = top + (height - pad) / 3;
         let bottom = area.bottom - pad;
-        self.card(area, c.card, c.border, 6);
+        let ink = if pressed { c.accent } else { c.text };
+        self.card(area, c.card, if pressed { c.accent } else { c.border }, 6);
         let icon = self.px(14).min(height / 3);
         self.label(
             rect(x, top, x + icon, gestures),
             symbol(key),
             self.symbol,
-            c.text,
+            ink,
             DT_CENTER,
         );
         self.label(
             rect(x + icon + pad / 2, top, right, gestures),
             &row[0],
             self.bold,
-            c.text,
+            ink,
             DT_LEFT,
         );
         self.label(
@@ -84,7 +85,7 @@ impl Canvas {
             } else {
                 fonts.scope
             },
-            c.muted,
+            c.accent,
             DT_RIGHT,
         );
         if key == "options" || row[3].is_empty() {
@@ -134,6 +135,8 @@ impl Canvas {
 
     pub(super) fn overview(&self, area: RECT, content: &PopupContent) {
         let PopupBody::Shortcuts {
+            mouse,
+            pressed,
             remote,
             columns,
             rows,
@@ -173,6 +176,23 @@ impl Canvas {
         );
         let [left, y, right, bottom] = super::super::overview_close(w, h, self.dpi);
         let close = rect(left, y, right, bottom);
+        if *mouse {
+            let right = left - self.px(16);
+            self.label(
+                rect(right - self.px(90), y, right - self.px(62), bottom),
+                "\u{e962}",
+                self.symbol,
+                c.accent,
+                DT_CENTER,
+            );
+            self.label(
+                rect(right - self.px(60), y, right, bottom),
+                "鼠标模式",
+                self.normal,
+                c.accent,
+                DT_RIGHT,
+            );
+        }
         self.card(close, c.card, c.border, 7);
         self.label(close, "关闭", self.small, c.text, DT_CENTER);
         let top = header_h + pad;
@@ -201,13 +221,21 @@ impl Canvas {
             DT_CENTER,
         );
 
+        let active = |i: usize| pressed.get(i).copied().unwrap_or_default();
         let card = |index: usize, area| {
             if let (Some(key), Some(row), Some(scope)) = (
                 remote.physical_inputs().nth(index),
                 rows.get(index),
                 scopes.get(index),
             ) {
-                self.key_card(&fonts, area, key, remote.gesture_titles(key), row, scope);
+                self.key_card(
+                    &fonts,
+                    area,
+                    key,
+                    remote.gesture_titles(key),
+                    row,
+                    (scope, active(index)),
+                );
             }
         };
         for (side, entries) in columns.iter().enumerate() {
@@ -222,7 +250,10 @@ impl Canvas {
                 let y0 = y + card_h / 2;
                 let y1 = image_y + image_h * anchor as i32 / 1000;
                 unsafe {
-                    SetDCPenColor(self.dc, color(c.border));
+                    SetDCPenColor(
+                        self.dc,
+                        color(if active(index) { c.accent } else { c.border }),
+                    );
                     let _ = PolyBezier(
                         self.dc,
                         &[
@@ -255,7 +286,23 @@ impl Canvas {
             c.text,
             DT_LEFT,
         );
-        self.divider(pad + self.px(64), dir_label, w - pad, dir_label);
+        let mut start = pad + self.px(64);
+        if *mouse {
+            self.label(
+                rect(
+                    start,
+                    dir_label - gap * 2,
+                    start + self.px(62),
+                    dir_label + gap * 2,
+                ),
+                "鼠标模式",
+                self.normal,
+                c.muted,
+                DT_LEFT,
+            );
+            start += self.px(68);
+        }
+        self.divider(start, dir_label, w - pad, dir_label);
         for (i, key) in PAD_KEYS[..4].iter().enumerate() {
             if let Some(index) = remote.physical_inputs().position(|k| k == key) {
                 let start = |n| pad + (w - 2 * pad + gap) * n / 4;

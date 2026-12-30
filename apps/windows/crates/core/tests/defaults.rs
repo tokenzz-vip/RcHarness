@@ -26,9 +26,25 @@ fn prefixes_change_labels_without_renaming_the_profile() {
     };
     for (remote, prefix) in remotes().iter().zip(["RC1-", "RC3-", "G9N-", "G10-"]) {
         s.selected_remote = remote.id.clone();
-        assert!(s.profile_label(s.profile()).starts_with(prefix));
+        assert_eq!(s.profile_prefix(), prefix);
+        assert_eq!(s.profile_label(s.profile()), format!("{prefix}默认方案"));
+        s.show_prefix = false;
+        assert_eq!(s.profile_prefix(), "");
+        assert_eq!(s.profile_label(s.profile()), "默认方案");
+        s.show_prefix = true;
         assert_eq!(s.profile().name, "默认方案");
     }
+}
+
+#[test]
+fn input_and_action_labels_distinguish_keys_from_their_assigned_actions() {
+    assert_eq!(key_name("buttonY"), "自定义键");
+    assert_eq!(key_name("power"), "电源键");
+    assert_eq!(key_name("options"), "语音键");
+    assert_eq!(key_name("mute"), "静音");
+    assert_eq!(Action::Mute.label(), "系统静音");
+    assert_eq!(Action::SwitchApp.label(), "切换应用 (Alt+Tab)");
+    assert_eq!(Action::Switcher.label(), "打开运行中的应用列表");
 }
 
 #[test]

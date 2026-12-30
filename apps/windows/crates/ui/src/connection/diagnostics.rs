@@ -66,12 +66,20 @@ fn cable_status(status: CableStatus) -> (&'static str, &'static str) {
     }
 }
 
+// While a receiver is pending, a previously unavailable saved endpoint can
+// reappear during a refresh. A test tone still needs an explicit selection.
+fn receiver_key<'a>(saved: &'a str, guide: Option<&Setup>) -> Option<&'a str> {
+    (!saved.is_empty() && !guide.is_some_and(|g| g.awaiting_receiver)).then_some(saved)
+}
+
 impl Dashboard {
+    fn receiver_device(&self) -> Option<&Endpoint> {
+        let key = receiver_key(&self.settings.current().audio_device, self.guide.as_ref())?;
+        self.audio_state.devices.selected(key)
+    }
+
     pub(crate) fn selected_output(&self) -> Option<&Endpoint> {
-        self.audio_state
-            .devices
-            .selected(&self.settings.current().audio_device)
-            .filter(|d| d.available())
+        self.receiver_device().filter(|d| d.available())
     }
 
     pub(crate) fn permission_hint(&self) -> &'static str {
@@ -104,7 +112,10 @@ impl Dashboard {
                         .is_some_and(|g| g.step > GuideStep::Audio)
                 {
                     this.guide_audio_lost();
-                    this.status = "接收设备已不可用，请重新选择。".into();
+                    this.notices
+                        .fault(NoticeSource::Receiver, "接收设备已不可用，请重新选择。");
+                } else if this.selected_output().is_some() {
+                    this.notices.resolve(NoticeSource::Receiver);
                 }
                 cx.notify();
             });
@@ -154,6 +165,23 @@ impl Dashboard {
         cx.notify();
     }
 
+    fn refresh_audio_button(&self, cx: &Context<Self>) -> Button {
+        self.form_button(
+            "refresh-audio",
+            if self.guide.is_some() {
+                "刷新设备"
+            } else {
+                "刷新音频设备"
+            },
+        )
+        .loading(self.audio_state.refreshing)
+        .disabled(self.audio_state.refreshing || self.tone_pending())
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.refresh_outputs(cx);
+            cx.notify();
+        }))
+    }
+
     pub(crate) fn test_controls(&self, cx: &Context<Self>) -> Div {
         let selected = self.selected_output();
         let read_back = selected.is_some_and(|d| d.capture.is_some());
@@ -196,19 +224,35 @@ impl Dashboard {
             None if read_back => {
                 form_caption("发送短测试音，仅从配对的虚拟录音端回读，不保存音频。", cx)
             }
-            None => form_caption("请在语音应用中观察输入电平。选择扬声器会外放声音。", cx),
+            None => form_caption(
+                "发送测试音时，在目标语音应用的麦克风设置中查看输入电平。选择扬声器会外放声音。",
+                cx,
+            ),
         };
-        column()
-            .gap(px(7.))
-            .child(row().child(test).when_some(result, |d, (_, result)| {
+        let setup_audio = self
+            .guide
+            .as_ref()
+            .is_some_and(|g| g.step == GuideStep::Audio);
+        let controls = row()
+            .when(self.guide.is_none() || setup_audio, |d| {
+                d.child(self.refresh_audio_button(cx))
+            })
+            .when(setup_audio, |d| {
+                d.child(self.sound_settings("系统声音设置"))
+            })
+            .child(test)
+            .when_some(result, |d, (_, result)| {
                 let label = match (result.is_ok(), read_back) {
                     (true, true) => "回读通过",
                     (true, false) => "已播放",
                     (false, _) => "测试失败",
                 };
                 d.child(badge(label, result.is_ok(), cx))
-            }))
-            .child(message.line_height(px(17.)))
+            })
+            .when(self.guide.is_none(), |d| {
+                d.child(div().flex_1()).child(self.voice_badge(cx))
+            });
+        column().gap(px(16.)).child(controls).child(message)
     }
 
     fn choose_output(&mut self, key: &str, cx: &mut Context<Self>) {
@@ -220,8 +264,7 @@ impl Dashboard {
                 .outputs
                 .iter()
                 .any(|d| d.key == key && d.available())
-            || !self.guide.as_ref().is_some_and(|g| g.awaiting_receiver)
-                && self.selected_output().is_some_and(|d| d.key == key)
+            || self.selected_output().is_some_and(|d| d.key == key)
         {
             return;
         }
@@ -231,35 +274,32 @@ impl Dashboard {
         if let Some(g) = self.guide.as_mut() {
             g.awaiting_receiver = false;
         }
-        let supports_tap = self.settings.remote().supports_mic_toggle();
         let current = self.settings.current_mut();
         let enabled = current.remote_mic;
         current.remote_mic = requested;
-        if requested && !supports_tap {
-            current.set_voice_toggle(false);
-        }
         current.audio_device = key.into();
+        self.notices.resolve(NoticeSource::Receiver);
         self.audio_state.result = None;
-        self.restart(cx);
-        if enabled && !requested && self.status == "已保存" {
-            self.status = "接收设备已更换，请重新勾选「使用遥控器麦克风」。".into();
+        if self.restart(cx) && enabled && !requested {
+            self.notices
+                .warn("接收设备已更换，请重新勾选「使用遥控器麦克风」。");
         }
     }
 
     pub(crate) fn receiver(&self, cx: &Context<Self>) -> Div {
         let state = &self.audio_state;
         let devices = &state.devices;
-        let selected = if self.guide.as_ref().is_some_and(|g| g.awaiting_receiver) {
-            None
-        } else {
-            devices.selected(&self.settings.current().audio_device)
-        };
+        let selected = self.receiver_device();
         let recommended = devices.recommended();
         let label = match selected {
             Some(device) => device.name.as_str(),
-            None if self.settings.current().audio_device.is_empty() => "选择播放端",
+            None if receiver_key(&self.settings.current().audio_device, self.guide.as_ref())
+                .is_none() =>
+            {
+                "选择播放端"
+            }
             None if state.refreshing => "正在检测设备…",
-            None => "原设备不可用或名称重复，请重新选择",
+            None => "所选设备不可用",
         };
         let busy = state.refreshing || self.tone_pending();
         let owner = cx.weak_entity();
@@ -278,8 +318,9 @@ impl Dashboard {
                 (title, d.key.clone(), Some(d) == selected, d.available())
             })
             .collect();
-        let picker = select_button("audio-receiver", label.to_owned())
+        let picker = select_button("audio-receiver", label.to_owned(), cx)
             .w_full()
+            .accessibility_label(format!("接收设备，{label}"))
             .disabled(choices.is_empty() || busy)
             .tooltip(label.to_owned())
             .dropdown_menu(move |mut menu, _, _| {
@@ -308,7 +349,7 @@ impl Dashboard {
             Some(Endpoint {
                 capture: Some(input),
                 ..
-            }) => format!("输入法麦克风请选择 {input}。"),
+            }) => format!("在目标语音应用的麦克风设置中，选择「{input}」。"),
             Some(_) => "在输入法中选择对应的回环录音端。选择扬声器会外放声音。".into(),
             None => match recommended {
                 Some(d) => format!("推荐使用 {}，在输入法中选择对应的录音端。", d.name),
@@ -316,7 +357,7 @@ impl Dashboard {
             },
         };
         column()
-            .gap(px(7.))
+            .gap(px(16.))
             .child(
                 row()
                     .child("接收设备")
@@ -338,10 +379,19 @@ impl Dashboard {
                         }
                     }),
             )
-            .child(form_caption(hint, cx).line_height(px(17.)))
+            .child(if self.guide.is_some() {
+                div().child(hint)
+            } else {
+                form_caption(hint, cx)
+            })
+            .when(self.guide.is_some(), |d| {
+                d.child(div().text_color(cx.theme().muted_foreground).child(
+                    "仅当目标应用使用系统默认输入时，才需要在系统声音设置中选择对应的录音端。",
+                ))
+            })
     }
 
-    pub(super) fn voice_badge(&self, cx: &App) -> Div {
+    fn voice_badge(&self, cx: &App) -> AnyElement {
         let (label, good) = if !self.readiness().output_ready {
             ("等待接收设备", false)
         } else if !self.settings.current().remote_mic {
@@ -355,7 +405,15 @@ impl Dashboard {
         } else {
             ("等待按下语音键", true)
         };
+        let detail = format!("收音：{}\n输出：{label}", self.runtime.voice_status);
         badge(label, good, cx)
+            .id("audio-status")
+            .role(gpui_kit::Role::Label)
+            .aria_label(format!("音频状态：{label}"))
+            .tooltip(move |window, cx| {
+                gpui_kit::component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
+            })
+            .into_any_element()
     }
 
     pub(crate) fn microphone_panel(&self, cx: &Context<Self>) -> Div {
@@ -378,18 +436,21 @@ impl Dashboard {
                 "系统默认输入已匹配。输入法可使用系统默认麦克风。"
             }
             Some(false) if cable == CableStatus::Ready => {
-                "系统默认输入与虚拟线不匹配，请在输入法中指定上方录音端。"
+                "系统默认输入与虚拟线不匹配，请在输入法中指定配对的录音端。"
             }
             _ => hint,
         };
         let default = devices.default_input.as_deref().unwrap_or("未检测到");
         card(Symbol::Microphone, "虚拟麦克风与权限", cx)
-            .gap(px(10.))
             .child(
                 row()
                     .child("VB-CABLE")
-                    .child(badge(status, cable == CableStatus::Ready, cx))
                     .child(div().flex_1())
+                    .child(badge(status, cable == CableStatus::Ready, cx))
+            )
+            .child(form_caption(hint.to_owned(), cx))
+            .child(
+                row()
                     .when(
                         cable == CableStatus::Missing
                             && state.scan_error.is_none()
@@ -402,27 +463,21 @@ impl Dashboard {
                             )
                         },
                     )
-                    .child(self.sound_settings("声音设置"))
+                    .when(self.guide.is_none(), |d| d.child(self.sound_settings("系统默认输入")))
+                    .when(self.guide.is_some(), |d| d.child("系统默认输入"))
                     .child(
-                        self.form_button("refresh-audio", "刷新状态")
-                            .loading(state.refreshing)
-                            .disabled(state.refreshing || self.tone_pending())
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.refresh_outputs(cx);
-                                cx.notify();
-                            })),
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .child(default.to_owned())
+                            .id("default-input")
+                            .tooltip({
+                                let name = default.to_owned();
+                                move |w,cx| gpui_kit::component::tooltip::Tooltip::new(name.clone()).build(w, cx)
+                            }),
                     ),
             )
-            .child(
-                row().child("系统默认输入").child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.))
-                        .truncate()
-                        .child(default.to_owned()),
-                ),
-            )
-            .child(form_caption(hint.to_owned(), cx).line_height(px(17.)))
             .child(divider(cx))
             .child(
                 row()
@@ -466,6 +521,18 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pending_receiver_hides_an_old_endpoint_until_explicit_selection() {
+        let mut guide = Setup::default();
+        let saved = "existing-receiver";
+        assert_eq!(receiver_key("", Some(&guide)), None);
+        assert_eq!(receiver_key(saved, None), Some(saved));
+        guide.awaiting_receiver = true;
+        assert_eq!(receiver_key(saved, Some(&guide)), None);
+        guide.awaiting_receiver = false;
+        assert_eq!(receiver_key(saved, Some(&guide)), Some(saved));
+    }
 
     #[test]
     fn microphone_access_is_independent_of_cable_health() {

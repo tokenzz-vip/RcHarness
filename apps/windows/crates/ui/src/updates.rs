@@ -1,7 +1,7 @@
 //! Manual and opt-in daily checks share the Windows release filter. Only a
 //! manual action is allowed to open the browser.
 use super::*;
-use gpui_kit::component::Disableable;
+use gpui_kit::component::{Disableable, checkbox::Checkbox};
 use platform::updates::{Preferences, check, installed, local_now, release_url};
 use std::path::Path;
 
@@ -38,7 +38,7 @@ impl Updater {
         match self.prefs.last {
             None => "尚未检查更新".into(),
             Some(stamp) => format!(
-                "上次检查 {} {:02}:{:02}",
+                "上次检查：{} {:02}:{:02}",
                 charts::date(stamp.day),
                 stamp.minute / 60,
                 stamp.minute % 60,
@@ -54,23 +54,34 @@ impl Dashboard {
         }
     }
 
-    fn toggle_updates(&mut self, cx: &mut Context<Self>) {
+    fn set_prereleases(&mut self, enabled: bool, cx: &mut Context<Self>) {
         let mut prefs = self.updates.prefs.clone();
-        prefs.automatic = !prefs.automatic;
+        prefs.set_include_prereleases(enabled);
+        match prefs.save(&self.path) {
+            Ok(()) => self.updates.prefs = prefs,
+            Err(error) => {
+                // A failed opt-in must never allow previews. A failed opt-out
+                // still excludes them for this session, including pending checks.
+                self.updates.prefs.set_include_prereleases(false);
+                self.notices
+                    .error(format!("未能保存预发布版设置，本次运行已关闭 · {error}"));
+            }
+        }
+        cx.notify();
+    }
+
+    fn set_automatic_updates(&mut self, enabled: bool, cx: &mut Context<Self>) {
+        let mut prefs = self.updates.prefs.clone();
+        prefs.automatic = enabled;
         if let Err(error) = prefs.save(&self.path) {
             // Never enable requests after a failed opt-in. On a failed opt-out
             // stop this instance immediately and disclose the persistence error.
             self.updates.prefs.automatic = false;
-            self.status = format!("未能保存自动检查设置，本次运行已关闭 · {error}");
+            self.notices
+                .error(format!("未能保存自动检查设置，本次运行已关闭 · {error}"));
         } else {
             self.updates.prefs = prefs;
             self.updates.next_poll = Instant::now();
-            self.status = if self.updates.prefs.automatic {
-                "已开启自动检查更新"
-            } else {
-                "已关闭自动检查更新"
-            }
-            .into();
         }
         cx.notify();
     }
@@ -101,9 +112,6 @@ impl Dashboard {
         self.updates.prefs = prefs;
         self.updates.error = None;
         self.updates.pending = true;
-        if manual {
-            self.status = "正在检查 Windows 预览版…".into();
-        }
         cx.notify();
         cx.spawn(async move |view, cx| {
             let result = cx.background_spawn(async { check() }).await;
@@ -112,17 +120,18 @@ impl Dashboard {
                 updates.pending = false;
                 updates.prefs.failed = result.is_err();
                 let status = match result {
-                    Ok(tag) => {
-                        updates.prefs.available = tag;
+                    Ok(candidates) => {
+                        let include_prereleases = updates.prefs.include_prereleases;
+                        updates.prefs.available = candidates.select(include_prereleases);
                         if let Some(tag) = &updates.prefs.available {
-                            if manual && let Some(url) = release_url(tag) {
+                            if manual && let Some(url) = release_url(tag, include_prereleases) {
                                 cx.open_url(&url);
                                 format!("发现 {tag}，已打开下载页")
                             } else {
                                 format!("发现 {tag}，可在设置中查看下载页")
                             }
                         } else {
-                            "当前已是最新 Windows 预览版".into()
+                            "未发现可用的 Windows 更新".into()
                         }
                     }
                     Err(e) => {
@@ -135,7 +144,11 @@ impl Dashboard {
                     updates.error = Some(format!("无法保存检查结果 · {error}"));
                 }
                 if manual {
-                    this.status = status;
+                    if updates.prefs.failed {
+                        this.notices.error(status);
+                    } else {
+                        this.notices.success(status);
+                    }
                 }
                 cx.notify();
             });
@@ -233,31 +246,33 @@ impl Dashboard {
                             .on_click(|_, _, cx| cx.open_url(HISTORY)),
                     )
                     .child(div().flex_1())
-                    .child(caption("✓ 包含预发布版", cx)),
+                    .child(
+                        Checkbox::new("include-prereleases")
+                            .flex_shrink_0()
+                            .w(px(95.))
+                            .gap(px(5.))
+                            .text_size(px(CAPTION_SIZE))
+                            .label("包含预发布版")
+                            .tooltip("检查更新时包含预发布版，可能存在尚未解决的问题")
+                            .checked(prefs.include_prereleases)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.set_prereleases(*checked, cx)
+                            })),
+                    ),
             )
             .child(
                 row()
                     .child(
-                        row()
+                        Checkbox::new("auto-update")
+                            .flex_shrink_0()
+                            .w(px(95.))
                             .gap(px(5.))
-                            .id("auto-update")
-                            .cursor_pointer()
-                            .text_size(px(12.))
-                            .child(
-                                row()
-                                    .justify_center()
-                                    .size(px(15.))
-                                    .rounded(px(4.))
-                                    .border_1()
-                                    .border_color(cx.theme().border)
-                                    .when(prefs.automatic, |d| {
-                                        d.bg(cx.theme().primary)
-                                            .text_color(rgb(0xffffff))
-                                            .child("✓")
-                                    }),
-                            )
-                            .child("自动检查更新")
-                            .on_click(cx.listener(|this, _, _, cx| this.toggle_updates(cx))),
+                            .text_size(px(CAPTION_SIZE))
+                            .label("自动检查更新")
+                            .checked(prefs.automatic)
+                            .on_change(cx.listener(|this, checked, _, cx| {
+                                this.set_automatic_updates(*checked, cx)
+                            })),
                     )
                     .child(caption(state.last_check(), cx)),
             );
@@ -282,11 +297,9 @@ impl Dashboard {
             card = card.child(caption(message.clone(), cx));
         } else if prefs.failed {
             card = card.child(caption("上次检查未成功，请手动重试。", cx));
-        } else if prefs.last.is_some() && prefs.available.is_none() {
-            card = card.child(caption("上次检查未发现较新的 Windows 预览版。", cx));
         }
         if let Some(tag) = &prefs.available
-            && let Some(url) = release_url(tag)
+            && let Some(url) = release_url(tag, prefs.include_prereleases)
         {
             card = card.child(
                 row()
