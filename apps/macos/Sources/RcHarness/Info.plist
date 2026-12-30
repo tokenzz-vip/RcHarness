@@ -17,7 +17,7 @@
   <key>CFBundleAllowMixedLocalizations</key><true/>
   <key>CFBundleVersion</key><string>2.0.0</string>
   <key>CFBundleShortVersionString</key><string>2.0.0</string>
-  <key>RcHarnessPrerelease</key><string>alpha.2</string>
+  <key>RcHarnessPrerelease</key><string>alpha.3</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
   <!-- Sparkle's separate installer reads the unlocalized Info.plist. -->
   <key>SUBundleName</key><string>逍遥控</string>
