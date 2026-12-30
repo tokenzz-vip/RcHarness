@@ -186,18 +186,23 @@ final class RefactorTests: XCTestCase {
         XCTAssertEqual(plist["CFBundleAllowMixedLocalizations"] as? Bool, true)
     }
 
-    func testLocalizedAppNamesKeepTheExistingExecutableAndIdentifier() throws {
+    func testInstalledAppNameStaysChineseInBothLocalizations() throws {
         let root = TestPaths.package
         let info = try Data(contentsOf: root.appendingPathComponent("Sources/RcHarness/Info.plist"))
         let bundle = try XCTUnwrap(PropertyListSerialization.propertyList(from: info, format: nil) as? [String: Any])
         XCTAssertEqual(bundle["CFBundleIdentifier"] as? String, "vip.tokenzz.rcharness")
         XCTAssertEqual(bundle["CFBundleExecutable"] as? String, "RcHarness")
-        for (locale, name) in [("zh-Hans", "逍遥控"), ("en", "RcHarness")] {
+        XCTAssertEqual(bundle["CFBundleName"] as? String, AppInfo.chineseName)
+        XCTAssertEqual(bundle["CFBundleDisplayName"] as? String, "RcHarness",
+                       "Finder requires the unlocalized display name to match RcHarness.app")
+        XCTAssertEqual(bundle["SUBundleName"] as? String, AppInfo.chineseName,
+                       "Sparkle reads the app name without loading InfoPlist.strings during installation")
+        for locale in ["zh-Hans", "en"] {
             let url = root.appendingPathComponent("Resources/\(locale).lproj/InfoPlist.strings")
             let data = try Data(contentsOf: url)
             let names = try XCTUnwrap(PropertyListSerialization.propertyList(from: data, format: nil) as? [String: String])
-            XCTAssertEqual(names["CFBundleName"], name)
-            XCTAssertEqual(names["CFBundleDisplayName"], name)
+            XCTAssertEqual(names["CFBundleName"], AppInfo.chineseName, locale)
+            XCTAssertEqual(names["CFBundleDisplayName"], AppInfo.chineseName, locale)
         }
         XCTAssertEqual(AppInfo.fullName, "逍遥控 · RcHarness")
     }

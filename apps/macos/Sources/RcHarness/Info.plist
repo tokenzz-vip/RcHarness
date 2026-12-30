@@ -3,7 +3,8 @@
 <plist version="1.0"><dict>
   <key>CFBundleIdentifier</key><string>vip.tokenzz.rcharness</string>
   <key>CFBundleExecutable</key><string>RcHarness</string>
-  <key>CFBundleName</key><string>RcHarness</string>
+  <key>CFBundleName</key><string>逍遥控</string>
+  <!-- Finder localizes the name only when this value matches the filename RcHarness.app. -->
   <key>CFBundleDisplayName</key><string>RcHarness</string>
   <key>CFBundleIconFile</key><string>RcHarness.icns</string>
   <key>CFBundlePackageType</key><string>APPL</string>
@@ -18,6 +19,8 @@
   <key>CFBundleShortVersionString</key><string>2.0.0</string>
   <key>RcHarnessPrerelease</key><string>alpha.2</string>
   <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <!-- Sparkle's separate installer reads the unlocalized Info.plist. -->
+  <key>SUBundleName</key><string>逍遥控</string>
   <!-- build_app.sh stamps the target architecture's feed URL. -->
   <key>SUFeedURL</key><string>https://github.com/tokenzz-vip/RcHarness/releases/latest/download/appcast-arm64.xml</string>
   <key>SUPublicEDKey</key><string>AWrcuwmK2DA/yHYVZJbY5UGyScF2ASniLA3JG0f6JX8=</string>
