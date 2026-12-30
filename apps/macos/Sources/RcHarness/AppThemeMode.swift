@@ -8,9 +8,9 @@ enum AppThemeMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .system: "跟随系统"
-        case .light: "浅色"
-        case .dark: "深色"
+        case .system: tr("跟随系统", "System")
+        case .light: tr("浅色", "Light")
+        case .dark: tr("深色", "Dark")
         }
     }
 
@@ -31,10 +31,10 @@ enum AppColorMode: String, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .graphite: "经典灰"
-        case .cobalt: "钴蓝"
-        case .teal: "湖蓝绿"
-        case .iris: "鸢尾紫"
+        case .graphite: tr("经典灰", "Graphite")
+        case .cobalt: tr("钴蓝", "Cobalt")
+        case .teal: tr("湖蓝绿", "Teal")
+        case .iris: tr("鸢尾紫", "Iris")
         }
     }
 

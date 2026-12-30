@@ -7,7 +7,7 @@ final class PhrasePickerModel: ObservableObject {
     @Published var colorMode: AppColorMode = .graphite
     @Published private(set) var isPresented = false
     @Published private(set) var phrases: [ControllerInput: SavedPhrase] = [:]
-    @Published private(set) var message = "单击输入内容1 · 双击输入内容2"
+    @Published private(set) var message = tr("单击输入内容1 · 双击输入内容2", "Single press for text 1 · Double press for text 2")
     var onOutput: ((String) -> Void)?
     var onDismiss: (() -> Void)?
 
@@ -33,7 +33,7 @@ final class PhrasePickerModel: ObservableObject {
             assignments[input].flatMap { byID[$0] }.map { (input, $0) }
         })
         consumedInputs.formUnion(heldInputs)
-        message = self.phrases.isEmpty ? "尚未分配常用语，请先在设置中添加并分配。" : "单击输入内容1 · 双击输入内容2"
+        message = self.phrases.isEmpty ? tr("尚未分配常用语，请先在设置中添加并分配。", "No phrases assigned. Add and assign phrases in the dashboard first.") : tr("单击输入内容1 · 双击输入内容2", "Single press for text 1 · Double press for text 2")
         isPresented = true
     }
 
@@ -103,7 +103,7 @@ final class PhrasePickerModel: ObservableObject {
         guard !text.isEmpty else {
             for session in sessions.values { session.work?.cancel() }
             sessions.removeAll()
-            message = language == .english ? "这条常用语的内容2为空。" : "这条常用语的内容1为空。"
+            message = language == .english ? tr("这条常用语的内容2为空。", "Text 2 is empty.") : tr("这条常用语的内容1为空。", "Text 1 is empty.")
             return
         }
         dismiss()

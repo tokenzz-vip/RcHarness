@@ -107,7 +107,7 @@ struct RemoteDashboardView: View {
             DeletionConfirmationSheet(model: model, pending: pending)
         }
         .sheet(isPresented: $newProfileVisible) {
-            ProfileNameSheet(title: "新建按键方案", symbol: "plus", confirmTitle: "创建", name: $newProfileName,
+            ProfileNameSheet(title: tr("新建按键方案", "New profile"), symbol: "plus", confirmTitle: tr("创建", "Create"), name: $newProfileName,
                              prefix: model.profileDisplayPrefix,
                              validateName: { $0.isEmpty ? nil : model.profileNameError($0) }) {
                 newProfileVisible = false
@@ -119,19 +119,22 @@ struct RemoteDashboardView: View {
             }
         }
         .sheet(item: $profileToRename) { profile in
-            ProfileNameSheet(title: "重命名按键方案", symbol: "pencil", confirmTitle: "保存", name: $renameProfileDraft,
+            ProfileNameSheet(title: tr("重命名按键方案", "Rename profile"), symbol: "pencil", confirmTitle: tr("保存", "Save"), name: $renameProfileDraft,
                              prefix: model.profileDisplayPrefix,
                              validateName: { model.profileNameError($0, excluding: profile.id) }) {
                 profileToRename = nil
             } onConfirm: {
                 if model.renameProfile(profile.id, name: renameProfileDraft) { profileToRename = nil }
             }
+            .onChange(of: profile.displayName) { old, new in
+                if renameProfileDraft == old { renameProfileDraft = new }
+            }
         }
-        .confirmationDialog("清除使用统计？", isPresented: $clearStatisticsVisible, titleVisibility: .visible) {
-            Button("清除统计", role: .destructive) { model.usageStore.clear() }
-            Button("取消", role: .cancel) {}
+        .confirmationDialog(tr("清除使用统计？", "Clear usage statistics?"), isPresented: $clearStatisticsVisible, titleVisibility: .visible) {
+            Button(tr("清除统计", "Clear data"), role: .destructive) { model.usageStore.clear() }
+            Button(tr("取消", "Cancel"), role: .cancel) {}
         } message: {
-            Text("将删除所有按键次数和语音时长记录，且无法恢复。")
+            Text(tr("将删除所有按键次数和语音时长记录，且无法恢复。", "This permanently deletes all button counts and voice duration records."))
         }
         .onChange(of: model.page) { _, page in
             model.editorVisible = false
@@ -145,12 +148,13 @@ struct RemoteDashboardView: View {
         .onChange(of: model.editorVisible) { _, visible in
             if !visible { model.macroBindingRequest = nil }
         }
+        .environment(\.locale, AppLanguage.locale)
         .settingsColors(model.colorMode)
     }
 
     private func openRenameSheet(for id: UUID?) {
         guard let profile = model.profiles.first(where: { $0.id == id }) else { return }
-        renameProfileDraft = profile.name
+        renameProfileDraft = profile.displayName
         profileToRename = profile
     }
 
@@ -199,7 +203,7 @@ struct RemoteDashboardView: View {
     }
 
     private func title(for page: SettingsPage) -> String {
-        page == .connection && !model.remoteProfile.supportsRemoteMicrophone ? "连接与按键" : page.title
+        page == .connection && !model.remoteProfile.supportsRemoteMicrophone ? tr("连接与按键", "Connection & buttons") : page.title
     }
 
     private func navigationButton(_ page: SettingsPage) -> some View {
@@ -238,13 +242,13 @@ struct RemoteDashboardView: View {
                 .fixedSize()
             Spacer(minLength: 8)
             if model.page == .statistics {
-                Picker("时间范围", selection: $statisticsRange) {
+                Picker(tr("时间范围", "Date range"), selection: $statisticsRange) {
                     ForEach(StatisticsRange.allCases) { Text($0.title).tag($0) }
                 }
-                .pickerStyle(.segmented).frame(width: 230)
-                Button("清除统计") { clearStatisticsVisible = true }
+                .labelsHidden().pickerStyle(.segmented).frame(width: 240)
+                Button(tr("清除统计", "Clear data")) { clearStatisticsVisible = true }
                     .buttonStyle(.bordered).controlSize(.small)
-                Label("数据仅存本机", systemImage: "lock")
+                Label(tr("数据仅存本机", "Stored locally"), systemImage: "lock")
                     .font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
             } else {
                 if model.operationMode == .mapping {
@@ -262,7 +266,7 @@ struct RemoteDashboardView: View {
     /// Fixed on the trailing side of the header so it never moves with the page title.
     private var mappingToggle: some View {
         let on = model.operationMode == .mapping
-        return Toggle(on ? "映射中" : "已暂停", isOn: Binding(
+        return Toggle(on ? tr("映射中", "Mapping") : tr("已暂停", "Paused"), isOn: Binding(
             get: { on },
             set: { _ in model.toggleMode() }
         ))
@@ -271,8 +275,8 @@ struct RemoteDashboardView: View {
         .font(SettingsStyle.Typography.body)
         .foregroundStyle(on ? Color.primary : SettingsStyle.warningColor)
         .fixedSize()
-        .help("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
-        .accessibilityHint("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
+        .help(tr("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。", "Turn off mapping to use the remote’s native controls. Turn it back on to resume mapping."))
+        .accessibilityHint(tr("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。", "Turn off mapping to use the remote’s native controls. Turn it back on to resume mapping."))
     }
 
     private var deviceCard: some View {
@@ -280,20 +284,20 @@ struct RemoteDashboardView: View {
             deviceCardLabel
         }
         .fixedSize()
-        .help("更换遥控器")
-        .accessibilityLabel("更换遥控器，当前：\(model.remoteProfile.shortName)")
-        .accessibilityHint("选择要使用的遥控器型号")
+        .help(tr("更换遥控器", "Change remote"))
+        .accessibilityLabel(tr("更换遥控器，当前：\(model.remoteProfile.localizedShortName)", "Change remote, currently \(model.remoteProfile.localizedShortName)"))
+        .accessibilityHint(tr("选择要使用的遥控器型号", "Choose your remote model"))
     }
 
     private var deviceCardLabel: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             Image(systemName: "appletvremote.gen4").font(.system(size: 20)).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 3) {
-                Text(model.remoteProfile.shortName).font(SettingsStyle.Typography.body.weight(.semibold))
+                Text(model.remoteProfile.localizedShortName).font(SettingsStyle.Typography.body.weight(.semibold))
                 HStack(spacing: 6) {
                     Circle().fill(model.isConnected ? successColor : SettingsStyle.warningColor).frame(width: 8, height: 8)
                         .accessibilityHidden(true)
-                    Text(model.isConnected ? "已连接" : "未连接")
+                    Text(model.isConnected ? tr("已连接", "Connected") : tr("未连接", "Disconnected"))
                         .foregroundStyle(model.isConnected ? successColor : SettingsStyle.warningColor)
                     if let battery = model.batteryLevel {
                         Image(systemName: batterySymbol(for: battery))
@@ -347,12 +351,12 @@ struct DashboardModeButton: View {
 
     var body: some View {
         let mouseMode = model.mouseModeEnabled
-        let hint = mouseMode ? "切换到按键模式" : "切换到鼠标模式"
+        let hint = mouseMode ? tr("切换到按键模式", "Switch to button mode") : tr("切换到鼠标模式", "Switch to mouse mode")
         let shape = RoundedRectangle(cornerRadius: SettingsStyle.controlRadius)
         let border = mouseMode ? Color.accentColor.opacity(0.35) : SettingsStyle.workspaceDivider
         Button(action: model.toggleMouseMode) {
             Label {
-                Text(mouseMode ? "鼠标模式" : "按键模式")
+                Text(mouseMode ? tr("鼠标模式", "Mouse mode") : tr("按键模式", "Button mode"))
             } icon: {
                 Image(systemName: mouseMode ? "cursorarrow" : "keyboard")
                     .frame(width: 16, height: 16)
@@ -369,7 +373,7 @@ struct DashboardModeButton: View {
         .fixedSize()
         .onHover { hovered = $0 }
         .help(hint)
-        .accessibilityLabel(mouseMode ? "当前模式：鼠标模式" : "当前模式：按键模式")
+        .accessibilityLabel(mouseMode ? tr("当前模式：鼠标模式", "Current mode is mouse mode") : tr("当前模式：按键模式", "Current mode is button mode"))
         .accessibilityHint(hint)
     }
 }
@@ -423,10 +427,10 @@ struct ProfileNameSheet: View {
                             .font(.system(.body, design: .monospaced).weight(.medium))
                             .foregroundStyle(.secondary)
                             .padding(.leading, 8)
-                            .help("遥控器固定前缀，不可修改或删除")
-                            .accessibilityLabel("固定前缀 \(prefix)，不可修改或删除")
+                            .help(tr("遥控器固定前缀，不可修改或删除", "The remote prefix cannot be changed or removed."))
+                            .accessibilityLabel(tr("固定前缀 \(prefix)，不可修改或删除", "The fixed prefix \(prefix) cannot be changed or removed."))
                     }
-                    TextField("方案名称", text: $name)
+                    TextField(tr("方案名称", "Profile name"), text: $name)
                         .textFieldStyle(.plain)
                         .padding(SettingsStyle.compactControlPadding)
                         .onSubmit { if canConfirm { onConfirm() } }
@@ -437,7 +441,7 @@ struct ProfileNameSheet: View {
             }
             HStack {
                 Spacer()
-                Button("取消", role: .cancel, action: onCancel)
+                Button(tr("取消", "Cancel"), role: .cancel, action: onCancel)
                     .keyboardShortcut(.cancelAction)
                 Button(confirmTitle, action: onConfirm)
                     .buttonStyle(.borderedProminent)

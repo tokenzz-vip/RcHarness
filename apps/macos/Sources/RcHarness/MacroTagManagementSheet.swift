@@ -33,18 +33,18 @@ struct MacroTagManagementSheet: View {
 
     private var catalog: some View {
         Group {
-            Text("管理标签").font(SettingsStyle.Typography.dialogTitle)
+            Text(tr("管理标签", "Manage tags")).font(SettingsStyle.Typography.dialogTitle)
             VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
                 HStack(spacing: SettingsStyle.Spacing.inline) {
-                    Text("内置标签").font(SettingsStyle.Typography.panelTitle)
-                    Label("只读", systemImage: "lock")
+                    Text(tr("内置标签", "Built-in tags")).font(SettingsStyle.Typography.panelTitle)
+                    Label(tr("只读", "Read-only"), systemImage: "lock")
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
                 LazyVGrid(columns: [GridItem(.adaptive(minimum: 94), alignment: .leading)],
                           alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
                     ForEach(MacroTag.all) { tag in
-                        Text(tag.name)
+                        Text(tag.displayName)
                             .padding(.horizontal, 8).padding(.vertical, 4)
                             .background(SettingsStyle.subtle, in: RoundedRectangle(cornerRadius: 4))
                     }
@@ -52,12 +52,12 @@ struct MacroTagManagementSheet: View {
             }
             Divider()
             HStack {
-                Text("自定义标签").font(SettingsStyle.Typography.panelTitle)
+                Text(tr("自定义标签", "Custom tags")).font(SettingsStyle.Typography.panelTitle)
                 Spacer()
-                Button { startEditing(nil) } label: { Label("新建标签", systemImage: "plus") }
+                Button { startEditing(nil) } label: { Label(tr("新建标签", "New tag"), systemImage: "plus") }
             }
             if model.customMacroTags.isEmpty {
-                Text("暂无自定义标签").foregroundStyle(.secondary)
+                Text(tr("暂无自定义标签", "No custom tags")).foregroundStyle(.secondary)
                     .padding(.vertical, SettingsStyle.Spacing.inline)
             } else {
                 ScrollView {
@@ -73,21 +73,21 @@ struct MacroTagManagementSheet: View {
             }
             HStack {
                 Spacer()
-                Button("完成") { dismiss() }.keyboardShortcut(.defaultAction)
+                Button(tr("完成", "Done")) { dismiss() }.keyboardShortcut(.defaultAction)
             }
         }
     }
 
     private func customTagRow(_ tag: MacroTag) -> some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
-            Text(tag.name).lineLimit(1).help(tag.name)
+            Text(tag.displayName).lineLimit(1).help(tag.name)
             Spacer(minLength: 4)
-            Button("改名") { startEditing(tag) }.accessibilityLabel("修改「\(tag.name)」名称")
-            Button("删除", role: .destructive) {
+            Button(tr("改名", "Rename")) { startEditing(tag) }.accessibilityLabel(tr("修改「\(tag.name)」名称", "Rename “\(tag.name)”"))
+            Button(tr("删除", "Delete"), role: .destructive) {
                 page = .delete(tag)
                 message = nil
             }
-            .accessibilityLabel("删除「\(tag.name)」")
+            .accessibilityLabel(tr("删除「\(tag.name)」", "Delete “\(tag.name)”"))
         }
         .controlSize(.small)
         .frame(height: 33)
@@ -101,10 +101,10 @@ struct MacroTagManagementSheet: View {
 
     private func edit(_ tag: MacroTag?) -> some View {
         Group {
-            Text(tag == nil ? "新建标签" : "修改标签名称").font(SettingsStyle.Typography.dialogTitle)
+            Text(tag == nil ? tr("新建标签", "New tag") : tr("修改标签名称", "Rename tag")).font(SettingsStyle.Typography.dialogTitle)
             VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
-                Text("标签名称")
-                TextField("标签名称", text: $draft)
+                Text(tr("标签名称", "Tag name"))
+                TextField(tr("标签名称", "Tag name"), text: $draft)
                     .labelsHidden()
                     .textFieldStyle(.roundedBorder)
                     .focused($nameFocused)
@@ -114,8 +114,8 @@ struct MacroTagManagementSheet: View {
             }
             HStack {
                 Spacer()
-                Button("取消") { page = .catalog }.keyboardShortcut(.cancelAction)
-                Button("保存") {
+                Button(tr("取消", "Cancel")) { page = .catalog }.keyboardShortcut(.cancelAction)
+                Button(tr("保存", "Save")) {
                     do {
                         try model.saveCustomMacroTag(name: draft, id: tag?.id)
                         page = .catalog
@@ -132,18 +132,18 @@ struct MacroTagManagementSheet: View {
     private func confirmDeletion(_ tag: MacroTag) -> some View {
         let count = model.macros.count { $0.tagIDs.contains(tag.id) }
         return Group {
-            Text("删除「\(tag.name)」？")
+            Text(tr("删除「\(tag.name)」？", "Delete “\(tag.name)”?"))
                 .font(SettingsStyle.Typography.dialogTitle)
                 .lineLimit(2)
                 .help(tag.name)
-            Text(count > 0 ? "将从 \(count) 个组合动作中移除此标签，动作及按键绑定会保留。" : "目前没有组合动作使用此标签。")
+            Text(count > 0 ? tr("将从 \(count) 个组合动作中移除此标签，动作及按键绑定会保留。", "This removes the tag from \(count) \(count == 1 ? "macro" : "macros"). All macros and button bindings will remain.") : tr("目前没有组合动作使用此标签。", "No macros use this tag."))
                 .foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             errorMessage
             HStack {
                 Spacer()
-                Button("取消") { page = .catalog }.keyboardShortcut(.cancelAction)
-                Button("删除标签", role: .destructive) {
+                Button(tr("取消", "Cancel")) { page = .catalog }.keyboardShortcut(.cancelAction)
+                Button(tr("删除标签", "Delete tag"), role: .destructive) {
                     do {
                         try model.deleteCustomMacroTag(tag.id)
                         page = .catalog

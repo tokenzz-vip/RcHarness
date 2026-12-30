@@ -124,7 +124,7 @@ impl Library {
     }
 
     pub(crate) fn new(window: &mut Window, cx: &mut Context<Dashboard>) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder("搜索"));
+        let search = cx.new(|cx| InputState::new(window, cx).placeholder(tr("搜索", "Search")));
         cx.subscribe(&search, |this, _, event: &InputEvent, cx| {
             if matches!(event, InputEvent::Change) {
                 this.library.deleting = None;
@@ -135,7 +135,7 @@ impl Library {
         .detach();
         Self {
             search,
-            search_prompt: "搜索",
+            search_prompt: tr("搜索", "Search"),
             editor: None,
             deleting: None,
             assigning: None,
@@ -302,7 +302,7 @@ impl Dashboard {
                         .flex_1()
                         .truncate()
                         .text_size(px(BODY_SIZE))
-                        .child(format!("已删除「{name}」"))
+                        .child(tr_format!("已删除「{name}」", "Deleted “{name}”"))
                         .id("undo-name")
                         .tooltip(move |w, cx| Tooltip::new(name.clone()).build(w, cx)),
                 )
@@ -310,8 +310,8 @@ impl Dashboard {
                     Button::new("undo-delete")
                         .xsmall()
                         .h(px(22.))
-                        .sized_label("撤销删除", 11.)
-                        .tooltip("恢复最近删除的项目、顺序及分配；本次运行内可连续撤销")
+                        .sized_label(tr("撤销删除", "Undo"), 11.)
+                        .tooltip(tr("恢复最近删除的项目、顺序及分配；本次运行内可连续撤销", "Restore the last deleted item, its position and assignments. Undo is available until you quit."))
                         .disabled(blocked)
                         .on_click(cx.listener(|this, _, _, cx| this.change_library(None, cx))),
                 )
@@ -320,8 +320,8 @@ impl Dashboard {
                         .xsmall()
                         .ghost()
                         .sized_label("×", CAPTION_SIZE)
-                        .accessibility_label("关闭删除撤销提示")
-                        .tooltip("关闭删除撤销提示")
+                        .accessibility_label(tr("关闭删除撤销提示", "Dismiss undo prompt"))
+                        .tooltip(tr("关闭删除撤销提示", "Dismiss undo prompt"))
                         .disabled(blocked)
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.undo = UndoHistory::default();
@@ -428,21 +428,23 @@ impl Dashboard {
                     ));
                 }
                 Page::Apps => (
-                    "移除应用绑定？".to_owned(),
-                    Some(format!(
+                    tr("移除应用绑定？", "Unlink app?").to_owned(),
+                    Some(tr_format!(
                         "将移除「{}」并解除方案绑定。按键方案和应用本身会保留。",
+                        "Remove “{}” from the list and unlink its profile. The app and profile are kept.",
                         self.settings.apps.get(i)?.name
                     )),
-                    "移除应用绑定",
+                    tr("移除应用绑定", "Unlink app"),
                 ),
                 Page::Profiles => (
-                    format!(
+                    tr_format!(
                         "删除「{}」？",
+                        "Delete “{}”?",
                         self.settings
                             .profile_label(self.settings.current().profiles.get(i)?)
                     ),
                     None,
-                    "删除方案",
+                    tr("删除方案", "Delete profile"),
                 ),
                 _ => return None,
             };
@@ -475,7 +477,7 @@ impl Dashboard {
         row()
             .justify_end()
             .child(
-                action_button(("cancel-delete", i), "取消").on_click(cx.listener(
+                action_button(("cancel-delete", i), tr("取消", "Cancel")).on_click(cx.listener(
                     |this, _, _, cx| {
                         this.library.deleting = None;
                         cx.notify();
@@ -497,10 +499,10 @@ impl Dashboard {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let prompt = match self.page {
-            Page::Profiles => "搜索方案或应用",
-            Page::Macros => "搜索组合动作",
-            Page::Phrases => "搜索标题或正文",
-            _ => "搜索",
+            Page::Profiles => tr("搜索方案或应用", "Search profiles or apps"),
+            Page::Macros => tr("搜索组合动作", "Search macros"),
+            Page::Phrases => tr("搜索标题或正文", "Search titles or text"),
+            _ => tr("搜索", "Search"),
         };
         if self.library.search_prompt != prompt {
             self.library.search_prompt = prompt;
@@ -533,19 +535,21 @@ impl Dashboard {
                 .xsmall()
                 .ghost()
                 .text_color(cx.theme().danger)
-                .sized_label("删除组合动作", CAPTION_SIZE),
-            Page::Profiles => action_button(id, "删除方案").text_color(cx.theme().danger),
+                .sized_label(tr("删除组合动作", "Delete macro"), CAPTION_SIZE),
+            Page::Profiles => {
+                action_button(id, tr("删除方案", "Delete profile")).text_color(cx.theme().danger)
+            }
             Page::Apps => Button::new(id)
                 .small()
                 .w_full()
                 .ghost()
                 .text_color(cx.theme().danger)
-                .body_label("移除应用绑定"),
+                .body_label(tr("移除应用绑定", "Unlink app")),
             _ => Button::new(id)
                 .xsmall()
                 .h(px(18.))
-                .w(px(36.))
-                .sized_label("删除", 11.),
+                .min_w(px(36.))
+                .sized_label(tr("删除", "Delete"), 11.),
         };
         row.child(remove.on_click(cx.listener(move |this, _, w, cx| {
             this.tools.stop();
@@ -604,7 +608,7 @@ impl Dashboard {
                     .tag_filter
                     .retain(|id| self.settings.tags().any(|tag| &tag.id == id));
                 if item.is_none() {
-                    self.notices.success("已撤销删除");
+                    self.notices.success(tr("已撤销删除", "Deletion undone"));
                 }
             }
             Err(e) => self.notices.error(e),

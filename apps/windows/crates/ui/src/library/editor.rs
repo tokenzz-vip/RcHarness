@@ -75,18 +75,20 @@ impl Dashboard {
         let draft = match self.page {
             Page::Profiles => {
                 if let Some(i) = index {
-                    name = settings.current().profiles[i].name.clone();
+                    name = settings
+                        .profile_name(&settings.current().profiles[i])
+                        .to_owned();
                 }
                 Draft::Profile
             }
             Page::Apps => Draft::App {
-                exe: input("", "例如 Code.exe", w, cx),
+                exe: input("", tr("例如 Code.exe", "e.g. Code.exe"), w, cx),
             },
             Page::Macros => {
                 let steps = if let Some(i) = index {
                     let item = &settings.macros[i];
                     tags = item.tags.clone();
-                    name = item.name.clone();
+                    name = settings.macro_name(item).to_owned();
                     item.steps
                         .iter()
                         .map(|s| StepFields::new(s.action.clone(), s.delay_ms, w, cx))
@@ -107,9 +109,9 @@ impl Dashboard {
         self.library.deleting = None;
         self.library.assigning = None;
         let placeholder = match self.page {
-            Page::Profiles => "方案名称",
-            Page::Macros => "组合动作名称",
-            _ => "输入名称",
+            Page::Profiles => tr("方案名称", "Profile name"),
+            Page::Macros => tr("组合动作名称", "Macro name"),
+            _ => tr("输入名称", "Enter a name"),
         };
         let name = input(&name, placeholder, w, cx);
         let exe = match &draft {
@@ -167,7 +169,13 @@ impl Dashboard {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some("选择 Windows 应用程序 (.exe)".into()),
+            prompt: Some(
+                tr(
+                    "选择 Windows 应用程序 (.exe)",
+                    "Select a Windows app (.exe)",
+                )
+                .into(),
+            ),
         });
         self.backup_task = Some(cx.spawn_in(w, async move |view, cx| {
             let name = match dialog.await {
@@ -185,7 +193,10 @@ impl Dashboard {
                 if let Some(name) = name {
                     exe.update(cx, |field, cx| field.set_value(name, w, cx));
                 } else {
-                    this.notices.warn("请选择有效的 .exe 应用程序文件");
+                    this.notices.warn(tr(
+                        "请选择有效的 .exe 应用程序文件",
+                        "Choose a valid .exe file",
+                    ));
                 }
                 cx.notify();
             });
@@ -196,15 +207,16 @@ impl Dashboard {
         let mut next = self.settings.clone();
         let original = &next.current().profiles[i];
         let name = unique_name(
-            &original.name,
-            "的复制",
+            next.profile_name(original),
+            tr("的复制", " copy"),
             next.current().profiles.iter().map(|p| p.name.as_str()),
         );
         append_profile(&mut next, i, name, &self.undo);
         match next.save(&self.path) {
             Ok(()) => {
-                self.notices.success(format!(
+                self.notices.success(tr_format!(
                     "已复制按键方案「{}」",
+                    "Duplicated profile “{}”",
                     next.profile_label(next.profile())
                 ));
                 self.settings = next;
@@ -245,8 +257,9 @@ impl Dashboard {
             if let Some(index) = index {
                 self.library.profile_preview = Some(index);
             } else {
-                self.notices.success(format!(
+                self.notices.success(tr_format!(
                     "已创建按键方案「{}」",
+                    "Created profile “{}”",
                     self.settings.profile_label(self.settings.profile())
                 ));
                 self.navigate(Page::Mapping, w, cx);
@@ -359,17 +372,27 @@ pub(crate) fn profile_name_error(
 ) -> Option<&'static str> {
     let name = draft.trim().to_lowercase();
     if name.is_empty() {
-        return Some("方案名称不能为空");
+        return Some(tr("方案名称不能为空", "Enter a profile name"));
     }
     if draft.trim().chars().count() > 128 || draft.trim().chars().any(char::is_control) {
-        return Some("方案名称不能包含控制字符或超过 128 字");
+        return Some(tr(
+            "方案名称不能包含控制字符或超过 128 字",
+            "Use up to 128 characters without control characters",
+        ));
     }
     settings
         .current()
         .profiles
         .iter()
-        .any(|p| Some(p.id.as_str()) != excluding && p.name.trim().to_lowercase() == name)
-        .then_some("已存在同名方案，请使用其他名称")
+        .any(|p| {
+            Some(p.id.as_str()) != excluding
+                && (p.name.trim().to_lowercase() == name
+                    || settings.profile_name(p).trim().to_lowercase() == name)
+        })
+        .then_some(tr(
+            "已存在同名方案，请使用其他名称",
+            "A profile with this name already exists",
+        ))
 }
 
 fn macro_name_error(
@@ -379,17 +402,27 @@ fn macro_name_error(
 ) -> Option<&'static str> {
     let name = draft.trim().to_lowercase();
     if name.is_empty() {
-        return Some("组合动作名称不能为空");
+        return Some(tr("组合动作名称不能为空", "Enter a macro name"));
     }
     if draft.trim().chars().count() > 128 || draft.trim().chars().any(char::is_control) {
-        return Some("组合动作名称不能包含控制字符或超过 128 字");
+        return Some(tr(
+            "组合动作名称不能包含控制字符或超过 128 字",
+            "Use up to 128 characters without control characters",
+        ));
     }
     settings
         .macros
         .iter()
         .enumerate()
-        .any(|(i, m)| Some(i) != excluding && m.name.trim().to_lowercase() == name)
-        .then_some("已存在同名组合动作，请使用其他名称")
+        .any(|(i, m)| {
+            Some(i) != excluding
+                && (m.name.trim().to_lowercase() == name
+                    || settings.macro_name(m).trim().to_lowercase() == name)
+        })
+        .then_some(tr(
+            "已存在同名组合动作，请使用其他名称",
+            "A macro with this name already exists",
+        ))
 }
 
 impl Editor {
@@ -405,9 +438,9 @@ impl Editor {
     pub(super) fn has_draft(&self, settings: &Settings, cx: &App) -> bool {
         !matches!(self.draft, Draft::Macro(_))
             || self.error.is_some()
-            || self
-                .index
-                .is_none_or(|i| settings.macros[i].name != self.name.read(cx).value().trim())
+            || self.index.is_none_or(|i| {
+                settings.macro_name(&settings.macros[i]) != self.name.read(cx).value().trim()
+            })
     }
 
     fn can_submit(&self, settings: &Settings, cx: &App) -> bool {
@@ -436,32 +469,41 @@ impl Editor {
         commit_name: bool,
         cx: &App,
     ) -> Result<(), String> {
-        let name = if !commit_name && let Some(i) = self.index {
+        let draft_name = self.name.read(cx).value();
+        // Committing unchanged English display text must keep the saved name.
+        let name = if matches!(self.draft, Draft::Macro(_))
+            && let Some(i) = self.index
+            && (!commit_name || settings.macro_name(&settings.macros[i]) == draft_name.trim())
+        {
             settings.macros[i].name.clone()
         } else {
-            self.name.read(cx).value().trim().to_owned()
+            draft_name.trim().to_owned()
         };
         if name.is_empty() && !matches!(self.draft, Draft::App { .. }) {
-            return Err("请填写名称".into());
+            return Err(tr("请填写名称", "Enter a name").into());
         }
         match &self.draft {
             Draft::Profile => {
                 if let Some(i) = self.index {
-                    settings.current_mut().profiles[i].name = name;
+                    settings.current_mut().profiles[i].rename(&name);
                 } else {
                     let source = settings
                         .current()
                         .profiles
                         .iter()
                         .position(|p| p.id == settings.current().active_profile)
-                        .ok_or("当前按键方案不存在")?;
+                        .ok_or(tr("当前按键方案不存在", "Current profile no longer exists"))?;
                     append_profile(settings, source, name, undo);
                 }
             }
             Draft::App { exe, .. } => {
                 let exe = exe.read(cx).value().trim().to_owned();
                 if !valid_exe(&exe) {
-                    return Err("请填写应用的进程名，如 Code.exe".into());
+                    return Err(tr(
+                        "请填写应用的进程名，如 Code.exe",
+                        "Enter the app’s process name, e.g. Code.exe",
+                    )
+                    .into());
                 }
                 if let Some(app) = settings
                     .apps
@@ -484,14 +526,15 @@ impl Editor {
                     return Err(error.into());
                 }
                 if fields.is_empty() {
-                    return Err("请先添加至少一个步骤".into());
+                    return Err(tr("请先添加至少一个步骤", "Add at least one step").into());
                 }
                 let steps = fields
                     .iter()
                     .enumerate()
                     .map(|(i, row)| {
-                        row.step(cx)
-                            .map_err(|message| format!("第 {} 步{message}", i + 1))
+                        row.step(cx).map_err(|message| {
+                            tr_format!("第 {} 步{message}", "Step {} · {message}", i + 1)
+                        })
                     })
                     .collect::<Result<Vec<_>, _>>()?;
                 if let Some(i) = self.index {
@@ -518,9 +561,9 @@ impl Editor {
         let name = title_input(
             &self.name,
             if matches!(self.draft, Draft::Macro(_)) {
-                "组合动作名称"
+                tr("组合动作名称", "Macro name")
             } else {
-                "应用名称（可选）"
+                tr("应用名称（可选）", "App name (optional)")
             },
         );
         match &self.draft {
@@ -537,9 +580,9 @@ impl Editor {
                     )
                 };
                 let (title, symbol) = if self.index.is_some() {
-                    ("重命名按键方案", Symbol::Pencil)
+                    (tr("重命名按键方案", "Rename profile"), Symbol::Pencil)
                 } else {
-                    ("新建按键方案", Symbol::Plus)
+                    (tr("新建按键方案", "New profile"), Symbol::Plus)
                 };
                 form = form
                     .child(
@@ -563,7 +606,7 @@ impl Editor {
                     .collect();
                 let select = picker(
                     "running-apps",
-                    "从运行中选择",
+                    tr("从运行中选择", "Running apps"),
                     choices,
                     cx,
                     |this, value, w, cx| {
@@ -578,21 +621,21 @@ impl Editor {
                     },
                 );
                 form = form
-                    .child(heading("添加应用").text_size(px(18.)).line_height(px(22.)))
-                    .child(field("应用名称（可选）", name, cx))
-                    .child(caption("进程名", cx))
+                    .child(heading(tr("添加应用", "Add app")).text_size(px(18.)).line_height(px(22.)))
+                    .child(field(tr("应用名称（可选）", "App name (optional)"), name, cx))
+                    .child(caption(tr("进程名", "Process name"), cx))
                     .child(
                         row()
-                            .child(div().flex_1().min_w(px(0.)).child(title_input(exe, "进程名")))
+                            .child(div().flex_1().min_w(px(0.)).child(title_input(exe, tr("进程名", "Process name"))))
                             .child(select)
-                            .child(Button::new("exe-name").small().body_label("从文件选择")
+                            .child(Button::new("exe-name").small().body_label(tr("从文件选择", "Browse"))
                                 .on_click(cx.listener(|this, _, w, cx| this.pick_exe_name(w, cx)))),
                     )
                     .when(!exe.read(cx).value().trim().is_empty() && !self.can_submit(&dashboard.settings, cx), |d| {
-                        d.child(caption("请填写应用的进程名，如 Code.exe", cx).text_color(cx.theme().danger))
+                        d.child(caption(tr("请填写应用的进程名，如 Code.exe", "Enter the app’s process name, e.g. Code.exe"), cx).text_color(cx.theme().danger))
                     })
                     .child(caption(
-                        "仅按文件名匹配，不保存路径。要允许启动程序，请在添加后选择启动文件。重复添加会保留绑定并重新启用。",
+                        tr("仅按文件名匹配，不保存路径。要允许启动程序，请在添加后选择启动文件。重复添加会保留绑定并重新启用。", "Only the file name is saved for matching. To launch the app, choose its executable after adding it. Adding an existing app enables it again and keeps its links."),
                         cx,
                     ));
             }
@@ -604,12 +647,12 @@ impl Editor {
                     .child(row().child(div().flex_1().min_w(px(0.)).child(name)).when(
                         name_error.is_none()
                             && self.index.is_some_and(|i| {
-                                dashboard.settings.macros[i].name
+                                dashboard.settings.macro_name(&dashboard.settings.macros[i])
                                     != self.name.read(cx).value().trim()
                             }),
                         |d| {
                             d.child(
-                                action_button("save-name", "保存名称")
+                                action_button("save-name", tr("保存名称", "Save name"))
                                     .disabled(!self.can_submit(&dashboard.settings, cx))
                                     .on_click(
                                         cx.listener(|this, _, w, cx| this.apply_editor(w, cx)),
@@ -622,12 +665,16 @@ impl Editor {
                     })
                     .child(
                         row()
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("标签"))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr("标签", "Tags")),
+                            )
                             .child(dashboard.tag_popover(Some(&self.tags), cx)),
                     )
                     .when_some(self.error.clone(), |d, error| {
                         d.child(
-                            caption(format!("暂未保存 · {error}"), cx)
+                            caption(tr_format!("暂未保存 · {error}", "Unsaved · {error}"), cx)
                                 .text_color(cx.theme().danger),
                         )
                     })
@@ -643,7 +690,14 @@ impl Editor {
                             .track_scroll(&self.scroll)
                             .when(steps.is_empty(), |d| {
                                 d.child(
-                                    caption("还没有步骤，点击下方“添加步骤”开始配置。", cx).py_3(),
+                                    caption(
+                                        tr(
+                                            "还没有步骤，点击下方“添加步骤”开始配置。",
+                                            "Click Add step to start building this macro.",
+                                        ),
+                                        cx,
+                                    )
+                                    .py_3(),
                                 )
                             })
                             .children(steps.iter().enumerate().map(|(i, row)| {
@@ -655,7 +709,7 @@ impl Editor {
                                         .icon(Icon::new(Symbol::Plus))
                                         .small()
                                         .h(px(22.))
-                                        .body_label("添加步骤")
+                                        .body_label(tr("添加步骤", "Add step"))
                                         .disabled(steps.len() >= MAX_MACRO_STEPS)
                                         .on_click(cx.listener(|this, _, w, cx| {
                                             this.change_steps(cx, |steps, cx| {
@@ -678,19 +732,21 @@ impl Editor {
             row()
                 .justify_end()
                 .child(
-                    action_button("discard", "取消").on_click(cx.listener(|this, _, _, cx| {
-                        this.tools = Default::default();
-                        this.library.editor = None;
-                        cx.notify();
-                    })),
+                    action_button("discard", tr("取消", "Cancel")).on_click(cx.listener(
+                        |this, _, _, cx| {
+                            this.tools = Default::default();
+                            this.library.editor = None;
+                            cx.notify();
+                        },
+                    )),
                 )
                 .child(
                     action_button(
                         "commit",
                         if matches!(self.draft, Draft::Profile) && self.index.is_none() {
-                            "创建"
+                            tr("创建", "Create")
                         } else {
-                            "保存"
+                            tr("保存", "Save")
                         },
                     )
                     .disabled(!self.can_submit(&dashboard.settings, cx))
@@ -702,7 +758,11 @@ impl Editor {
 }
 
 fn fresh_macro_name(macros: &[Macro]) -> String {
-    unique_name("新组合动作", "", macros.iter().map(|m| m.name.as_str()))
+    unique_name(
+        tr("新组合动作", "New macro"),
+        "",
+        macros.iter().map(|m| m.name.as_str()),
+    )
 }
 
 fn step_menu(settings: &Settings, selected: &Action) -> Vec<(String, Action)> {
@@ -743,7 +803,7 @@ impl StepInput {
         match action {
             Action::Shortcut(_) if !mapping::custom_shortcut(&action) => Self::Other(action),
             Action::Shortcut(keys) => {
-                let keys = input(&keys, shortcut::EMPTY, w, cx);
+                let keys = input(&keys, shortcut::empty(), w, cx);
                 // The shortcut recorder writes with set_value, which suppresses InputEvent.
                 let mut previous = keys.read(cx).value();
                 cx.observe(&keys, move |this, field, cx| {
@@ -792,7 +852,7 @@ impl StepFields {
                 .step(100.)
                 .default_value(delay.min(3000) as f32)
         });
-        let delay = input(&delay.to_string(), "毫秒", w, cx);
+        let delay = input(&delay.to_string(), tr("毫秒", "ms"), w, cx);
         let target = delay.downgrade();
         cx.subscribe_in(&slider, w, move |this, _, event: &SliderEvent, w, cx| {
             if let SliderEvent::Release(SliderValue::Single(ms)) = event
@@ -832,19 +892,25 @@ impl StepFields {
             StepInput::Shortcut(field) => {
                 let value = field.read(cx).value();
                 if !valid_shortcut(value.trim()) {
-                    return Err("的快捷键无效，请使用 Ctrl+C 等格式");
+                    return Err(tr(
+                        "的快捷键无效，请使用 Ctrl+C 等格式",
+                        "Enter a valid shortcut, e.g. Ctrl+C",
+                    ));
                 }
                 Action::Shortcut(value.trim().to_owned())
             }
             StepInput::Text(field) => {
                 let value = field.read(cx).value();
                 if value.is_empty() {
-                    return Err("的文字不能为空");
+                    return Err(tr("的文字不能为空", "Enter some text"));
                 }
                 Action::Text(value.to_string())
             }
             StepInput::Other(action) if mapping::needs_reference(action) => {
-                return Err("请选择要执行的组合动作、常用语或应用");
+                return Err(tr(
+                    "请选择要执行的组合动作、常用语或应用",
+                    "Choose a macro, phrase or app",
+                ));
             }
             StepInput::Other(action) => action.clone(),
         };
@@ -856,7 +922,10 @@ impl StepFields {
             .parse::<u64>()
             .ok()
             .filter(|n| *n <= 60_000)
-            .ok_or("的等待时间应为 0 到 60000 毫秒")?;
+            .ok_or(tr(
+                "的等待时间应为 0 到 60000 毫秒",
+                "Enter a delay from 0 to 60,000 ms",
+            ))?;
         Ok(Step { action, delay_ms })
     }
 
@@ -871,34 +940,37 @@ impl StepFields {
                 .tooltip(label)
         };
         row()
-            .child(
-                div()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(format!("步骤 {}", i + 1)),
-            )
+            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr_format!(
+                "步骤 {}",
+                "Step {}",
+                i + 1
+            )))
             .child(div().flex_1())
             .child(
-                button("step-up", Symbol::ArrowUp, "上移")
+                button("step-up", Symbol::ArrowUp, tr("上移", "Move up"))
                     .disabled(i == 0)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_steps(cx, |steps, _| steps.swap(i, i - 1))
                     })),
             )
             .child(
-                button("step-down", Symbol::ArrowDown, "下移")
+                button("step-down", Symbol::ArrowDown, tr("下移", "Move down"))
                     .disabled(i + 1 == count)
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.change_steps(cx, |steps, _| steps.swap(i, i + 1))
                     })),
             )
             .child(
-                button("step-delete", Symbol::CircleMinus, "移除步骤").on_click(cx.listener(
-                    move |this, _, _, cx| {
-                        this.change_steps(cx, |steps, _| {
-                            steps.remove(i);
-                        })
-                    },
-                )),
+                button(
+                    "step-delete",
+                    Symbol::CircleMinus,
+                    tr("移除步骤", "Remove step"),
+                )
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.change_steps(cx, |steps, _| {
+                        steps.remove(i);
+                    })
+                })),
             )
     }
 
@@ -939,22 +1011,45 @@ impl StepFields {
             )
         };
         let menu = step_menu(&dashboard.settings, &selected);
-        let field = |name: &'static str| row().child(div().w(px(52.)).flex_shrink_0().child(name));
+        let field = |name: &'static str| {
+            row().child(
+                div()
+                    .w(px(if english() { 68. } else { 52. }))
+                    .flex_shrink_0()
+                    .child(name),
+            )
+        };
         let mut group = column()
             .p_3()
             .gap_2()
             .rounded_md()
             .bg(cx.theme().foreground.opacity(0.045))
             .child(Self::step_header(i, count, cx))
-            .child(field("执行动作").child(picker("step", mapping::action_title(&selected), menu)))
+            .child(field(tr("执行动作", "Action")).child(picker(
+                "step",
+                mapping::action_title(&selected),
+                menu,
+            )))
             .when_some(mapping::action_note(&selected), |d, note| {
                 d.child(caption(note, cx).line_height(px(16.)))
             });
         if let Some(kind) = mapping::reference(&selected) {
             let (label, placeholder, empty) = match kind {
-                Target::Macro => ("组合动作", "选择组合动作", Action::Macro(String::new())),
-                Target::Phrase => ("常用语", "选择常用语", Action::Phrase(String::new())),
-                Target::App => ("应用", "选择应用", Action::OpenApp(String::new())),
+                Target::Macro => (
+                    tr("组合动作", "Macro"),
+                    tr("选择组合动作", "Choose a macro"),
+                    Action::Macro(String::new()),
+                ),
+                Target::Phrase => (
+                    tr("常用语", "Phrase"),
+                    tr("选择常用语", "Choose a phrase"),
+                    Action::Phrase(String::new()),
+                ),
+                Target::App => (
+                    tr("应用", "App"),
+                    tr("选择应用", "Choose an app"),
+                    Action::OpenApp(String::new()),
+                ),
             };
             let mut options = choices
                 .iter()
@@ -975,12 +1070,14 @@ impl StepFields {
             let mut outside = false;
             let mut no_matches = false;
             if kind == Target::Macro {
-                group = group.child(field("筛选标签").child(dashboard.tag_picker(
-                    &self.filter,
-                    false,
-                    Some(i),
-                    cx,
-                )));
+                group = group.child(
+                    field(tr("筛选标签", "Filter tags")).child(dashboard.tag_picker(
+                        &self.filter,
+                        false,
+                        Some(i),
+                        cx,
+                    )),
+                );
                 if !self.filter.is_empty() {
                     let eligible = dashboard
                         .settings
@@ -995,7 +1092,13 @@ impl StepFields {
                     outside = !mapping::needs_reference(&selected)
                         && !options.iter().any(|(_, a)| a == &selected);
                     if outside {
-                        options.insert(0, (format!("{chosen}（当前已选）"), selected.clone()));
+                        options.insert(
+                            0,
+                            (
+                                tr_format!("{chosen}（当前已选）", "{chosen} (selected)"),
+                                selected.clone(),
+                            ),
+                        );
                     }
                 }
             }
@@ -1005,11 +1108,11 @@ impl StepFields {
             group = group
                 .child(field(label).child(picker("step-target", chosen, options)))
                 .when(no_matches, |d| {
-                    d.child(caption("这些标签下没有组合动作，请切换标签。", cx))
+                    d.child(caption(tr("这些标签下没有组合动作，请切换标签。", "No macros match. Try different tags."), cx))
                 })
                 .when(outside, |d| {
                     d.child(caption(
-                        "当前已选动作不在这些标签下，现有绑定保持不变。",
+                        tr("当前已选动作不在这些标签下，现有绑定保持不变。", "The selected macro is outside this filter. Its binding stays in place."),
                         cx,
                     ))
                 });
@@ -1018,7 +1121,7 @@ impl StepFields {
             StepInput::Shortcut(keys) => group.child(dashboard.shortcut_binding(keys, i, cx)),
             StepInput::Text(text) => group.child(
                 Textarea::new(text)
-                    .aria_label("输入文字")
+                    .aria_label(tr("输入文字", "Text"))
                     .text_size(px(BODY_SIZE))
                     .h(px(84.)),
             ),
@@ -1032,17 +1135,20 @@ impl StepFields {
             .parse::<u64>()
             .unwrap_or_default();
         let seconds = if ms.is_multiple_of(100) {
-            format!("{:.1} 秒", ms as f64 / 1000.)
+            tr_format!("{:.1} 秒", "{:.1} s", ms as f64 / 1000.)
         } else {
-            format!("{} 秒", ms as f64 / 1000.)
+            tr_format!("{} 秒", "{} s", ms as f64 / 1000.)
         };
         group.child(
             row()
-                .child(caption("执行后等待", cx))
+                .child(caption(tr("执行后等待", "Delay"), cx))
                 .child(
-                    div()
-                        .flex_1()
-                        .child(Slider::new(&self.slider).accessibility_label("执行后等待（毫秒）")),
+                    div().flex_1().child(
+                        Slider::new(&self.slider).accessibility_label(tr(
+                            "执行后等待（毫秒）",
+                            "Delay after action (ms)",
+                        )),
+                    ),
                 )
                 .when(self.precise, |r| {
                     r.child(
@@ -1050,10 +1156,10 @@ impl StepFields {
                             Input::new(&self.delay)
                                 .small()
                                 .text_size(px(BODY_SIZE))
-                                .aria_label("等待毫秒数"),
+                                .aria_label(tr("等待毫秒数", "Delay in milliseconds")),
                         ),
                     )
-                    .child(caption("毫秒", cx))
+                    .child(caption(tr("毫秒", "ms"), cx))
                 })
                 .child(
                     Button::new(("precise-delay", i))
@@ -1063,12 +1169,15 @@ impl StepFields {
                         .px_0()
                         .map(|button| {
                             if self.precise {
-                                button.body_label("完成")
+                                button.body_label(tr("完成", "Done"))
                             } else {
                                 button.sized_label(seconds, CAPTION_SIZE)
                             }
                         })
-                        .tooltip("精确设置等待毫秒数（0–60,000）")
+                        .tooltip(tr(
+                            "精确设置等待毫秒数（0–60,000）",
+                            "Set the exact delay in milliseconds (0–60,000)",
+                        ))
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.change_steps(cx, |steps, _| steps[i].precise = !steps[i].precise)
                         })),

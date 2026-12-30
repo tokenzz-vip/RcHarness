@@ -4,6 +4,8 @@ struct MacroTag: Codable, Identifiable, Equatable {
     let id: String
     let name: String
 
+    var displayName: String { id == Self.general.id ? tr(name, "General") : name }
+
     static let general = Self(id: "general", name: "通用")
     /// Built-in labels are independent of configured or active Harnesses.
     static let all = [general] + HarnessConfiguration.defaults.map { Self(id: $0.id, name: $0.name) }
@@ -38,10 +40,10 @@ enum MacroTagError: LocalizedError {
 
     var errorDescription: String? {
         switch self {
-        case .emptyName: "请输入标签名称。"
-        case .duplicateName: "已存在同名标签，请使用其他名称。"
-        case .builtIn: "内置标签为只读。"
-        case .missing: "此标签已删除。"
+        case .emptyName: tr("请输入标签名称。", "Enter a tag name.")
+        case .duplicateName: tr("已存在同名标签，请使用其他名称。", "That tag name is already in use.")
+        case .builtIn: tr("内置标签为只读。", "Built-in tags are read-only.")
+        case .missing: tr("此标签已删除。", "This tag has been deleted.")
         }
     }
 }

@@ -14,8 +14,12 @@ mod globals;
 mod symbols;
 pub(super) use symbols::Symbol;
 
-pub(super) const G10_PAIRING: &str =
-    "仅支持蓝牙直连。同时长按 OK 和返回键，待指示灯闪烁后，在 Windows 蓝牙设置中连接 G10_REMOTE。";
+pub(super) fn g10_pairing() -> &'static str {
+    tr(
+        "仅支持蓝牙直连。同时长按 OK 和返回键，待指示灯闪烁后，在 Windows 蓝牙设置中连接 G10_REMOTE。",
+        "Bluetooth only. Hold OK and Back until the light flashes, then connect to G10_REMOTE in Windows Bluetooth settings.",
+    )
+}
 
 const REMOTE_PANEL_WIDTH: f32 = 224.;
 const SCROLLBAR_WIDTH: f32 = 15.;
@@ -126,7 +130,7 @@ impl Dashboard {
     }
 
     pub(super) fn bluetooth(&self) -> Button {
-        self.form_button("bluetooth", "打开蓝牙设置")
+        self.form_button("bluetooth", tr("打开蓝牙设置", "Bluetooth settings"))
             .on_click(|_, _, cx| cx.open_url("ms-settings:bluetooth"))
     }
 
@@ -164,8 +168,13 @@ impl Dashboard {
         if let Some(g) = &mut self.guide {
             g.awaiting_receiver = waiting;
         } else if waiting {
-            self.notices
-                .fault(NoticeSource::Receiver, "请先选择可用的接收设备。");
+            self.notices.fault(
+                NoticeSource::Receiver,
+                tr(
+                    "请先选择可用的接收设备。",
+                    "Choose an available receiver first.",
+                ),
+            );
             cx.notify();
             return;
         }
@@ -190,7 +199,7 @@ impl Dashboard {
             .guide
             .as_ref()
             .is_some_and(|g| g.step <= GuideStep::Audio);
-        form_checkbox("microphone", "使用遥控器麦克风")
+        form_checkbox("microphone", tr("使用遥控器麦克风", "Use remote mic"))
             .checked(live.needs_audio)
             .disabled(
                 self.tone_pending() || !live.needs_audio && !live.output_ready && !can_prepare,
@@ -204,31 +213,35 @@ impl Dashboard {
         let r = self.settings.current();
         let toggle_allowed = self.settings.remote().supports_mic_toggle();
         let mode = if r.voice_toggle {
-            "点按开始 / 结束"
+            tr("点按开始 / 结束", "Tap to toggle")
         } else {
-            "按住说话"
+            tr("按住说话", "Hold to talk")
         };
         let hint = if r.remote_mic {
             self.selected_output()
                 .and_then(|d| d.capture.as_ref())
                 .map_or_else(
-                    || "在语音工具中选择与接收设备对应的回环录音端。".to_owned(),
-                    |input| format!("在语音工具中选择「{input}」作为麦克风。"),
+                    || tr("在语音工具中选择与接收设备对应的回环录音端。", "In your dictation app, choose the recording device paired with the receiver.").to_owned(),
+                    |input| tr_format!("在语音工具中选择「{input}」作为麦克风。", "Select “{input}” as the microphone in your dictation app."),
                 )
         } else if !self.readiness().output_ready {
-            "使用其他麦克风。若要使用遥控器麦克风，请返回「系统权限」开启，再选择接收设备。"
+            tr("使用其他麦克风。若要使用遥控器麦克风，请返回「系统权限」开启，再选择接收设备。", "Using a separate mic. To use the remote mic, enable it under Permissions and choose a receiver.")
                 .to_owned()
         } else {
-            "关闭后使用其他麦克风，需在语音工具内做调整。".to_owned()
+            tr(
+                "关闭后使用其他麦克风，需在语音工具内做调整。",
+                "When this is off, select a different microphone in your dictation app.",
+            )
+            .to_owned()
         };
-        card(Symbol::Keyboard, "语音触发方式", cx)
+        card(Symbol::Keyboard, tr("语音触发方式", "Voice input"), cx)
             .child(self.remote_microphone(cx))
             .child(form_caption(hint, cx))
             .when(
                 toggle_allowed && self.settings.remote().supports_voice_hold(),
                 |d| {
                     d.child(
-                        row().gap(px(12.)).child("触发方式").child(
+                        row().gap(px(12.)).child(tr("触发方式", "Trigger")).child(
                             row()
                                 .flex_1()
                                 .gap_0()
@@ -236,10 +249,14 @@ impl Dashboard {
                                 .p(px(2.))
                                 .bg(cx.theme().muted)
                                 .children(
-                                    [(false, "按住说话"), (true, "点按开始 / 结束")]
-                                        .into_iter()
-                                        .enumerate()
-                                        .map(|(index, (toggle, title))| {
+                                    [
+                                        (false, tr("按住说话", "Hold to talk")),
+                                        (true, tr("点按开始 / 结束", "Tap to toggle")),
+                                    ]
+                                    .into_iter()
+                                    .enumerate()
+                                    .map(
+                                        |(index, (toggle, title))| {
                                             self.form_button(("trigger", index), title)
                                                 .h(px(18.))
                                                 .flex_1()
@@ -260,19 +277,29 @@ impl Dashboard {
                                                         this.restart(cx);
                                                     }
                                                 }))
-                                        }),
+                                        },
+                                    ),
                                 ),
                         ),
                     )
                 },
             )
             .child(self.voice_picker(r.voice_toggle, None, cx))
-            .child(format!("在语音工具中，把“{mode}”快捷键设为上方按键。"))
+            .child(tr_format!(
+                "在语音工具中，把“{mode}”快捷键设为上方按键。",
+                "Assign the shortcut above to “{mode}” in your dictation app."
+            ))
             .child(form_caption(
                 if r.voice_toggle {
-                    "点按语音键开始说话，再按一次结束。"
+                    tr(
+                        "点按语音键开始说话，再按一次结束。",
+                        "Press Voice to start speaking. Press it again to stop.",
+                    )
                 } else {
-                    "按住语音键说话，松开结束。"
+                    tr(
+                        "按住语音键说话，松开结束。",
+                        "Hold Voice to speak and release to stop.",
+                    )
                 },
                 cx,
             ))
@@ -283,12 +310,19 @@ impl Dashboard {
         let owner = cx.weak_entity();
         let r = self.settings.current();
         let (name, start, min, max) = if gain {
-            ("增益", r.gain_db as f32, 0., 24.)
+            (tr("增益", "Gain"), r.gain_db as f32, 0., 24.)
         } else {
-            ("指针速度", r.mouse_speed as f32, 1., 40.)
+            (
+                tr("指针速度", "Pointer speed"),
+                r.mouse_speed as f32,
+                1.,
+                40.,
+            )
         };
-        let slider =
-            window.use_keyed_state(SharedString::from(format!("{id}-{name}")), cx, |_, cx| {
+        let slider = window.use_keyed_state(
+            SharedString::from(format!("{id}-{}", if gain { "gain" } else { "speed" })),
+            cx,
+            |_, cx| {
                 cx.subscribe_self(move |_, event: &SliderEvent, cx| {
                     if let SliderEvent::Change(_) = event {
                         let _ = owner.update(cx, |_, cx| cx.notify());
@@ -316,7 +350,8 @@ impl Dashboard {
                     .max(max)
                     .step(1.)
                     .default_value(start)
-            });
+            },
+        );
         let value = slider.read(cx).value();
         row()
             .gap(px(12.))
@@ -328,7 +363,7 @@ impl Dashboard {
                     .when(gain, |d| d.max_w(px(400.)))
                     .px(px(5.))
                     .child(Slider::new(&slider).accessibility_label(if gain {
-                        "语音增益"
+                        tr("语音增益", "Mic gain")
                     } else {
                         name
                     })),
@@ -348,20 +383,20 @@ impl Dashboard {
     }
 
     fn audio(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
-        card(Symbol::Wave, "遥控器语音", cx)
+        card(Symbol::Wave, tr("遥控器语音", "Remote audio"), cx)
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("遥控器麦克风 → 接收设备 → 目标语音应用"),
+                    .child(tr("遥控器麦克风 → 接收设备 → 目标语音应用", "Remote mic → Receiver → Dictation app")),
             )
             .child(self.receiver(cx))
             .child(self.remote_microphone(cx))
             .child(self.slider(true, window, cx))
             .child(form_caption(
                 if self.settings.remote().is_g10() {
-                    "0 dB 不额外放大。音频仍会轻度降噪与限幅。增益会放大环境噪声，可从 6–12 dB 开始。"
+                    tr("0 dB 不额外放大。音频仍会轻度降噪与限幅。增益会放大环境噪声，可从 6–12 dB 开始。", "At 0 dB, only light noise reduction and limiting apply. Gain also boosts background noise. Try 6–12 dB.")
                 } else {
-                    "0 dB 不额外放大。增益会放大环境噪声，可从 6–12 dB 开始。"
+                    tr("0 dB 不额外放大。增益会放大环境噪声，可从 6–12 dB 开始。", "At 0 dB, the signal stays at its original level. Gain also boosts background noise. Try 6–12 dB.")
                 },
                 cx,
             ))
@@ -371,19 +406,19 @@ impl Dashboard {
     fn mouse(&self, window: &mut Window, cx: &mut Context<Self>) -> Div {
         let r = self.settings.current();
         let action = if self.runtime.engine.mouse_mode() {
-            "退出鼠标模式"
+            tr("退出鼠标模式", "Exit mouse mode")
         } else {
-            "进入鼠标模式"
+            tr("进入鼠标模式", "Enter mouse mode")
         };
         let mut clicks = row().gap_4();
         for (i, (title, key, other)) in [
-            ("鼠标左键", &r.mouse_left, &r.mouse_right),
-            ("鼠标右键", &r.mouse_right, &r.mouse_left),
+            (tr("鼠标左键", "Left click"), &r.mouse_left, &r.mouse_right),
+            (tr("鼠标右键", "Right click"), &r.mouse_right, &r.mouse_left),
         ]
         .into_iter()
         .enumerate()
         {
-            let mut choices = vec![("未设置".to_owned(), String::new())];
+            let mut choices = vec![(tr("未设置", "None").to_owned(), String::new())];
             choices.extend(
                 self.settings
                     .remote()
@@ -408,7 +443,7 @@ impl Dashboard {
                     .child(shared_picker(
                         Button::new(("click", i)).flex_1().h(px(21.)),
                         if key.is_empty() {
-                            "未设置"
+                            tr("未设置", "None")
                         } else {
                             self.settings.remote().input_label(key)
                         }
@@ -442,13 +477,13 @@ impl Dashboard {
                     )),
             );
         }
-        card(Symbol::Mouse, "鼠标模式设置", cx)
+        card(Symbol::Mouse, tr("鼠标模式设置", "Mouse mode"), cx)
             .child(clicks)
             .child(div().text_color(cx.theme().muted_foreground).child(
                 if self.settings.remote().is_g10() {
-                    "按住方向键移动指针。开启遥控器自带的飞鼠时，OK 键由系统处理。关闭飞鼠后可恢复 OK 键映射。"
+                    tr("按住方向键移动指针。开启遥控器自带的飞鼠时，OK 键由系统处理。关闭飞鼠后可恢复 OK 键映射。", "Hold a direction to move the pointer. Windows handles OK while the air mouse is on. Turn it off to restore your OK mapping.")
                 } else {
-                    "按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。"
+                    tr("按住方向键移动指针。左右键可选未设为全局按键的实体键，方向键和语音键除外。", "Hold a direction to move the pointer. Assign clicks to any button except global buttons, directions and Voice.")
                 },
             ))
             .child(self.slider(false, window, cx))
@@ -458,7 +493,7 @@ impl Dashboard {
                         .small()
                         .h(px(20.))
                         .body_label(action)
-                        .tooltip("启用遥控器映射后可进入鼠标模式")
+                        .tooltip(tr("启用遥控器映射后可进入鼠标模式", "Enable mapping to use mouse mode"))
                         .disabled(!self.settings.mapping_enabled)
                         .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx))),
                 ),
@@ -472,7 +507,11 @@ impl Dashboard {
             .then_some(self.runtime.battery)
             .flatten();
         let mic_off = self.settings.remote().is_g10() && !self.settings.current().remote_mic;
-        let info = |name: &'static str, value: &'static str, connected: bool, hint: &str| {
+        let info = |id: &'static str,
+                    name: &'static str,
+                    value: &'static str,
+                    connected: bool,
+                    hint: &str| {
             column()
                 .flex_1()
                 .gap_1()
@@ -484,7 +523,7 @@ impl Dashboard {
                         .child(dashboard::connection_dot(connected))
                         .child(value),
                 )
-                .id(name)
+                .id(id)
                 .tooltip({
                     let text = hint.to_owned();
                     move |w, cx| {
@@ -497,10 +536,10 @@ impl Dashboard {
                 row()
                     .min_h(px(21.))
                     .gap(px(12.))
-                    .child(heading(Symbol::Radio, "连接信息", cx))
+                    .child(heading(Symbol::Radio, tr("连接信息", "Connection"), cx))
                     .child(div().flex_1())
                     .child(
-                        self.form_button("retry", "立即重新连接")
+                        self.form_button("retry", tr("立即重新连接", "Reconnect"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.restart(cx);
                             })),
@@ -512,39 +551,39 @@ impl Dashboard {
                     .gap(px(16.))
                     .items_start()
                     .child(info(
-                        "按键连接",
+                        "button-connection", tr("按键连接", "Buttons"),
                         if self.runtime.connected {
-                            "已连接"
+                            tr("已连接", "Connected")
                         } else {
-                            "等待连接"
+                            tr("等待连接", "Waiting")
                         },
                         self.runtime.connected,
-                        &self.runtime.input_status,
+                        localize_status(&self.runtime.input_status),
                     ))
                     .child(if mic_off {
                         info(
-                            "遥控器麦克风",
-                            "已关闭",
+                            "remote-mic-state", tr("遥控器麦克风", "Remote mic"),
+                            tr("已关闭", "Off"),
                             false,
-                            "当前使用听写工具选择的麦克风。",
+                            tr("当前使用听写工具选择的麦克风。", "Using the mic selected in your dictation app."),
                         )
                     } else {
                         info(
-                            "语音连接",
+                            "voice-connection", tr("语音连接", "Voice"),
                             if self.runtime.voice_ready {
-                                "已连接"
+                                tr("已连接", "Connected")
                             } else {
-                                "等待连接"
+                                tr("等待连接", "Waiting")
                             },
                             self.runtime.voice_ready,
-                            &self.runtime.voice_status,
+                            localize_status(&self.runtime.voice_status),
                         )
                     })
                     .child(
                         column()
                             .w(px(62.))
                             .gap_1()
-                            .child(form_caption("电量", cx))
+                            .child(form_caption(tr("电量", "Battery"), cx))
                             .child(
                                 row()
                                     .gap(px(8.))
@@ -552,18 +591,18 @@ impl Dashboard {
                                     .text_color(cx.theme().muted_foreground)
                                     .child(dashboard::battery_icon(battery))
                                     .child(
-                                        battery.map_or_else(|| "未知".into(), |v| format!("{v}%")),
+                                        battery.map_or_else(|| tr("未知", "N/A").into(), |v| format!("{v}%")),
                                     ),
                             ),
                     ),
             )
             .when(
                 self.settings.remote().is_g10() && !self.runtime.connected,
-                |d| d.child(G10_PAIRING),
+                |d| d.child(g10_pairing()),
             )
             .when(mic_off, |d| {
                 d.child(form_caption(
-                    "当前使用听写工具选择的麦克风。可在「按键 → 语音键」中开启遥控器麦克风。",
+                    tr("当前使用听写工具选择的麦克风。可在「按键 → 语音键」中开启遥控器麦克风。", "Using the mic selected in your dictation app. To use the remote mic, open Button Mapping → Voice."),
                     cx,
                 ))
             })
@@ -586,9 +625,9 @@ impl Dashboard {
                             .line_height(px(17.))
                             .text_center()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(remote.short_name.clone()),
+                            .child(remote.display_name().to_owned()),
                     )
-                    .when(remote.short_name != remote.model, |d| {
+                    .when(remote.display_name() != remote.model, |d| {
                         d.child(
                             caption(remote.model.clone(), cx)
                                 .text_size(px(11.))

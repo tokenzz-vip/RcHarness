@@ -17,51 +17,93 @@ pub(crate) struct AudioState {
 fn permission_status(permission: Option<MicPermission>) -> (&'static str, &'static str) {
     match permission {
         Some(MicPermission::Allowed) => (
-            "已允许",
-            "微信输入法引擎已有权限。请在输入法中核对录音设备。",
+            tr("已允许", "Allowed"),
+            tr(
+                "微信输入法引擎已有权限。请在输入法中核对录音设备。",
+                "WeType has mic access. Check which recording device it uses.",
+            ),
         ),
         Some(MicPermission::DeniedByUser) => (
-            "已拒绝",
-            "请在 Windows 麦克风设置中允许微信输入法引擎访问麦克风，再返回刷新。",
+            tr("已拒绝", "Denied"),
+            tr(
+                "请在 Windows 麦克风设置中允许微信输入法引擎访问麦克风，再返回刷新。",
+                "Allow WeType to use the mic in Windows microphone settings, then refresh.",
+            ),
         ),
         Some(MicPermission::DeniedBySystem) => (
-            "系统限制",
-            "系统限制了微信输入法使用麦克风，请检查系统开关和组织策略。",
+            tr("系统限制", "Restricted"),
+            tr(
+                "系统限制了微信输入法使用麦克风，请检查系统开关和组织策略。",
+                "Windows restricts mic access for WeType. Check system settings and organization policies.",
+            ),
         ),
-        Some(MicPermission::Prompt) => ("待授权", "请在微信输入法发起语音输入时确认麦克风授权。"),
+        Some(MicPermission::Prompt) => (
+            tr("待授权", "Pending"),
+            tr(
+                "请在微信输入法发起语音输入时确认麦克风授权。",
+                "Allow microphone access when you start voice input in WeType.",
+            ),
+        ),
         Some(MicPermission::NotRunning) => (
-            "未运行",
-            "未检测到微信输入法引擎。使用微信输入法时，请启动后刷新。",
+            tr("未运行", "Not running"),
+            tr(
+                "未检测到微信输入法引擎。使用微信输入法时，请启动后刷新。",
+                "WeType is not running. If you use it, start it and refresh.",
+            ),
         ),
         Some(MicPermission::Unknown) => (
-            "无法确认",
-            "无法读取微信输入法的麦克风权限，请在系统设置中检查。",
+            tr("无法确认", "Unknown"),
+            tr(
+                "无法读取微信输入法的麦克风权限，请在系统设置中检查。",
+                "Unable to read WeType mic permissions. Check Windows settings.",
+            ),
         ),
-        None => ("检测中", "正在检查微信输入法的麦克风权限…"),
+        None => (
+            tr("检测中", "Checking"),
+            tr(
+                "正在检查微信输入法的麦克风权限…",
+                "Checking WeType microphone access…",
+            ),
+        ),
     }
 }
 
 fn cable_status(status: CableStatus) -> (&'static str, &'static str) {
     match status {
         CableStatus::Ready => (
-            "已配对",
-            "输入法使用系统默认麦克风时，请确认默认输入与录音端一致。",
+            tr("已配对", "Paired"),
+            tr(
+                "输入法使用系统默认麦克风时，请确认默认输入与录音端一致。",
+                "If your dictation app uses the default mic, set the paired recording device as the default input.",
+            ),
         ),
         CableStatus::Missing => (
-            "未检测到",
-            "可从 VB-Audio 官网安装 VB-CABLE，安装后刷新设备。也可以使用已有的回环设备。",
+            tr("未检测到", "Not found"),
+            tr(
+                "可从 VB-Audio 官网安装 VB-CABLE，安装后刷新设备。也可以使用已有的回环设备。",
+                "Install VB-CABLE from VB-Audio and refresh devices, or choose an existing loopback device.",
+            ),
         ),
         CableStatus::Disabled => (
-            "设备已禁用",
-            "请在系统声音设置中启用 CABLE Input 和 CABLE Output。",
+            tr("设备已禁用", "Disabled"),
+            tr(
+                "请在系统声音设置中启用 CABLE Input 和 CABLE Output。",
+                "Enable CABLE Input and CABLE Output in Windows sound settings.",
+            ),
         ),
         CableStatus::Incomplete => (
-            "配对不完整",
-            "未找到同一条虚拟线的两个可用端口，请检查播放和录音设备。",
+            tr("配对不完整", "Incomplete pair"),
+            tr(
+                "未找到同一条虚拟线的两个可用端口，请检查播放和录音设备。",
+                "Both ends of the virtual cable must be available. Check playback and recording devices.",
+            ),
         ),
         CableStatus::Ambiguous => (
-            "无法自动推荐",
-            "检测到多个端口。请核对设备名称，只有配对明确的虚拟线可以回读。",
+            tr("无法自动推荐", "Multiple devices"),
+            tr(
+                "检测到多个端口。请核对设备名称，只有配对明确的虚拟线可以回读。",
+                "Check the device names. Only a uniquely paired virtual cable supports a loopback test.",
+            ),
         ),
     }
 }
@@ -112,8 +154,13 @@ impl Dashboard {
                         .is_some_and(|g| g.step > GuideStep::Audio)
                 {
                     this.guide_audio_lost();
-                    this.notices
-                        .fault(NoticeSource::Receiver, "接收设备已不可用，请重新选择。");
+                    this.notices.fault(
+                        NoticeSource::Receiver,
+                        tr(
+                            "接收设备已不可用，请重新选择。",
+                            "This receiver is unavailable. Choose another device.",
+                        ),
+                    );
                 } else if this.selected_output().is_some() {
                     this.notices.resolve(NoticeSource::Receiver);
                 }
@@ -169,9 +216,9 @@ impl Dashboard {
         self.form_button(
             "refresh-audio",
             if self.guide.is_some() {
-                "刷新设备"
+                tr("刷新设备", "Refresh")
             } else {
-                "刷新音频设备"
+                tr("刷新音频设备", "Refresh devices")
             },
         )
         .loading(self.audio_state.refreshing)
@@ -190,9 +237,9 @@ impl Dashboard {
             .form_button(
                 "tone",
                 if read_back {
-                    "测试虚拟麦克风"
+                    tr("测试虚拟麦克风", "Test virtual mic")
                 } else {
-                    "发送 1 秒测试音"
+                    tr("发送 1 秒测试音", "Play 1s test tone")
                 },
             )
             .loading(pending)
@@ -209,23 +256,42 @@ impl Dashboard {
             .as_ref()
             .filter(|(d, _)| Some(d) == selected);
         let message = match result {
-            Some((_, Err(e))) => form_caption(e.clone(), cx).text_color(error_color(cx)),
+            Some((_, Err(e))) => {
+                form_caption(localize_status(e).to_owned(), cx).text_color(error_color(cx))
+            }
             Some((_, Ok(()))) if read_back => form_caption(
                 if self.settings.current().remote_mic {
-                    "已从虚拟麦克风读回测试音。实际听写还需要输入法获得麦克风权限。"
+                    tr(
+                        "已从虚拟麦克风读回测试音。实际听写还需要输入法获得麦克风权限。",
+                        "The virtual mic received the tone. Your dictation app still needs microphone access.",
+                    )
                 } else {
-                    "虚拟线可正常传音。勾选「使用遥控器麦克风」即可用遥控器收音。"
+                    tr(
+                        "虚拟线可正常传音。勾选「使用遥控器麦克风」即可用遥控器收音。",
+                        "Audio reached the virtual mic. Select “Use remote mic” to record from the remote.",
+                    )
                 },
                 cx,
             ),
-            Some((_, Ok(()))) => {
-                form_caption("测试音已播放，请在目标应用中检查麦克风输入电平。", cx)
-            }
-            None if read_back => {
-                form_caption("发送短测试音，仅从配对的虚拟录音端回读，不保存音频。", cx)
-            }
+            Some((_, Ok(()))) => form_caption(
+                tr(
+                    "测试音已播放，请在目标应用中检查麦克风输入电平。",
+                    "Test tone played. Check the input level in your dictation app.",
+                ),
+                cx,
+            ),
+            None if read_back => form_caption(
+                tr(
+                    "发送短测试音，仅从配对的虚拟录音端回读，不保存音频。",
+                    "A short tone is captured only from the paired virtual mic. No audio is saved.",
+                ),
+                cx,
+            ),
             None => form_caption(
-                "发送测试音时，在目标语音应用的麦克风设置中查看输入电平。选择扬声器会外放声音。",
+                tr(
+                    "发送测试音时，在目标语音应用的麦克风设置中查看输入电平。选择扬声器会外放声音。",
+                    "Watch the mic input level in your dictation app during the test. Choosing speakers plays the tone aloud.",
+                ),
                 cx,
             ),
         };
@@ -234,18 +300,19 @@ impl Dashboard {
             .as_ref()
             .is_some_and(|g| g.step == GuideStep::Audio);
         let controls = row()
+            .flex_wrap()
             .when(self.guide.is_none() || setup_audio, |d| {
                 d.child(self.refresh_audio_button(cx))
             })
             .when(setup_audio, |d| {
-                d.child(self.sound_settings("系统声音设置"))
+                d.child(self.sound_settings(tr("系统声音设置", "Sound settings")))
             })
             .child(test)
             .when_some(result, |d, (_, result)| {
                 let label = match (result.is_ok(), read_back) {
-                    (true, true) => "回读通过",
-                    (true, false) => "已播放",
-                    (false, _) => "测试失败",
+                    (true, true) => tr("回读通过", "Test passed"),
+                    (true, false) => tr("已播放", "Played"),
+                    (false, _) => tr("测试失败", "Test failed"),
                 };
                 d.child(badge(label, result.is_ok(), cx))
             })
@@ -281,8 +348,10 @@ impl Dashboard {
         self.notices.resolve(NoticeSource::Receiver);
         self.audio_state.result = None;
         if self.restart(cx) && enabled && !requested {
-            self.notices
-                .warn("接收设备已更换，请重新勾选「使用遥控器麦克风」。");
+            self.notices.warn(tr(
+                "接收设备已更换，请重新勾选「使用遥控器麦克风」。",
+                "Receiver changed. Select “Use remote mic” again.",
+            ));
         }
     }
 
@@ -296,10 +365,10 @@ impl Dashboard {
             None if receiver_key(&self.settings.current().audio_device, self.guide.as_ref())
                 .is_none() =>
             {
-                "选择播放端"
+                tr("选择播放端", "Choose a playback device")
             }
-            None if state.refreshing => "正在检测设备…",
-            None => "所选设备不可用",
+            None if state.refreshing => tr("正在检测设备…", "Finding devices…"),
+            None => tr("所选设备不可用", "Device unavailable"),
         };
         let busy = state.refreshing || self.tone_pending();
         let owner = cx.weak_entity();
@@ -309,9 +378,9 @@ impl Dashboard {
             .iter()
             .map(|d| {
                 let title = if !d.available() {
-                    format!("{} · 未配对", d.name)
+                    tr_format!("{} · 未配对", "{} · Unpaired", d.name)
                 } else if Some(d) == recommended {
-                    format!("{} · 推荐", d.name)
+                    tr_format!("{} · 推荐", "{} · Recommended", d.name)
                 } else {
                     d.name.clone()
                 };
@@ -320,7 +389,7 @@ impl Dashboard {
             .collect();
         let picker = select_button("audio-receiver", label.to_owned(), cx)
             .w_full()
-            .accessibility_label(format!("接收设备，{label}"))
+            .accessibility_label(tr_format!("接收设备，{label}", "Receiver, {label}"))
             .disabled(choices.is_empty() || busy)
             .tooltip(label.to_owned())
             .dropdown_menu(move |mut menu, _, _| {
@@ -345,29 +414,29 @@ impl Dashboard {
                 menu
             });
         let hint = match selected {
-            Some(d) if !d.available() => "配对的录音端不可用，请检查虚拟声卡。".into(),
+            Some(d) if !d.available() => tr("配对的录音端不可用，请检查虚拟声卡。", "The paired recording device is unavailable. Check the virtual audio cable.").into(),
             Some(Endpoint {
                 capture: Some(input),
                 ..
-            }) => format!("在目标语音应用的麦克风设置中，选择「{input}」。"),
-            Some(_) => "在输入法中选择对应的回环录音端。选择扬声器会外放声音。".into(),
+            }) => tr_format!("在目标语音应用的麦克风设置中，选择「{input}」。", "Select “{input}” as the mic in your dictation app."),
+            Some(_) => tr("在输入法中选择对应的回环录音端。选择扬声器会外放声音。", "Choose the matching loopback input in your dictation app. Selecting speakers plays audio aloud.").into(),
             None => match recommended {
-                Some(d) => format!("推荐使用 {}，在输入法中选择对应的录音端。", d.name),
-                None => "请选择回环设备的播放端，避免将语音发送到扬声器。".into(),
+                Some(d) => tr_format!("推荐使用 {}，在输入法中选择对应的录音端。", "We recommend {}. Select the paired recording device in your dictation app.", d.name),
+                None => tr("请选择回环设备的播放端，避免将语音发送到扬声器。", "Choose a loopback playback device to keep your voice off the speakers.").into(),
             },
         };
         column()
             .gap(px(16.))
             .child(
                 row()
-                    .child("接收设备")
+                    .child(tr("接收设备", "Receiver"))
                     .child(div().flex_1().min_w(px(0.)).child(picker))
                     .when_some(recommended, |row, d| {
                         if Some(d) == selected {
-                            row.child(badge("推荐", true, cx))
+                            row.child(badge(tr("推荐", "Recommended"), true, cx))
                         } else {
                             row.child(
-                                self.form_button("recommend", "使用推荐设备")
+                                self.form_button("recommend", tr("使用推荐设备", "Use suggested"))
                                     .disabled(busy)
                                     .tooltip(d.name.clone())
                                     .on_click(cx.listener(|this, _, _, cx| {
@@ -386,30 +455,34 @@ impl Dashboard {
             })
             .when(self.guide.is_some(), |d| {
                 d.child(div().text_color(cx.theme().muted_foreground).child(
-                    "仅当目标应用使用系统默认输入时，才需要在系统声音设置中选择对应的录音端。",
+                    tr("仅当目标应用使用系统默认输入时，才需要在系统声音设置中选择对应的录音端。", "Only change the default input in Sound settings if your app uses the system default microphone."),
                 ))
             })
     }
 
     fn voice_badge(&self, cx: &App) -> AnyElement {
         let (label, good) = if !self.readiness().output_ready {
-            ("等待接收设备", false)
+            (tr("等待接收设备", "Waiting for receiver"), false)
         } else if !self.settings.current().remote_mic {
-            ("遥控器收音已关闭", false)
+            (tr("遥控器收音已关闭", "Remote mic off"), false)
         } else if self.runtime.pcm_received {
-            ("已收到遥控器音频", true)
+            (tr("已收到遥控器音频", "Receiving audio"), true)
         } else if self.runtime.engine.voice_active() {
-            ("等待遥控器音频", false)
+            (tr("等待遥控器音频", "Waiting for audio"), false)
         } else if !self.runtime.voice_ready {
-            ("等待蓝牙语音连接", false)
+            (tr("等待蓝牙语音连接", "Waiting for Bluetooth audio"), false)
         } else {
-            ("等待按下语音键", true)
+            (tr("等待按下语音键", "Waiting for Voice"), true)
         };
-        let detail = format!("收音：{}\n输出：{label}", self.runtime.voice_status);
+        let detail = tr_format!(
+            "收音：{}\n输出：{label}",
+            "Input · {}\nOutput · {label}",
+            localize_status(&self.runtime.voice_status)
+        );
         badge(label, good, cx)
             .id("audio-status")
             .role(gpui_kit::Role::Label)
-            .aria_label(format!("音频状态：{label}"))
+            .aria_label(tr_format!("音频状态：{label}", "Audio · {label}"))
             .tooltip(move |window, cx| {
                 gpui_kit::component::tooltip::Tooltip::new(detail.clone()).build(window, cx)
             })
@@ -421,9 +494,12 @@ impl Dashboard {
         let devices = &state.devices;
         let cable = devices.cable_status;
         let (status, hint) = if let Some(error) = state.scan_error.as_ref() {
-            ("检测失败", error.as_str())
+            (tr("检测失败", "Scan failed"), localize_status(error))
         } else if state.permission.is_none() {
-            ("检测中", "正在检测虚拟声卡…")
+            (
+                tr("检测中", "Checking"),
+                tr("正在检测虚拟声卡…", "Checking virtual audio devices…"),
+            )
         } else {
             cable_status(cable)
         };
@@ -432,16 +508,21 @@ impl Dashboard {
             .selected_output()
             .and_then(|d| devices.matches_default_input(d))
         {
-            Some(true) if cable == CableStatus::Ready => {
-                "系统默认输入已匹配。输入法可使用系统默认麦克风。"
-            }
-            Some(false) if cable == CableStatus::Ready => {
-                "系统默认输入与虚拟线不匹配，请在输入法中指定配对的录音端。"
-            }
+            Some(true) if cable == CableStatus::Ready => tr(
+                "系统默认输入已匹配。输入法可使用系统默认麦克风。",
+                "The default input matches. Your dictation app can use the default microphone.",
+            ),
+            Some(false) if cable == CableStatus::Ready => tr(
+                "系统默认输入与虚拟线不匹配，请在输入法中指定配对的录音端。",
+                "The default input differs. Choose the paired recording device in your dictation app.",
+            ),
             _ => hint,
         };
-        let default = devices.default_input.as_deref().unwrap_or("未检测到");
-        card(Symbol::Microphone, "虚拟麦克风与权限", cx)
+        let default = devices
+            .default_input
+            .as_deref()
+            .unwrap_or(tr("未检测到", "Not found"));
+        card(Symbol::Microphone, tr("虚拟麦克风与权限", "Virtual mic and permissions"), cx)
             .child(
                 row()
                     .child("VB-CABLE")
@@ -457,14 +538,14 @@ impl Dashboard {
                             && state.permission.is_some(),
                         |r| {
                             r.child(
-                                self.form_button("get-cable", "前往官网安装").on_click(
+                                self.form_button("get-cable", tr("前往官网安装", "Get VB-CABLE")).on_click(
                                     |_, _, cx| cx.open_url("https://vb-audio.com/Cable/"),
                                 ),
                             )
                         },
                     )
-                    .when(self.guide.is_none(), |d| d.child(self.sound_settings("系统默认输入")))
-                    .when(self.guide.is_some(), |d| d.child("系统默认输入"))
+                    .when(self.guide.is_none(), |d| d.child(self.sound_settings(tr("系统默认输入", "Default input"))))
+                    .when(self.guide.is_some(), |d| d.child(tr("系统默认输入", "Default input")))
                     .child(
                         div()
                             .flex_1()
@@ -481,7 +562,7 @@ impl Dashboard {
             .child(divider(cx))
             .child(
                 row()
-                    .child("微信输入法麦克风权限")
+                    .child(tr("微信输入法麦克风权限", "WeType mic access"))
                     .child(badge(
                         permission,
                         state.permission == Some(MicPermission::Allowed),
@@ -489,7 +570,7 @@ impl Dashboard {
                     ))
                     .child(div().flex_1())
                     .child(
-                        self.form_button("mic-privacy", "麦克风设置")
+                        self.form_button("mic-privacy", tr("麦克风设置", "Microphone"))
                             .on_click(|_, _, cx| cx.open_url("ms-settings:privacy-microphone")),
                     ),
             )
@@ -501,7 +582,7 @@ impl Dashboard {
                 |panel| {
                     panel
                         .child(
-                            form_checkbox("wechat-tap-sync", "自动同步微信输入法点按状态")
+                            form_checkbox("wechat-tap-sync", tr("自动同步微信输入法点按状态", "Sync tap mode with WeType"))
                                 .checked(self.settings.current().sync_wechat())
                                 .disabled(self.runtime.engine.voice_busy())
                                 .on_change(cx.listener(|this, enabled, _, cx| {
@@ -510,7 +591,7 @@ impl Dashboard {
                                 })),
                         )
                         .child(form_caption(
-                            "微信已在录音时直接送音，手动关掉语音框后自动停止收音。使用其他听写工具时请关闭。",
+                            tr("微信已在录音时直接送音，手动关掉语音框后自动停止收音。使用其他听写工具时请关闭。", "Send audio directly when WeType is recording and stop when you close its voice panel. Turn this off for other dictation apps."),
                             cx,
                         ).line_height(px(17.)))
                 },

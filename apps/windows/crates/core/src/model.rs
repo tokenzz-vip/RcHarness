@@ -1,5 +1,7 @@
 //! User configuration and the read-only hardware catalog. Configurations refer
 //! to hardware and other records by stable IDs, never by display order.
+use crate::language::{english, tr};
+use crate::tr_format;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
@@ -28,7 +30,25 @@ pub struct Remote {
     pub voice_model_numbers: Vec<String>,
 }
 
+pub fn gesture_titles() -> [&'static str; 3] {
+    [tr("单击", "Tap"), tr("双击", "Double"), tr("长按", "Hold")]
+}
+
 impl Remote {
+    /// Only localize the display label. Hardware matching uses the catalog.
+    pub fn display_name(&self) -> &str {
+        if english() {
+            match self.id.as_str() {
+                "xiaomi-rc001" => "Xiaomi Remote 2",
+                "xiaomi-rc003-ms" => "Xiaomi Remote 2 Pro",
+                "google-g9n9n" => "Chromecast Remote",
+                _ => &self.short_name,
+            }
+        } else {
+            &self.short_name
+        }
+    }
+
     pub fn is_g10(&self) -> bool {
         self.id == G10_ID
     }
@@ -59,7 +79,7 @@ impl Remote {
 
     pub fn input_label<'a>(&self, key: &'a str) -> &'a str {
         if self.is_g10() && key == "home" {
-            "主页（长按返回）"
+            tr("主页（长按返回）", "Home (hold Back)")
         } else {
             key_name(key)
         }
@@ -67,17 +87,25 @@ impl Remote {
 
     pub fn key_name<'a>(&self, key: &'a str) -> &'a str {
         match key {
-            "buttonB" if self.is_g10() => "返回 / 主页",
-            "menu" if self.is_g10() => "菜单 / 背光",
+            "buttonB" if self.is_g10() => tr("返回 / 主页", "Back / Home"),
+            "menu" if self.is_g10() => tr("菜单 / 背光", "Menu / Light"),
             _ => self.input_label(key),
         }
     }
 
     pub fn gesture_titles(&self, key: &str) -> [&'static str; 3] {
         match self.physical_input(key) {
-            "buttonB" if self.is_g10() => ["短按（返回）", "双击", "长按（主页）"],
-            "menu" if self.is_g10() => ["短按（菜单）", "双击", "长按（背光）"],
-            _ => ["单击", "双击", "长按"],
+            "buttonB" if self.is_g10() => [
+                tr("短按（返回）", "Tap Back"),
+                tr("双击", "Double"),
+                tr("长按（主页）", "Hold Home"),
+            ],
+            "menu" if self.is_g10() => [
+                tr("短按（菜单）", "Tap Menu"),
+                tr("双击", "Double"),
+                tr("长按（背光）", "Hold LED"),
+            ],
+            _ => gesture_titles(),
         }
     }
 
@@ -137,27 +165,27 @@ pub fn remotes() -> &'static [Remote] {
 
 pub fn key_name(key: &str) -> &str {
     match key {
-        "buttonA" => "确认 OK",
-        "buttonB" => "返回",
-        "buttonY" => "自定义键",
-        "options" => "语音键",
-        "menu" => "菜单",
-        "home" => "主页",
-        "power" => "电源键",
-        "dpadUp" => "上",
-        "dpadDown" => "下",
-        "dpadLeft" => "左",
-        "dpadRight" => "右",
-        "leftShoulder" => "音量 −",
-        "rightShoulder" => "音量 +",
-        "playPause" => "播放 / 暂停",
-        "inputSource" => "输入源",
-        "mute" => "静音",
+        "buttonA" => tr("确认 OK", "OK"),
+        "buttonB" => tr("返回", "Back"),
+        "buttonY" => tr("自定义键", "Custom"),
+        "options" => tr("语音键", "Voice"),
+        "menu" => tr("菜单", "Menu"),
+        "home" => tr("主页", "Home"),
+        "power" => tr("电源键", "Power"),
+        "dpadUp" => tr("上", "Up"),
+        "dpadDown" => tr("下", "Down"),
+        "dpadLeft" => tr("左", "Left"),
+        "dpadRight" => tr("右", "Right"),
+        "leftShoulder" => tr("音量 −", "Volume −"),
+        "rightShoulder" => tr("音量 +", "Volume +"),
+        "playPause" => tr("播放 / 暂停", "Play / Pause"),
+        "inputSource" => tr("输入源", "Input"),
+        "mute" => tr("静音", "Mute"),
         "youtube" => "YouTube",
         "netflix" => "Netflix",
-        "pageUp" => "上一页",
-        "pageDown" => "下一页",
-        "delete" => "删除",
+        "pageUp" => tr("上一页", "Page Up"),
+        "pageDown" => tr("下一页", "Page Down"),
+        "delete" => tr("删除", "Delete"),
         _ => key,
     }
 }
@@ -195,32 +223,36 @@ pub enum Action {
 impl Action {
     pub fn label(&self) -> String {
         match self {
-            Self::Disabled => "未设置",
+            Self::Disabled => tr("未设置", "Unassigned"),
             Self::Shortcut(keys) => return keys.clone(),
             Self::Text(text) => {
-                return format!("输入 {}", text.chars().take(24).collect::<String>());
+                return tr_format!(
+                    "输入 {}",
+                    "Type {}",
+                    text.chars().take(24).collect::<String>()
+                );
             }
-            Self::Phrase(_) => "常用语",
-            Self::PhraseEnglish(_) => "英文常用语",
-            Self::Macro(_) => "组合动作",
-            Self::OpenApp(exe) => return format!("切换到 {exe}"),
-            Self::SwitchApp => "切换应用 (Alt+Tab)",
-            Self::Switcher => "打开运行中的应用列表",
-            Self::ShowDesktop => "显示桌面",
-            Self::TaskView => "查看所有窗口 (Win+Tab)",
-            Self::VolumeUp => "系统音量 +",
-            Self::VolumeDown => "系统音量 −",
-            Self::Mute => "系统静音",
-            Self::PlayPause => "播放 / 暂停",
-            Self::MouseMode => "切换鼠标模式",
-            Self::LeftClick => "鼠标左键",
-            Self::RightClick => "鼠标右键",
-            Self::ScrollUp => "向上滚动",
-            Self::ScrollDown => "向下滚动",
-            Self::StopMapping => "停止遥控器映射",
-            Self::Overview => "查看快捷键",
-            Self::PhrasePad => "唤出常用语",
-            Self::RapidDelete => "快速删除（按住连续退格）",
+            Self::Phrase(_) => tr("常用语", "Phrase"),
+            Self::PhraseEnglish(_) => tr("英文常用语", "English phrase"),
+            Self::Macro(_) => tr("组合动作", "Macro"),
+            Self::OpenApp(exe) => return tr_format!("切换到 {exe}", "Switch to {exe}"),
+            Self::SwitchApp => tr("切换应用 (Alt+Tab)", "Switch apps (Alt+Tab)"),
+            Self::Switcher => tr("打开运行中的应用列表", "Show running apps"),
+            Self::ShowDesktop => tr("显示桌面", "Show desktop"),
+            Self::TaskView => tr("查看所有窗口 (Win+Tab)", "Task View (Win+Tab)"),
+            Self::VolumeUp => tr("系统音量 +", "Volume +"),
+            Self::VolumeDown => tr("系统音量 −", "Volume −"),
+            Self::Mute => tr("系统静音", "Mute audio"),
+            Self::PlayPause => tr("播放 / 暂停", "Play / Pause"),
+            Self::MouseMode => tr("切换鼠标模式", "Toggle mouse mode"),
+            Self::LeftClick => tr("鼠标左键", "Left click"),
+            Self::RightClick => tr("鼠标右键", "Right click"),
+            Self::ScrollUp => tr("向上滚动", "Scroll up"),
+            Self::ScrollDown => tr("向下滚动", "Scroll down"),
+            Self::StopMapping => tr("停止遥控器映射", "Pause mapping"),
+            Self::Overview => tr("查看快捷键", "Show shortcuts"),
+            Self::PhrasePad => tr("唤出常用语", "Show phrases"),
+            Self::RapidDelete => tr("快速删除（按住连续退格）", "Hold to delete"),
         }
         .to_owned()
     }
@@ -254,6 +286,29 @@ pub struct Profile {
 }
 
 impl Profile {
+    pub fn display_name(&self) -> &str {
+        if english() {
+            if self.id == "default" && self.name == "默认方案" {
+                return "Default";
+            }
+            if let Some(name) = self.name.strip_suffix(" 按键方案")
+                && BUILTINS
+                    .iter()
+                    .any(|(exe, app)| *app == name && self.id.eq_ignore_ascii_case(exe))
+            {
+                return name;
+            }
+        }
+        &self.name
+    }
+
+    /// Saving an unchanged translated preset must preserve the stored name.
+    pub fn rename(&mut self, name: &str) {
+        if self.display_name() != name {
+            name.clone_into(&mut self.name);
+        }
+    }
+
     pub fn new(id: String, name: String, remote: &Remote) -> Self {
         use Action::*;
         let mut bindings = Map::new();
@@ -616,8 +671,39 @@ impl Settings {
         }
     }
 
+    // If an existing custom name matches a translated preset, keep that preset's
+    // original name. Pickers can then distinguish it without renaming user data.
+    pub fn profile_name<'a>(&self, profile: &'a Profile) -> &'a str {
+        let name = profile.display_name();
+        if name != profile.name
+            && self
+                .current()
+                .profiles
+                .iter()
+                .any(|other| other.name.trim().eq_ignore_ascii_case(name))
+        {
+            &profile.name
+        } else {
+            name
+        }
+    }
+
     pub fn profile_label(&self, profile: &Profile) -> String {
-        format!("{}{}", self.profile_prefix(), profile.name)
+        format!("{}{}", self.profile_prefix(), self.profile_name(profile))
+    }
+
+    pub fn macro_name<'a>(&self, item: &'a Macro) -> &'a str {
+        let name = item.display_name();
+        if name != item.name
+            && self
+                .macros
+                .iter()
+                .any(|other| other.name.trim().eq_ignore_ascii_case(name))
+        {
+            &item.name
+        } else {
+            name
+        }
     }
 
     pub fn remote(&self) -> &'static Remote {
@@ -734,7 +820,10 @@ impl Settings {
             || slot > 2
             || remote.is_g10() && ((key == "menu" && slot == 2) || (key == "home" && slot != 0))
         {
-            return Err("此按键不支持所选手势");
+            return Err(tr(
+                "此按键不支持所选手势",
+                "This button does not support that gesture.",
+            ));
         }
         let config = self.current_mut();
         let physical = remote.physical_input(key);
@@ -745,7 +834,10 @@ impl Settings {
                 .profiles
                 .iter_mut()
                 .find(|p| p.id == profile)
-                .ok_or("方案已变更，请重新选择")?;
+                .ok_or(tr(
+                    "方案已变更，请重新选择",
+                    "The profile has changed. Select it again.",
+                ))?;
             let (key, slot) = if remote.is_g10() && key == "buttonB" && slot == 2 {
                 ("home", 0)
             } else {
@@ -776,7 +868,7 @@ impl Settings {
                 .macros
                 .iter()
                 .find(|m| &m.id == id)
-                .map(|m| m.name.clone()),
+                .map(|m| self.macro_name(m).to_owned()),
             _ => None,
         }
         .unwrap_or_else(|| action.label())
@@ -901,23 +993,27 @@ struct MacroPlan<'a> {
 
 impl<'a> MacroPlan<'a> {
     fn expand(&mut self, settings: &'a Settings, id: &str) -> Result<(), String> {
-        let item = settings
-            .macros
-            .iter()
-            .find(|item| item.id == id)
-            .ok_or("组合动作不存在，请重新选择")?;
+        let item = settings.macros.iter().find(|item| item.id == id).ok_or(tr(
+            "组合动作不存在，请重新选择",
+            "The macro is missing. Select another.",
+        ))?;
         if self.stack.contains(&item.id.as_str()) {
-            return Err(format!("组合动作「{}」包含循环引用", item.name));
+            return Err(tr_format!(
+                "组合动作「{}」包含循环引用",
+                "Macro “{}” contains a circular reference.",
+                item.name
+            ));
         }
         self.stack.push(&item.id);
         for step in &item.steps {
             self.count += 1;
             if self.count > MAX_MACRO_STEPS {
-                return Err("组合动作展开后超过 100 个步骤，请减少步骤或嵌套".into());
+                return Err(tr("组合动作展开后超过 100 个步骤，请减少步骤或嵌套", "This macro contains over 100 steps. Reduce the number of steps or nested macros.").into());
             }
             if !step.action.can_be_step() || step.delay_ms > 60_000 {
-                return Err(format!(
+                return Err(tr_format!(
                     "组合动作「{}」含有不支持的步骤或等待超过 60 秒",
+                    "Macro “{}” contains an unsupported step or a delay over 60 seconds.",
                     item.name
                 ));
             }
@@ -956,7 +1052,7 @@ impl Settings {
                             .phrases
                             .iter()
                             .find(|p| p.id == *id)
-                            .ok_or("常用语不存在")?;
+                            .ok_or(tr("常用语不存在", "Phrase not found"))?;
                         Action::Text(if matches!(action, Action::PhraseEnglish(_)) {
                             phrase.english_text.clone()
                         } else {

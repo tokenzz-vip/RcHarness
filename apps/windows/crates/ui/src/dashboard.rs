@@ -16,21 +16,21 @@ const NAVIGATION: [Page; 7] = [
 impl Page {
     fn title(self) -> &'static str {
         match self {
-            Self::Mapping => "按键映射",
-            Self::Apps => "应用绑定",
-            Self::Profiles => "键位方案",
-            Self::Macros => "组合动作",
-            Self::Phrases => "常用语",
-            Self::Connection => "连接与语音",
-            Self::Settings => "设置",
-            Self::Statistics => "使用统计",
+            Self::Mapping => tr("按键映射", "Button Mapping"),
+            Self::Apps => tr("应用绑定", "Apps"),
+            Self::Profiles => tr("键位方案", "Profiles"),
+            Self::Macros => tr("组合动作", "Macros"),
+            Self::Phrases => tr("常用语", "Phrases"),
+            Self::Connection => tr("连接与语音", "Connection & Voice"),
+            Self::Settings => tr("设置", "Settings"),
+            Self::Statistics => tr("使用统计", "Statistics"),
         }
     }
     fn short_title(self) -> &'static str {
         match self {
-            Self::Mapping => "按键",
-            Self::Connection => "连接",
-            Self::Statistics => "统计",
+            Self::Mapping => tr("按键", "Buttons"),
+            Self::Connection => tr("连接", "Connection"),
+            Self::Statistics => tr("统计", "Statistics"),
             _ => self.title(),
         }
     }
@@ -131,22 +131,25 @@ fn remote_menu_item(
             },
             |ids| ids.contains(&remote.id),
         );
-        let status = if connected { "已连接" } else { "未连接" };
+        let status = if connected {
+            tr("已连接", "Connected")
+        } else {
+            tr("未连接", "Disconnected")
+        };
         row()
             .flex_1()
             .gap(px(12.))
             .child(
-                control_label(
-                    remote.short_name.clone().into(),
-                    BODY_SIZE,
-                    FontWeight::NORMAL,
-                )
-                .flex_1(),
+                control_label(remote.display_name().into(), BODY_SIZE, FontWeight::NORMAL).flex_1(),
             )
             .child(connection_dot(connected))
             .id(SharedString::from(format!("remote-option-{}", remote.id)))
             .role(gpui_kit::Role::Label)
-            .aria_label(format!("{}，{status}", remote.short_name))
+            .aria_label(tr_format!(
+                "{}，{status}",
+                "{}, {status}",
+                remote.display_name()
+            ))
             .tooltip(move |w, cx| Tooltip::new(status).build(w, cx))
     })
     .checked(current)
@@ -209,7 +212,7 @@ pub(super) fn theme(settings: &Settings, cx: &mut App) {
         let colors = palette(settings.accent, dark);
         #[cfg(windows)]
         {
-            t.font_family = ui_font.into();
+            t.font_family = if english() { "Segoe UI" } else { ui_font }.into();
         }
         t.primary = colors.action;
         t.primary_hover = colors.action.opacity(0.87);
@@ -335,7 +338,7 @@ impl Dashboard {
                             .text_size(px(15.))
                             .line_height(px(18.))
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(DISPLAY_NAME),
+                            .child(platform::display_name()),
                     ),
             )
             .child(
@@ -371,7 +374,7 @@ impl Dashboard {
             } else {
                 FontWeight::MEDIUM
             })
-            .child(selected.short_name.clone());
+            .child(selected.display_name());
         let item = if header {
             let status = if connected {
                 rgb(0x35c759).into()
@@ -382,7 +385,7 @@ impl Dashboard {
             row().gap(px(8.)).child(row().w(px(13.)).justify_center().child(glyph(r#"<rect x="8" y="1.5" width="8" height="21" rx="2"/><circle cx="12" cy="7" r="2.2"/><path d="M10.8 12h.1m2.2 0h.1M10.8 15h.1m2.2 0h.1M10.8 18h.1"/>"#,22.).text_color(t.muted_foreground).flex_shrink_0()))
                 .child(div().flex().flex_col().gap(px(3.)).line_height(px(15.)).child(label)
                     .child(row().text_size(px(CAPTION_SIZE)).font_weight(FontWeight::MEDIUM).gap(px(6.)).child(dot)
-                        .child(div().text_color(status).child(if connected{"已连接"}else{"未连接"}))
+                        .child(div().text_color(status).child(if connected{tr("已连接", "Connected")}else{tr("未连接", "Disconnected")}))
                         .when_some(self.runtime.battery.filter(|_| connected), |d, v| {
                             d.child(battery_icon(Some(v)).text_color(t.muted_foreground))
                              .child(caption(format!("{v}%"), cx))
@@ -400,8 +403,12 @@ impl Dashboard {
         let h = if header { 46. } else { 36. };
         Button::new(if header { "device-card" } else { "remote" })
             .ghost()
-            .tooltip("更换遥控器")
-            .accessibility_label(format!("更换遥控器，当前：{}", selected.short_name))
+            .tooltip(tr("更换遥控器", "Change remote"))
+            .accessibility_label(tr_format!(
+                "更换遥控器，当前：{}",
+                "Change remote (current: {})",
+                selected.display_name()
+            ))
             .h(px(h))
             .px(px(0.))
             .when(!header, |b| b.w_full())
@@ -442,7 +449,7 @@ impl Dashboard {
                     }
                 })
                 .detach();
-                menu = menu.min_w(px(192.));
+                menu = menu.min_w(px(if english() { 228. } else { 192. }));
                 for remote in remotes() {
                     menu = menu.item(remote_menu_item(
                         remote,
@@ -466,14 +473,14 @@ impl Dashboard {
         let mouse = self.runtime.engine.mouse_mode();
         let (label, hint, icon) = if mouse {
             (
-                "鼠标模式",
-                "切换到按键模式",
+                tr("鼠标模式", "Mouse mode"),
+                tr("切换到按键模式", "Switch to button mode"),
                 glyph(r#"<path d="M4 2l15 10-7 1-4 7L4 2Z"/>"#, 16.),
             )
         } else {
             (
-                "按键模式",
-                "切换到鼠标模式",
+                tr("按键模式", "Button mode"),
+                tr("切换到鼠标模式", "Switch to mouse mode"),
                 Page::Mapping.symbol().size(px(16.)),
             )
         };
@@ -482,7 +489,7 @@ impl Dashboard {
             .h(px(30.))
             .px_0()
             .tooltip(hint)
-            .accessibility_label(format!("当前模式：{label}"))
+            .accessibility_label(tr_format!("当前模式：{label}", "Current mode: {label}"))
             .on_click(cx.listener(|this, _, _, cx| this.toggle_mouse(cx)))
             .child(
                 row()
@@ -539,12 +546,12 @@ impl Dashboard {
                 row()
                     .id("mapping-state")
                     .role(gpui_kit::Role::Switch)
-                    .aria_label(if enabled { "映射中" } else { "已暂停" })
+                    .aria_label(if enabled { tr("映射中", "Mapping") } else { tr("已暂停", "Paused") })
                     .aria_toggled(enabled.into())
                     .tab_index(0)
                     .cursor_pointer()
                     .tooltip(|w, cx| {
-                        Tooltip::new("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。")
+                        Tooltip::new(tr("关闭后，遥控器按原生方式工作；重新开启此开关可恢复映射。", "Turn off to use the remote’s native controls. Turn on to resume mapping."))
                             .build(w, cx)
                     })
                     .h(px(42.))
@@ -552,7 +559,7 @@ impl Dashboard {
                     .child(
                         div()
                             .when(!enabled, |d| d.text_color(warning(cx)))
-                            .child(if enabled { "映射中" } else { "已暂停" }),
+                            .child(if enabled { tr("映射中", "Mapping") } else { tr("已暂停", "Paused") }),
                     )
                     .child(toggle(enabled, cx)),
             )

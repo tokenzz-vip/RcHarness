@@ -87,7 +87,7 @@ final class RemoteVolumeGuard: RemoteVolumeGuarding {
                         self.process = nil
                         try? self.input?.close()
                         self.input = nil
-                        self.onFailure?("遥控器原生按键保护进程已退出（\(status)），请立即重新连接。")
+                        self.onFailure?(tr("遥控器原生按键保护进程已退出（\(status)），请立即重新连接。", "Native button protection stopped (\(status)). Reconnect now."))
                     }
                 }
                 try child.run()
@@ -98,7 +98,7 @@ final class RemoteVolumeGuard: RemoteVolumeGuarding {
             }
             try input?.write(contentsOf: Data((protection.rawValue + "\n").utf8))
         } catch {
-            onFailure?("遥控器原生按键保护失败，请立即重新连接。")
+            onFailure?(tr("遥控器原生按键保护失败，请立即重新连接。", "Native button protection failed. Reconnect now."))
             Log.suppression.error("Suppression guard failed: \(error.localizedDescription, privacy: .public)")
         }
     }

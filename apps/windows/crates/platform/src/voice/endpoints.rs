@@ -1,5 +1,9 @@
 //! Resolve the selected render device without using a default output. The
 //! default recording device is informational and is never opened for a test.
+#[cfg(any(windows, test))]
+use rcharness_core::language::tr;
+#[cfg(windows)]
+use rcharness_core::tr_format;
 #[cfg(windows)]
 mod native;
 #[cfg(test)]
@@ -76,7 +80,12 @@ impl Devices {
 
 #[cfg(windows)]
 pub fn scan() -> Result<Devices, String> {
-    native::scan().map_err(|error| format!("无法枚举 Windows 音频设备 · {error}"))
+    native::scan().map_err(|error| {
+        tr_format!(
+            "无法枚举 Windows 音频设备 · {error}",
+            "Could not list Windows audio devices · {error}"
+        )
+    })
 }
 
 #[cfg(not(windows))]
@@ -87,11 +96,16 @@ pub fn scan() -> Result<Devices, String> {
 #[cfg(windows)]
 pub(super) fn render_id(key: &str) -> Result<String, String> {
     let devices = scan()?;
-    let output = devices
-        .selected(key)
-        .ok_or("接收设备不可用或名称重复，请重新选择")?;
+    let output = devices.selected(key).ok_or(tr(
+        "接收设备不可用或名称重复，请重新选择",
+        "Receiver unavailable or name duplicated. Select it again.",
+    ))?;
     if !output.available() {
-        return Err("无法确认配对的 CABLE Output，请检查虚拟声卡".into());
+        return Err(tr(
+            "无法确认配对的 CABLE Output，请检查虚拟声卡",
+            "Could not verify paired CABLE Output. Check the virtual audio device.",
+        )
+        .into());
     }
     Ok(output.key.clone())
 }
@@ -106,7 +120,11 @@ impl Devices {
         {
             Ok(())
         } else {
-            Err("虚拟声卡配对已更改，已取消回读。请刷新设备后重试。".into())
+            Err(tr(
+                "虚拟声卡配对已更改，已取消回读。请刷新设备后重试。",
+                "Audio pairing changed. Test canceled. Refresh devices and retry.",
+            )
+            .into())
         }
     }
 }

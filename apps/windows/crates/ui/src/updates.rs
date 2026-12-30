@@ -13,7 +13,32 @@ pub(super) struct Updater {
     prefs: Preferences,
     pending: bool,
     next_poll: Instant,
-    error: Option<String>,
+    error: Option<UpdateError>,
+}
+
+// The settings card remains visible when the user changes language.
+enum UpdateError {
+    Schedule(std::io::Error),
+    Check(String),
+    Save(std::io::Error),
+}
+
+impl UpdateError {
+    fn message(&self) -> String {
+        match self {
+            Self::Schedule(error) => tr_format!(
+                "无法保存检查时间，本次运行已关闭自动检查 · {error}",
+                "Could not save the check time. Automatic checks are off for this session · {error}"
+            ),
+            Self::Check(error) => {
+                tr_format!("检查更新失败 · {error}", "Update check failed · {error}")
+            }
+            Self::Save(error) => tr_format!(
+                "无法保存检查结果 · {error}",
+                "Could not save update results · {error}"
+            ),
+        }
+    }
 }
 
 impl Updater {
@@ -36,9 +61,10 @@ impl Updater {
 
     fn last_check(&self) -> String {
         match self.prefs.last {
-            None => "尚未检查更新".into(),
-            Some(stamp) => format!(
+            None => tr("尚未检查更新", "Never checked").into(),
+            Some(stamp) => tr_format!(
                 "上次检查：{} {:02}:{:02}",
+                "Last check: {} {:02}:{:02}",
                 charts::date(stamp.day),
                 stamp.minute / 60,
                 stamp.minute % 60,
@@ -63,8 +89,10 @@ impl Dashboard {
                 // A failed opt-in must never allow previews. A failed opt-out
                 // still excludes them for this session, including pending checks.
                 self.updates.prefs.set_include_prereleases(false);
-                self.notices
-                    .error(format!("未能保存预发布版设置，本次运行已关闭 · {error}"));
+                self.notices.error(tr_format!(
+                    "未能保存预发布版设置，本次运行已关闭 · {error}",
+                    "Could not save preview settings. Previews are off for this session · {error}"
+                ));
             }
         }
         cx.notify();
@@ -77,8 +105,10 @@ impl Dashboard {
             // Never enable requests after a failed opt-in. On a failed opt-out
             // stop this instance immediately and disclose the persistence error.
             self.updates.prefs.automatic = false;
-            self.notices
-                .error(format!("未能保存自动检查设置，本次运行已关闭 · {error}"));
+            self.notices.error(tr_format!(
+                "未能保存自动检查设置，本次运行已关闭 · {error}",
+                "Could not save automatic check settings. Checks are off for this session · {error}"
+            ));
         } else {
             self.updates.prefs = prefs;
             self.updates.next_poll = Instant::now();
@@ -103,9 +133,7 @@ impl Dashboard {
             && !manual
         {
             self.updates.prefs.automatic = false;
-            self.updates.error = Some(format!(
-                "无法保存检查时间，本次运行已关闭自动检查 · {error}"
-            ));
+            self.updates.error = Some(UpdateError::Schedule(error));
             cx.notify();
             return;
         }
@@ -126,22 +154,29 @@ impl Dashboard {
                         if let Some(tag) = &updates.prefs.available {
                             if manual && let Some(url) = release_url(tag, include_prereleases) {
                                 cx.open_url(&url);
-                                format!("发现 {tag}，已打开下载页")
+                                tr_format!(
+                                    "发现 {tag}，已打开下载页",
+                                    "Found {tag}. The download page is open."
+                                )
                             } else {
-                                format!("发现 {tag}，可在设置中查看下载页")
+                                tr_format!(
+                                    "发现 {tag}，可在设置中查看下载页",
+                                    "Found {tag}. Open Settings for the download link."
+                                )
                             }
                         } else {
-                            "未发现可用的 Windows 更新".into()
+                            tr("未发现可用的 Windows 更新", "No Windows updates available").into()
                         }
                     }
                     Err(e) => {
-                        let message = format!("检查更新失败 · {e}");
-                        updates.error = Some(message.clone());
+                        let error = UpdateError::Check(e);
+                        let message = error.message();
+                        updates.error = Some(error);
                         message
                     }
                 };
                 if let Err(error) = updates.prefs.save(&this.path) {
-                    updates.error = Some(format!("无法保存检查结果 · {error}"));
+                    updates.error = Some(UpdateError::Save(error));
                 }
                 if manual {
                     if updates.prefs.failed {
@@ -159,16 +194,17 @@ impl Dashboard {
     pub(super) fn about(&self, cx: &Context<Self>) -> Div {
         let state = &self.updates;
         let prefs = &state.prefs;
-        let links = [("项目主页", REPOSITORY), ("项目官网", WEBSITE)];
-        // Let the description break at the comma on narrow windows.
-        let description = row()
-            .gap_0()
-            .flex_wrap()
-            .text_size(px(13.))
-            .line_height(px(16.))
-            .text_color(cx.theme().muted_foreground)
-            .child("用遥控器操作 ChatGPT、Claude、Cursor 等应用，")
-            .child("支持按键映射、鼠标和语音输入。");
+        let links = [
+            (tr("项目主页", "GitHub"), REPOSITORY),
+            (tr("项目官网", "Website"), WEBSITE),
+        ];
+        let description = caption(
+            tr(
+                "用遥控器操作 ChatGPT、Claude、Cursor 等应用，支持按键映射、鼠标和语音输入。",
+                "Control ChatGPT, Claude, Cursor and other apps with custom buttons, mouse mode and voice input.",
+            ),
+            cx,
+        ).text_size(px(BODY_SIZE)).line_height(px(17.));
         let project_links = row()
             .gap(px(16.))
             .children(links.into_iter().enumerate().map(|(i, (label, url))| {
@@ -208,13 +244,13 @@ impl Dashboard {
                     .child(project_links),
             );
         let update = column()
-            .w(px(300.))
+            .w(px(if english() { 332. } else { 300. }))
             .line_height(px(16.))
             .gap(px(8.))
             .child(
                 row()
                     .child(
-                        caption("当前版本", cx)
+                        caption(tr("当前版本", "Version"), cx)
                             .text_size(px(13.))
                             .line_height(px(16.)),
                     )
@@ -226,7 +262,10 @@ impl Dashboard {
                             .child(installed()),
                     ),
             )
-            .child(caption("Windows x64 · 开发预览", cx))
+            .child(caption(
+                tr("Windows x64 · 开发预览", "Windows x64 · Developer preview"),
+                cx,
+            ))
             .child(
                 row()
                     .child(
@@ -235,14 +274,14 @@ impl Dashboard {
                             .h(px(20.))
                             .loading(state.pending)
                             .disabled(state.pending)
-                            .sized_label("检查更新", CAPTION_SIZE)
+                            .sized_label(tr("检查更新", "Check for updates"), CAPTION_SIZE)
                             .on_click(cx.listener(|this, _, _, cx| this.check_updates(true, cx))),
                     )
                     .child(
                         Button::new("history")
                             .small()
                             .h(px(20.))
-                            .sized_label("版本历史", CAPTION_SIZE)
+                            .sized_label(tr("版本历史", "History"), CAPTION_SIZE)
                             .on_click(|_, _, cx| cx.open_url(HISTORY)),
                     )
                     .child(div().flex_1())
@@ -252,8 +291,11 @@ impl Dashboard {
                             .w(px(95.))
                             .gap(px(5.))
                             .text_size(px(CAPTION_SIZE))
-                            .label("包含预发布版")
-                            .tooltip("检查更新时包含预发布版，可能存在尚未解决的问题")
+                            .label(tr("包含预发布版", "Previews"))
+                            .tooltip(tr(
+                                "检查更新时包含预发布版，可能存在尚未解决的问题",
+                                "Include preview releases, which may have unresolved issues",
+                            ))
                             .checked(prefs.include_prereleases)
                             .on_change(cx.listener(|this, checked, _, cx| {
                                 this.set_prereleases(*checked, cx)
@@ -268,7 +310,7 @@ impl Dashboard {
                             .w(px(95.))
                             .gap(px(5.))
                             .text_size(px(CAPTION_SIZE))
-                            .label("自动检查更新")
+                            .label(tr("自动检查更新", "Auto-check"))
                             .checked(prefs.automatic)
                             .on_change(cx.listener(|this, checked, _, cx| {
                                 this.set_automatic_updates(*checked, cx)
@@ -293,10 +335,16 @@ impl Dashboard {
         if state.pending {
             return card;
         }
-        if let Some(message) = &state.error {
-            card = card.child(caption(message.clone(), cx));
+        if let Some(error) = &state.error {
+            card = card.child(caption(error.message(), cx));
         } else if prefs.failed {
-            card = card.child(caption("上次检查未成功，请手动重试。", cx));
+            card = card.child(caption(
+                tr(
+                    "上次检查未成功，请手动重试。",
+                    "The last update check failed. Try again manually.",
+                ),
+                cx,
+            ));
         }
         if let Some(tag) = &prefs.available
             && let Some(url) = release_url(tag, prefs.include_prereleases)
@@ -304,11 +352,11 @@ impl Dashboard {
             card = card.child(
                 row()
                     .justify_between()
-                    .child(format!("可用版本 {tag}"))
+                    .child(tr_format!("可用版本 {tag}", "Available version {tag}"))
                     .child(
                         Button::new("download-preview")
                             .primary()
-                            .body_label("打开下载页")
+                            .body_label(tr("打开下载页", "Open download page"))
                             .on_click(move |_, _, cx| cx.open_url(&url)),
                     ),
             );

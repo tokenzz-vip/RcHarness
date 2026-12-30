@@ -155,10 +155,10 @@ struct RemoteProfile: Identifiable, Equatable {
     }
 
     func label(for input: ControllerInput) -> String {
-        if adapter == .g10sProBT && input == .home { return "主页（长按返回）" }
+        if adapter == .g10sProBT && input == .home { return tr("主页（长按返回）", "Home (hold Back)") }
         if adapter == .siriRemote {
-            if input == .home { return "TV / 主页" }
-            if input == .options { return "Siri 键" }
+            if input == .home { return tr("TV / 主页", "TV / Home") }
+            if input == .options { return tr("Siri 键", "Siri") }
         }
         return input.label
     }
@@ -183,6 +183,37 @@ struct RemoteProfile: Identifiable, Equatable {
               bytes.count == 7, voicePnPVendorIDSources.contains(bytes[0]) else { return false }
         return Int(bytes[1]) | Int(bytes[2]) << 8 == vendorID
             && Int(bytes[3]) | Int(bytes[4]) << 8 == productID
+    }
+}
+
+extension RemoteProfile {
+    var localizedShortName: String {
+        guard AppLanguage.isEnglish else { return shortName }
+        switch artwork {
+        case .xiaomi2: return "Xiaomi Remote 2"
+        case .xiaomi2Pro: return "Xiaomi Remote 2 Pro"
+        case .chromecast: return "Chromecast Remote"
+        case .siriRemote(let generation): return "Siri Remote \(generation.rawValue)"
+        case .g10sProBT: return shortName
+        }
+    }
+
+    var localizedDisplayName: String {
+        adapter == .g10sProBT ? tr(displayName, "\(shortName) Air Mouse") : displayName
+    }
+
+    var localizedPairingHint: String {
+        guard AppLanguage.isEnglish else { return pairingHint }
+        switch adapter {
+        case .xiaomi:
+            return "Hold both buttons until the remote appears under Nearby Devices in Bluetooth settings. Release them and click Connect."
+        case .chromecast:
+            return "Hold both buttons for about 3 seconds until the light flashes. Select the remote in Bluetooth settings and click Connect."
+        case .g10sProBT:
+            return "Use Bluetooth directly. Hold OK and Back until the light flashes, then connect to G10_REMOTE in Bluetooth settings."
+        case .siriRemote:
+            return "Keep the remote near your Mac and hold both buttons for about 5 seconds. Connect to the new device in Bluetooth settings. It may appear as a serial number."
+        }
     }
 }
 
@@ -300,27 +331,27 @@ enum ControllerInput: String, Hashable, CaseIterable, Codable {
 
     var label: String {
         switch self {
-        case .power: "电源键"
-        case .buttonA: "确认 OK"
-        case .buttonB: "返回"
-        case .buttonY: "自定义键"
-        case .options: "语音键"
-        case .menu: "菜单"
-        case .home: "主页"
-        case .dpadUp: "上"
-        case .dpadDown: "下"
-        case .dpadLeft: "左"
-        case .dpadRight: "右"
-        case .leftShoulder: "音量 −"
-        case .rightShoulder: "音量 +"
-        case .mute: "静音"
-        case .inputSource: "输入源"
+        case .power: tr("电源键", "Power")
+        case .buttonA: tr("确认 OK", "OK")
+        case .buttonB: tr("返回", "Back")
+        case .buttonY: tr("自定义键", "Custom")
+        case .options: tr("语音键", "Voice")
+        case .menu: tr("菜单", "Menu")
+        case .home: tr("主页", "Home")
+        case .dpadUp: tr("上", "Up")
+        case .dpadDown: tr("下", "Down")
+        case .dpadLeft: tr("左", "Left")
+        case .dpadRight: tr("右", "Right")
+        case .leftShoulder: tr("音量 −", "Volume −")
+        case .rightShoulder: tr("音量 +", "Volume +")
+        case .mute: tr("静音", "Mute")
+        case .inputSource: tr("输入源", "Input")
         case .youtube: "YouTube"
         case .netflix: "Netflix"
-        case .playPause: "播放 / 暂停"
-        case .pageUp: "上一页"
-        case .pageDown: "下一页"
-        case .delete: "删除"
+        case .playPause: tr("播放 / 暂停", "Play / Pause")
+        case .pageUp: tr("上一页", "Page Up")
+        case .pageDown: tr("下一页", "Page Down")
+        case .delete: tr("删除", "Delete")
         }
     }
 
@@ -405,52 +436,52 @@ enum RemoteAction: String, CaseIterable, Codable, Identifiable, Hashable {
         switch self {
         case .enter: "Enter"
         case .backspace: "Backspace"
-        case .rapidDelete: "快速删除（按住连续退格）"
+        case .rapidDelete: tr("快速删除（按住连续退格）", "Hold to delete")
         case .escape: "Escape"
-        case .arrowUp: "方向键 ↑"
-        case .arrowDown: "方向键 ↓"
-        case .arrowLeft: "方向键 ←"
-        case .arrowRight: "方向键 →"
-        case .switchToNativeMode: "停止遥控器映射"
-        case .toggleMouseMode: "切换鼠标模式"
-        case .rightCommand: "按住右侧 Command"
-        case .showAllWindows: "查看所有窗口 (Control + ↑)"
-        case .switchApplications: "切换应用 (⌘ Tab)"
-        case .showDesktop: "显示桌面"
-        case .copy: "复制 (⌘C)"
-        case .paste: "粘贴 (⌘V)"
-        case .browserBack: "浏览器后退 (⌘[)"
-        case .browserForward: "浏览器前进 (⌘])"
-        case .mouseLeft: "鼠标左键"
-        case .mouseRight: "鼠标右键"
-        case .pointerUp: "移动指针 ↑"
-        case .pointerDown: "移动指针 ↓"
-        case .pointerLeft: "移动指针 ←"
-        case .pointerRight: "移动指针 →"
-        case .scrollUp: "向上滚动"
-        case .scrollDown: "向下滚动"
-        case .volumeUp: "系统音量 +"
-        case .volumeDown: "系统音量 −"
-        case .recordedShortcut: "录制的快捷键"
-        case .openApplication: "打开应用"
-        case .disabled: "未设置"
-        case .leftCommand: "按住左侧 Command"
-        case .fn: "按住 Fn / 地球键"
-        case .leftOption: "按住左侧 Option"
-        case .rightOption: "按住右侧 Option"
-        case .playPause: "播放 / 暂停"
-        case .mute: "系统静音"
-        case .phrase: "输入常用语"
-        case .macro: "执行组合动作"
-        case .openHarnessSwitcher: "打开运行中的应用列表"
-        case .openPhrases: "唤出常用语"
-        case .showShortcuts: "查看快捷键"
-        case .focusChatGPT: "打开聚焦ChatGPT"
-        case .focusClaude: "打开聚焦Claude"
-        case .focusCursor: "打开聚焦Cursor"
-        case .focusDeepSeek: "打开聚焦DeepSeek"
-        case .focusWorkBuddy: "打开聚焦WorkBuddy"
-        case .focusOpenCode: "打开聚焦OpenCode"
+        case .arrowUp: tr("方向键 ↑", "Arrow ↑")
+        case .arrowDown: tr("方向键 ↓", "Arrow ↓")
+        case .arrowLeft: tr("方向键 ←", "Arrow ←")
+        case .arrowRight: tr("方向键 →", "Arrow →")
+        case .switchToNativeMode: tr("停止遥控器映射", "Pause mapping")
+        case .toggleMouseMode: tr("切换鼠标模式", "Toggle mouse mode")
+        case .rightCommand: tr("按住右侧 Command", "Hold Right Command")
+        case .showAllWindows: tr("查看所有窗口 (Control + ↑)", "Mission Control (⌃↑)")
+        case .switchApplications: tr("切换应用 (⌘ Tab)", "Switch apps (⌘ Tab)")
+        case .showDesktop: tr("显示桌面", "Show desktop")
+        case .copy: tr("复制 (⌘C)", "Copy (⌘C)")
+        case .paste: tr("粘贴 (⌘V)", "Paste (⌘V)")
+        case .browserBack: tr("浏览器后退 (⌘[)", "Back (⌘[)")
+        case .browserForward: tr("浏览器前进 (⌘])", "Forward (⌘])")
+        case .mouseLeft: tr("鼠标左键", "Left click")
+        case .mouseRight: tr("鼠标右键", "Right click")
+        case .pointerUp: tr("移动指针 ↑", "Move pointer ↑")
+        case .pointerDown: tr("移动指针 ↓", "Move pointer ↓")
+        case .pointerLeft: tr("移动指针 ←", "Move pointer ←")
+        case .pointerRight: tr("移动指针 →", "Move pointer →")
+        case .scrollUp: tr("向上滚动", "Scroll up")
+        case .scrollDown: tr("向下滚动", "Scroll down")
+        case .volumeUp: tr("系统音量 +", "System volume +")
+        case .volumeDown: tr("系统音量 −", "System volume −")
+        case .recordedShortcut: tr("录制的快捷键", "Recorded shortcut")
+        case .openApplication: tr("打开应用", "Open app")
+        case .disabled: tr("未设置", "Not set")
+        case .leftCommand: tr("按住左侧 Command", "Hold Left Command")
+        case .fn: tr("按住 Fn / 地球键", "Hold Fn / Globe")
+        case .leftOption: tr("按住左侧 Option", "Hold Left Option")
+        case .rightOption: tr("按住右侧 Option", "Hold Right Option")
+        case .playPause: tr("播放 / 暂停", "Play / Pause")
+        case .mute: tr("系统静音", "Mute system audio")
+        case .phrase: tr("输入常用语", "Insert phrase")
+        case .macro: tr("执行组合动作", "Run macro")
+        case .openHarnessSwitcher: tr("打开运行中的应用列表", "Show running apps")
+        case .openPhrases: tr("唤出常用语", "Show phrases")
+        case .showShortcuts: tr("查看快捷键", "View shortcuts")
+        case .focusChatGPT: tr("打开聚焦ChatGPT", "Focus ChatGPT")
+        case .focusClaude: tr("打开聚焦Claude", "Focus Claude")
+        case .focusCursor: tr("打开聚焦Cursor", "Focus Cursor")
+        case .focusDeepSeek: tr("打开聚焦DeepSeek", "Focus DeepSeek")
+        case .focusWorkBuddy: tr("打开聚焦WorkBuddy", "Focus WorkBuddy")
+        case .focusOpenCode: tr("打开聚焦OpenCode", "Focus OpenCode")
         }
     }
 }

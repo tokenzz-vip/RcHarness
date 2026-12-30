@@ -15,10 +15,10 @@ struct ActionNotice: Identifiable, Equatable {
 
         var title: String {
             switch self {
-            case .success: "操作完成"
-            case .information: "提示"
-            case .warning: "需要处理"
-            case .error: "操作失败"
+            case .success: tr("操作完成", "Done")
+            case .information: tr("提示", "Notice")
+            case .warning: tr("需要处理", "Action needed")
+            case .error: tr("操作失败", "Action failed")
             }
         }
 
@@ -37,12 +37,12 @@ struct ActionNotice: Identifiable, Equatable {
 
         var title: String {
             switch self {
-            case .permissions: "打开设置 → 权限"
-            case .connection: "检查接收设备与麦克风组件"
-            case .siriMicrophone: "查看 Siri Remote 麦克风授权"
-            case .configuration: "打开配置导入与导出"
-            case .macros: "检查组合动作"
-            case .loginItems: "打开系统登录项设置"
+            case .permissions: tr("打开设置 → 权限", "Open permissions")
+            case .connection: tr("检查接收设备与麦克风组件", "Check audio output and microphone")
+            case .siriMicrophone: tr("查看 Siri Remote 麦克风授权", "Review Siri Remote mic access")
+            case .configuration: tr("打开配置导入与导出", "Open configuration settings")
+            case .macros: tr("检查组合动作", "Review macros")
+            case .loginItems: tr("打开系统登录项设置", "Open Login Items")
             }
         }
     }

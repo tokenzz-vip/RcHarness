@@ -149,7 +149,7 @@ final class RemoteMicrophoneOutput {
         _ status: AVAuthorizationStatus = AVCaptureDevice.authorizationStatus(for: .audio)
     ) throws {
         guard status == .authorized else {
-            throw outputError("遥控器麦克风需要录音权限。请前往设置 → 权限 → 麦克风，完成授权后重新按语音键。")
+            throw outputError(tr("遥控器麦克风需要录音权限。请前往设置 → 权限 → 麦克风，完成授权后重新按语音键。", "Allow microphone access in Settings → Permissions, then press the voice button again."))
         }
     }
 
@@ -217,7 +217,7 @@ final class RemoteMicrophoneOutput {
             ? PCMBacklog.startupVoiceLimit
             : catchUpBacklog ? PCMBacklog.catchUpVoiceLimit : Self.maximumQueuedSamples
         if preparingBacklog, queuedSamples + pcm.count > PCMBacklog.startupVoiceLimit {
-            fail("遥控器音频设备准备过慢，请松开语音键后重试。")
+            fail(tr("遥控器音频设备准备过慢，请松开语音键后重试。", "Audio setup is taking too long. Release the voice button and try again."))
             return
         }
         let wasTrimming = droppedSamples > 0
@@ -269,7 +269,7 @@ final class RemoteMicrophoneOutput {
             }
             guard playback.schedule(pcm, completion: completion) else {
                 if playback.isInterrupted { recoverPlayback() }
-                else { fail("无法写入遥控器音频") }
+                else { fail(tr("无法写入遥控器音频", "Couldn’t write remote audio")) }
                 return
             }
             if firstScheduledMS == nil {
@@ -288,7 +288,7 @@ final class RemoteMicrophoneOutput {
         let current = playbackGeneration
         preparationTimeout = schedule(5) { [weak self] in
             guard let self, self.playbackGeneration == current, self.preparing else { return }
-            self.fail("遥控器音频设备准备超时，请松开语音键后重试。")
+            self.fail(tr("遥控器音频设备准备超时，请松开语音键后重试。", "Audio setup timed out. Release the voice button and try again."))
         }
         let prepare = { [weak self] in
             guard let self, self.playbackGeneration == current else { return }
@@ -305,7 +305,7 @@ final class RemoteMicrophoneOutput {
                         if self.accepting || self.draining, self.playback?.isInterrupted == true {
                             self.recoverPlayback()
                         } else {
-                            self.fail("遥控器音频设备尚未就绪")
+                            self.fail(tr("遥控器音频设备尚未就绪", "Remote audio isn’t ready"))
                         }
                         return
                     }
@@ -361,7 +361,7 @@ final class RemoteMicrophoneOutput {
     private func recoverPlayback() {
         guard accepting || draining, recoveryWork == nil else { return }
         guard recoveryAttempts < Self.maximumRecoveryAttempts else {
-            fail("音频设备配置持续变化，无法恢复遥控器音频；请刷新音频设备后重试。")
+            fail(tr("音频设备配置持续变化，无法恢复遥控器音频；请刷新音频设备后重试。", "The audio configuration keeps changing. Refresh devices and try again."))
             return
         }
         recoveryAttempts += 1
@@ -489,7 +489,7 @@ final class RemoteMicrophoneOutput {
             drainTimeout = schedule(1 + Double(queuedSamples) / 16_000) { [weak self] in
                 guard let self, self.generation == current, self.playbackGeneration == currentPlayback,
                       self.draining, self.queuedSamples > 0 else { return }
-                self.fail("遥控器音频输出超时")
+                self.fail(tr("遥控器音频输出超时", "Remote audio output timed out"))
             }
             return
         }

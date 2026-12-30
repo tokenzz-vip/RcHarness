@@ -59,7 +59,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     })
     private lazy var sender = SystemEventSender(openApplication: { [weak self] url in
         if !NSWorkspace.shared.open(url), url.path == ButtonMapping.siriLauncher.applicationPath {
-            self?.dashboardModel.postNotice("无法打开 Siri，请检查 Mac 上的 Siri 设置。", level: .error)
+            self?.dashboardModel.postNotice(tr("无法打开 Siri，请检查 Mac 上的 Siri 设置。", "Couldn’t open Siri. Check your Mac’s Siri settings."), level: .error)
         }
     })
     private lazy var remoteMouse = RemoteMouseController(sender: sender, speed: { [weak self] in
@@ -129,6 +129,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 settingsDefaults.set(profile.id, forKey: SettingsKeys.selectedRemoteProfileID)
             }
         }
+        AppLanguage(preference: settingsDefaults.string(forKey: SettingsKeys.appLanguage)).apply()
         NSApp.setActivationPolicy(.regular)
         // The legacy per-device mapping only seeds the default profile on first launch.
         let initialMapping = RemoteMapping.legacy(profileID: RemoteProfiles.xiaomiRC003.id, defaults: settingsDefaults) ?? .defaults
@@ -142,6 +143,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         microphone.setEnabled(dashboardModel.useRemoteMicrophone)
         NSApp.appearance = dashboardModel.themeMode.appearance
+        dashboardModel.onLanguageChange = { [weak self] in
+            guard let self else { return }
+            self.applicationMenu.install()
+            self.rebuildStatusMenu()
+            self.windowController.window?.title = AppInfo.displayName
+        }
         dashboardModel.onThemeModeChange = { NSApp.appearance = $0.appearance }
         hid = XiaomiRemoteHIDManager(profiles: [dashboardModel.remoteProfile])
         voice = XiaomiRemoteVoice(profile: dashboardModel.remoteProfile, defaults: settingsDefaults)
@@ -367,6 +374,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let model = dashboardModel, renderDefaultsSuite == nil else { return }
+        if model.appLanguage == .system && AppLanguage.system.resolved() != AppLanguage.current {
+            AppLanguage.system.apply()
+            model.onLanguageChange?()
+        }
         if shouldShowWindowAfterLaunch {
             shouldShowWindowAfterLaunch = false
             showWindow()
@@ -376,7 +387,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let ready = model.inputGranted && model.accessibilityGranted
         if !inputPermissionsWereReady, ready {
             hid.rescan()
-            model.postNotice("按键权限已就绪", level: .success)
+            model.postNotice(tr("按键权限已就绪", "Button permissions granted"), level: .success)
             AudioDiagnostics.log("[RcHarness] voice permissions restored; HID restarted")
         }
         inputPermissionsWereReady = ready
@@ -550,39 +561,48 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         statusItem.button?.image = regularStatusIcon
         statusItem.button?.title = ""
+        rebuildStatusMenu()
+    }
+
+    private var modeTitle: String {
+        mode == .mapping ? tr("模式：映射", "Mode: Mapping") : tr("模式：原生", "Mode: Native")
+    }
+
+    private func rebuildStatusMenu() {
         statusItem.button?.setAccessibilityLabel(AppInfo.displayName)
         updateStatusItem()
         statusMenu = NSMenu()
         statusMenu.addItem(NSMenuItem(title: "\(AppInfo.displayName) · \(dashboardModel.remoteProfile.model)", action: nil, keyEquivalent: ""))
         statusMenu.items.last?.tag = 101
-        let openItem = NSMenuItem(title: "打开\(AppInfo.displayName)", action: #selector(showWindow), keyEquivalent: "o")
+        let openItem = NSMenuItem(title: tr("打开\(AppInfo.displayName)", "Open \(AppInfo.displayName)"), action: #selector(showWindow), keyEquivalent: "o")
         openItem.target = self
         statusMenu.addItem(openItem)
         applicationMenu.addSetupItem(to: statusMenu)
         statusMenu.addItem(.separator())
-        let modeItem = NSMenuItem(title: "模式：映射", action: #selector(toggleMode), keyEquivalent: "")
+        let modeItem = NSMenuItem(title: modeTitle, action: #selector(toggleMode), keyEquivalent: "")
         modeItem.target = self
         modeItem.tag = 100
         statusMenu.addItem(modeItem)
-        let mouseItem = NSMenuItem(title: "鼠标模式", action: #selector(toggleMouseMode), keyEquivalent: "")
+        let mouseItem = NSMenuItem(title: tr("鼠标模式", "Mouse mode"), action: #selector(toggleMouseMode), keyEquivalent: "")
         mouseItem.target = self
         mouseItem.tag = 102
+        mouseItem.state = dashboardModel.mouseModeEnabled ? .on : .off
         statusMenu.addItem(mouseItem)
         let shortcutsItem = NSMenuItem(title: RemoteAction.showShortcuts.label, action: #selector(toggleShortcutOverview), keyEquivalent: "")
         shortcutsItem.target = self
         statusMenu.addItem(shortcutsItem)
-        let resetItem = NSMenuItem(title: "恢复当前方案的默认映射", action: #selector(resetMapping), keyEquivalent: "")
+        let resetItem = NSMenuItem(title: tr("恢复当前方案的默认映射", "Reset Current Profile"), action: #selector(resetMapping), keyEquivalent: "")
         resetItem.target = self
         statusMenu.addItem(resetItem)
         statusMenu.addItem(.separator())
         applicationMenu.addProjectLinks(to: statusMenu)
         statusMenu.addItem(.separator())
-        let stopDiagnostics = NSMenuItem(title: "结束实时诊断", action: #selector(stopLiveDiagnostics), keyEquivalent: "")
+        let stopDiagnostics = NSMenuItem(title: tr("结束实时诊断", "Stop Live Diagnostics"), action: #selector(stopLiveDiagnostics), keyEquivalent: "")
         stopDiagnostics.target = self
         stopDiagnostics.tag = 103
         stopDiagnostics.isHidden = true
         statusMenu.addItem(stopDiagnostics)
-        let quitItem = NSMenuItem(title: "退出\(AppInfo.displayName)", action: #selector(quit), keyEquivalent: "q")
+        let quitItem = NSMenuItem(title: tr("退出\(AppInfo.displayName)", "Quit \(AppInfo.displayName)"), action: #selector(quit), keyEquivalent: "q")
         quitItem.target = self
         statusMenu.addItem(quitItem)
     }
@@ -642,11 +662,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 model.setStreaming(true)
                 let accepted = self.voiceSession.beginSiriStream(mapping: self.mapping[.options]) { [weak self] in
                     self?.siriVoice.cancel()
-                    self?.dashboardModel.postNotice("上一段语音仍在输出，本次录音已取消。请稍后重试。", level: .warning)
+                    self?.dashboardModel.postNotice(tr("上一段语音仍在输出，本次录音已取消。请稍后重试。", "The previous recording is still playing. Recording canceled. Try again shortly."), level: .warning)
                 }
                 if !accepted {
                     self.siriVoice.cancel()
-                    model.postNotice("语音会话忙，请稍后重试。", level: .warning)
+                    model.postNotice(tr("语音会话忙，请稍后重试。", "Voice input is busy. Try again shortly."), level: .warning)
                 }
             case .ended:
                 self.voiceSession.release()
@@ -834,7 +854,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             heldVoiceInput = nil
             cancelVoiceSession()
             voice.cancelActiveStream()
-            dashboardModel.postNotice(voice.status, level: .error, recoveryAction: .connection, source: .voiceConnection)
+            dashboardModel.postNotice(localizedVoiceStatus(voice.status), level: .error, recoveryAction: .connection, source: .voiceConnection)
             return
         }
         let tap = dashboardModel.voiceMode == .tap
@@ -853,7 +873,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             if dashboardModel.remoteProfile.adapter == .siriRemote {
                 guard !siriSuspended else { return }
                 guard dashboardModel.microphoneGranted else {
-                    dashboardModel.postNotice("请在「设置 → 权限」中允许麦克风访问。", level: .warning,
+                    dashboardModel.postNotice(tr("请在「设置 → 权限」中允许麦克风访问。", "Allow microphone access in Settings → Permissions."), level: .warning,
                                               recoveryAction: .permissions, source: .voicePermissions)
                     return
                 }
@@ -863,7 +883,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             dashboardModel.stopTestTone()
             if dashboardModel.remoteProfile.adapter == .siriRemote {
                 guard !voiceSession.isQueueFull else {
-                    dashboardModel.postNotice("语音队列已满，本次未录音。请稍后重试。", level: .warning)
+                    dashboardModel.postNotice(tr("语音队列已满，本次未录音。请稍后重试。", "The voice queue is full. No audio was recorded. Try again shortly."), level: .warning)
                     return
                 }
                 // Capture conditions may have changed since the connection event.
@@ -1109,9 +1129,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             resumePausedSiriIfNeeded()
             warmUpG10IfReady()
         }
-        if let item = statusMenu.item(withTag: 100) {
-            item.title = mode == .mapping ? "模式：映射" : "模式：原生"
-        }
+        statusMenu.item(withTag: 100)?.title = modeTitle
         updateStatusItem()
     }
 
@@ -1142,27 +1160,27 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 try await RemoteMicrophoneInstallation.install()
                 dashboardModel.refreshDevices()
                 if synchronizing {
-                    dashboardModel.postNotice("虚拟麦克风组件已同步更新。系统音频服务已重启，请在语音应用中确认输入设备。", level: .success)
+                    dashboardModel.postNotice(tr("虚拟麦克风组件已同步更新。系统音频服务已重启，请在语音应用中确认输入设备。", "Virtual microphone updated and system audio restarted. Check the input device in your dictation app."), level: .success)
                     return
                 }
                 let receiver = dashboardModel.outputDevices.first { $0.id == dashboardModel.outputUID }?.name
                 let alert = NSAlert()
-                alert.messageText = "安装完成"
+                alert.messageText = tr("安装完成", "Installation complete")
                 alert.informativeText = VoiceSetupGuidance.installationComplete(receiverName: receiver)
-                alert.addButton(withTitle: "打开连接与语音")
-                alert.addButton(withTitle: "完成")
+                alert.addButton(withTitle: tr("打开连接与语音", "Open Connection & voice"))
+                alert.addButton(withTitle: tr("完成", "Done"))
                 if alert.runModal() == .alertFirstButtonReturn {
                     dashboardModel.page = .connection
                     showWindow()
                 }
             } catch is CancellationError {
                 if synchronizing {
-                    dashboardModel.postNotice("麦克风组件更新已取消，可在「连接与语音」中继续更新。", level: .warning,
+                    dashboardModel.postNotice(tr("麦克风组件更新已取消，可在「连接与语音」中继续更新。", "Update canceled. Resume in Connection & voice."), level: .warning,
                                               recoveryAction: .connection, source: .microphoneUpdate)
                 }
                 return
             } catch {
-                dashboardModel.postNotice("麦克风组件安装失败：\(error.localizedDescription)", level: .error,
+                dashboardModel.postNotice(tr("麦克风组件安装失败：\(error.localizedDescription)", "Microphone installation failed: \(error.localizedDescription)"), level: .error,
                                           recoveryAction: .connection, source: .microphoneUpdate)
             }
         }
@@ -1182,11 +1200,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             do {
                 try await RemoteMicrophoneInstallation.uninstall()
                 dashboardModel.refreshDevices()
-                showAlert(title: "已卸载", message: "虚拟麦克风组件已移除。语音应用中如仍选择该设备，请改为其他麦克风。")
+                showAlert(title: tr("已卸载", "Uninstalled"), message: tr("虚拟麦克风组件已移除。语音应用中如仍选择该设备，请改为其他麦克风。", "The virtual microphone has been removed. Select a different microphone in your dictation app."))
             } catch is CancellationError {
                 return
             } catch {
-                showAlert(title: "卸载失败", message: error.localizedDescription)
+                showAlert(title: tr("卸载失败", "Uninstall failed"), message: error.localizedDescription)
             }
         }
     }
@@ -1362,16 +1380,16 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 for notice in dashboardModel.actionNotices { dashboardModel.dismissNotice(notice.id) }
                 dashboardModel.page = .about
                 let details = (1...12).map {
-                    "第 \($0) 项：配置文件包含无法识别的按键方案。请检查备份版本、文件访问权限，以及对应遥控器的方案设置。"
+                    tr("第 \($0) 项：配置文件包含无法识别的按键方案。请检查备份版本、文件访问权限，以及对应遥控器的方案设置。", "Item \($0): Unknown profile. Check the backup version, file permissions and profiles for this remote.")
                 }.joined(separator: "\n")
-                dashboardModel.postNotice("导入失败：\n" + details + "\n错误详情结束。", level: .error,
+                dashboardModel.postNotice(tr("导入失败：\n", "Import failed:\n") + details + tr("\n错误详情结束。", "\nEnd of error details."), level: .error,
                     recoveryAction: .configuration, source: .configurationImport)
             } else if importFailureDetailsPreview {
                 dashboardModel.page = .about
             } else if audioFailurePreview {
                 for notice in dashboardModel.actionNotices { dashboardModel.dismissNotice(notice.id) }
                 dashboardModel.page = .connection
-                dashboardModel.audioOutputState = .failed("无法启动所选接收设备：设备已断开或麦克风组件未加载。请刷新音频设备，重新选择接收设备，必要时重新安装麦克风组件后发送测试音。")
+                dashboardModel.audioOutputState = .failed(tr("无法启动所选接收设备：设备已断开或麦克风组件未加载。请刷新音频设备，重新选择接收设备，必要时重新安装麦克风组件后发送测试音。", "Couldn’t start the selected output. The device disconnected or the microphone component didn’t load. Refresh the device list, select an output and reinstall the microphone if needed. Then send a test tone."))
             } else if permissionNoticePreview {
                 dashboardModel.dismissDeletionUndo()
                 dashboardModel.page = .connection
@@ -1383,7 +1401,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             } else if deletionPreview {
                 let phrase = dashboardModel.phrases[0]
                 let macro = dashboardModel.addMacro()
-                dashboardModel.renameMacro(macro, name: "检查并提交结果")
+                dashboardModel.renameMacro(macro, name: tr("检查并提交结果", "Review and submit"))
                 dashboardModel.updateMacroSteps([MacroStep(mapping: ButtonMapping(action: .phrase,
                     referenceID: phrase.id.uuidString))], for: macro)
                 let originalRemoteID = dashboardModel.remoteProfile.id
@@ -1459,8 +1477,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 }
                 let isNewProfile = index == pages.count + 3
                 let nameEditor = profileNamePreview ? previewHost(rootView: ProfileNameSheet(
-                    title: isNewProfile ? "新建按键方案" : "重命名按键方案", symbol: isNewProfile ? "plus" : "pencil",
-                    confirmTitle: isNewProfile ? "创建" : "保存", name: .constant(isNewProfile ? "" : dashboardModel.activeProfileName),
+                    title: isNewProfile ? tr("新建按键方案", "New profile") : tr("重命名按键方案", "Rename profile"), symbol: isNewProfile ? "plus" : "pencil",
+                    confirmTitle: isNewProfile ? tr("创建", "Create") : tr("保存", "Save"), name: .constant(isNewProfile ? "" : dashboardModel.activeProfileName),
                     prefix: dashboardModel.profileDisplayPrefix, validateName: { _ in nil }, onCancel: {}, onConfirm: {})
                     .background(Color(nsColor: .windowBackgroundColor))) : nil
                 nameEditor?.frame = NSRect(x: 0, y: 0, width: 420, height: 200)
@@ -1495,7 +1513,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                     var backup = dashboardModel.configurationBackup()
                     backup.phrases = Array(backup.phrases.prefix(3))
                     if let prepared = try? PreparedConfiguration(backup, remoteProfile: dashboardModel.remoteProfile) {
-                        let preview = ConfigurationImportPreview(source: "RcHarness-配置备份.json", isRecovery: false,
+                        let preview = ConfigurationImportPreview(source: tr("RcHarness-配置备份.json", "RcHarness-backup.json"), isRecovery: false,
                             current: ConfigurationCounts(dashboardModel.configurationBackup()), prepared: prepared)
                         let content = previewHost(rootView: ConfigurationImportSheet(model: dashboardModel, preview: preview)
                             .background(Color(nsColor: .windowBackgroundColor)))
@@ -1517,8 +1535,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                     }
                 }
                 if macroEditorPreview {
-                    try? dashboardModel.saveCustomMacroTag(name: "日常工作")
-                    try? dashboardModel.saveCustomMacroTag(name: "演示")
+                    try? dashboardModel.saveCustomMacroTag(name: tr("日常工作", "Work"))
+                    try? dashboardModel.saveCustomMacroTag(name: tr("演示", "Demo"))
                     let manager = previewHost(rootView: MacroTagManagementSheet(model: dashboardModel)
                         .background(Color(nsColor: .windowBackgroundColor)))
                     manager.frame.size = manager.fittingSize
@@ -1650,8 +1668,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         if preview.remoteProfile.adapter == .siriRemote {
             preview.setSiriMicrophoneStatus(.liveReady)
         } else if preview.remoteProfile.supportsBLEVoice {
-            preview.voiceReady = true
-            preview.voiceStatus = "语音服务已连接"
+            preview.setVoice(status: tr("语音服务已连接", "Voice service connected"), ready: true, battery: nil)
         }
         preview.microphoneInstalled = true
         preview.microphoneComponentPresent = true
@@ -1684,10 +1701,10 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     private func updateStatusItem() {
         DispatchQueue.main.async {
-            let connection = self.hid.isConnected ? "遥控器已连接" : "遥控器未连接"
-            let voice = self.voice.isReady ? " · 语音已就绪" : ""
-            let mode = self.dashboardModel?.mouseModeEnabled == true ? "鼠标模式"
-                : (self.mode == .mapping ? "映射模式" : "原生模式")
+            let connection = self.hid.isConnected ? tr("遥控器已连接", "Remote connected") : tr("遥控器未连接", "Remote disconnected")
+            let voice = self.voice.isReady ? tr(" · 语音已就绪", " · Voice ready") : ""
+            let mode = self.dashboardModel?.mouseModeEnabled == true ? tr("鼠标模式", "Mouse mode")
+                : (self.mode == .mapping ? tr("映射模式", "Mapping mode") : tr("原生模式", "Native mode"))
             let description = "\(AppInfo.displayName) · \(connection)\(voice) · \(mode)"
             self.statusItem.button?.toolTip = description
             self.statusItem.button?.setAccessibilityHelp(description)

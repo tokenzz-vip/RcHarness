@@ -215,13 +215,12 @@ impl Canvas {
                 c.text,
                 DT_CENTER,
             );
-            let title = &cards[i][1];
-            let short = self.short_title(title, 2 * half_width);
-            let ink = if title == "未分配" {
-                c.muted
+            let (title, ink) = if cards[i][1].is_empty() {
+                (tr("未分配", "Unassigned"), c.muted)
             } else {
-                c.text
+                (cards[i][1].as_str(), c.text)
             };
+            let short = self.short_title(title, 2 * half_width);
             self.label(
                 rect(
                     cx - half_width,

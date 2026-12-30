@@ -8,10 +8,10 @@ enum MacroExecutionError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .circularReference(let name): "组合动作「\(name)」存在循环引用，请修改后重试。"
-        case .missingReference: "组合动作中的引用未设置或已删除，请重新选择。"
-        case .tooManySteps: "组合动作展开后超过 100 个步骤，请减少步骤或嵌套调用。"
-        case .unsupportedAction: "组合动作不支持模式切换、切换应用、打开应用列表、唤出常用语或查看快捷键，请移除该步骤后重试。"
+        case .circularReference(let name): tr("组合动作「\(name)」存在循环引用，请修改后重试。", "“\(name)” contains a circular reference. Edit the macro and try again.")
+        case .missingReference: tr("组合动作中的引用未设置或已删除，请重新选择。", "A macro reference is missing or was deleted. Select another item.")
+        case .tooManySteps: tr("组合动作展开后超过 100 个步骤，请减少步骤或嵌套调用。", "This macro expands to over 100 steps. Remove steps or nested macros.")
+        case .unsupportedAction: tr("组合动作不支持模式切换、切换应用、打开应用列表、唤出常用语或查看快捷键，请移除该步骤后重试。", "Macros can’t switch modes or apps, open the app list or phrases, or show shortcuts. Remove this step and try again.")
         }
     }
 }

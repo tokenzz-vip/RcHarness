@@ -2,6 +2,7 @@
 //! changed from idle to recording, or 350 ms have passed since the shortcut.
 //! Every probe has its own reply channel and stays off the Bluetooth thread.
 use super::{RecorderProbe, audio::Output};
+use rcharness_core::language::tr;
 use std::sync::mpsc::{Receiver, TryRecvError};
 
 pub(super) struct Gate {
@@ -62,7 +63,11 @@ impl Gate {
     ) -> Result<(), String> {
         if let Some(waiting) = gate {
             if waiting.buffered.len() + pcm.len() > 16_000 {
-                return Err("音频输出积压，请检查接收设备".into());
+                return Err(tr(
+                    "音频输出积压，请检查接收设备",
+                    "Audio output backed up. Check the receiver.",
+                )
+                .into());
             }
             waiting.buffered.extend(pcm);
             return Ok(());

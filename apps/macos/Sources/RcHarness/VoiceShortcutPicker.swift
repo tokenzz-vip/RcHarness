@@ -32,7 +32,7 @@ struct VoiceShortcutPicker: View {
 
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
-            Text("快捷键").font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
+            Text(tr("快捷键", "Shortcut")).font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
             HStack(spacing: 6) {
                 ForEach(Array(choice.keys.enumerated()), id: \.element.id) { index, key in
                     if index > 0 { Text("+").foregroundStyle(.tertiary) }
@@ -79,8 +79,9 @@ private struct VoiceShortcutPopoverAnchor: NSViewRepresentable {
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.configuration = self
-        button.setAccessibilityLabel("\(mode == .hold ? "长按" : "点按")快捷键，当前：\(shortcut.label)")
-        button.setAccessibilityHelp("打开按键选择面板")
+        let title = mode == .hold ? tr("长按快捷键", "Hold shortcut") : tr("点按快捷键", "Tap shortcut")
+        button.setAccessibilityLabel(tr("\(title)，当前：\(shortcut.localizedLabel)", "\(title), currently \(shortcut.localizedLabel)"))
+        button.setAccessibilityHelp(tr("打开按键选择面板", "Choose shortcut keys"))
     }
 
     static func dismantleNSView(_ view: NSButton, coordinator: Coordinator) {
@@ -155,7 +156,7 @@ struct VoiceShortcutSelectionPanel: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 4) {
-                Text(mode == .hold ? "长按快捷键" : "点按快捷键")
+                Text(mode == .hold ? tr("长按快捷键", "Hold shortcut") : tr("点按快捷键", "Tap shortcut"))
                     .font(SettingsStyle.Typography.dialogTitle)
                 Text(selectionHint)
                     .font(SettingsStyle.Typography.body)
@@ -178,13 +179,13 @@ struct VoiceShortcutSelectionPanel: View {
             .frame(maxHeight: .infinity)
             Divider()
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Text("已选 \(selected.count) / \(mode == .hold ? 1 : 2)")
+                Text(tr("已选 \(selected.count) / \(mode == .hold ? 1 : 2)", "\(selected.count) / \(mode == .hold ? 1 : 2) selected"))
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
                 Spacer()
-                Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
-                Button("使用快捷键") { if let choice { onConfirm(choice) } }
+                Button(tr("取消", "Cancel"), action: onCancel).keyboardShortcut(.cancelAction)
+                Button(tr("使用快捷键", "Use shortcut")) { if let choice { onConfirm(choice) } }
                     .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
                     .disabled(choice == nil)
             }
@@ -195,8 +196,10 @@ struct VoiceShortcutSelectionPanel: View {
     }
 
     private var selectionHint: String {
-        if mode == .hold { return "选择一个按键，点击其他按键即可更换" }
-        return selected.count == 2 ? "已选满两个按键，先取消一个即可更换" : "选择一个或两个按键，再次点击可取消"
+        if mode == .hold { return tr("选择一个按键，点击其他按键即可更换", "Choose one key. Click another to switch.") }
+        return selected.count == 2
+            ? tr("已选满两个按键，先取消一个即可更换", "Deselect a key before choosing another.")
+            : tr("选择一个或两个按键，再次点击可取消", "Choose one or two keys. Click again to deselect.")
     }
 
     private func keyButton(_ key: VoiceShortcutKey) -> some View {
@@ -225,9 +228,10 @@ private struct VoiceShortcutKeyButton: View {
                     .font(.system(size: 16, weight: .medium))
                     .frame(width: 24, height: 24)
                     .background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 4))
-                Text(key == .function ? "地球键" : key.label.replacingOccurrences(of: "侧", with: ""))
+                Text(key == .function ? tr("地球键", "Globe") : key.localizedLabel.replacingOccurrences(of: "侧", with: ""))
                     .font(.system(size: 13, weight: .regular))
                     .lineLimit(1)
+                    .minimumScaleFactor(0.84)
                 Spacer(minLength: 0)
                 Image(systemName: "checkmark")
                     .font(.system(size: 11, weight: .semibold))
@@ -247,13 +251,15 @@ private struct VoiceShortcutKeyButton: View {
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
-        .accessibilityLabel(key.label)
-        .accessibilityValue(selected ? "已选择" : "未选择")
-        .help(isEnabled ? key.label : "最多选择两个按键，先取消一个已选按键即可更换")
+        .accessibilityLabel(key.localizedLabel)
+        .accessibilityValue(selected ? tr("已选择", "Selected") : tr("未选择", "Not selected"))
+        .help(isEnabled ? key.localizedLabel : tr("最多选择两个按键，先取消一个已选按键即可更换", "Choose up to two keys. Deselect one before choosing another."))
     }
 }
 
 private extension VoiceShortcutKey {
+    var localizedLabel: String { RecordedShortcut.localizedLabel(label) }
+
     var glyph: String {
         switch self {
         case .function: "fn"
@@ -264,8 +270,8 @@ private extension VoiceShortcutKey {
     }
     var pickerLabel: String {
         switch self {
-        case .function: "Fn / 地球键"
-        default: label.replacingOccurrences(of: "Command", with: "⌘")
+        case .function: localizedLabel
+        default: localizedLabel.replacingOccurrences(of: "Command", with: "⌘")
             .replacingOccurrences(of: "Option", with: "⌥").replacingOccurrences(of: "Control", with: "⌃")
         }
     }

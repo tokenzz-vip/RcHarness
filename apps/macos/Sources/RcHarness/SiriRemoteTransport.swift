@@ -50,16 +50,19 @@ final class SiriRemoteTransport: SiriLiveTransport {
 
     func prepareLive(receive: @escaping (SiriRemoteTransportEvent) -> Void) {
         guard SiriServiceRegistration.state == .enabled else {
-            receive(.failure("请先在系统设置中允许 Siri Remote 语音服务在后台运行。"))
+            receive(.failure(tr("请先在系统设置中允许 Siri Remote 语音服务在后台运行。",
+                "Allow the Siri Remote voice service to run in the background in System Settings.")))
             return
         }
         let controls = SiriRemoteSource.managementDevices().map(\.source)
         guard let product = selectedProduct, controls.contains(where: { $0.productID == product }) else {
-            receive(.failure("未找到所选型号的 Siri Remote，请检查蓝牙连接或切换型号。"))
+            receive(.failure(tr("未找到所选型号的 Siri Remote，请检查蓝牙连接或切换型号。",
+                "No Siri Remote of this model was found. Check Bluetooth or choose another model.")))
             return
         }
         guard let remotes = SiriRemoteSource.liveSources(product: product, in: controls) else {
-            receive(.failure("无法区分已连接的 Siri Remote，请重新连接后再启用。"))
+            receive(.failure(tr("无法区分已连接的 Siri Remote，请重新连接后再启用。",
+                "The connected Siri Remotes could not be distinguished. Reconnect your remote and try again.")))
             return
         }
         // Both processes check the inventory while opening the session only.
@@ -74,21 +77,23 @@ final class SiriRemoteTransport: SiriLiveTransport {
     func open(source: SiriRemoteSource, receive: @escaping (SiriRemoteTransportEvent) -> Void) {
         close()
         guard service.hasConfirmedLiveSession else {
-            receive(.failure("实时诊断已结束，请重新启用遥控器麦克风。"))
+            receive(.failure(tr("实时诊断已结束，请重新启用遥控器麦克风。", "Live diagnostics ended. Enable the remote microphone again.")))
             return
         }
         guard SiriServiceRegistration.state == .enabled else {
-            receive(.failure("请先在系统设置中允许 Siri Remote 语音服务在后台运行。"))
+            receive(.failure(tr("请先在系统设置中允许 Siri Remote 语音服务在后台运行。",
+                "Allow the Siri Remote voice service to run in the background in System Settings.")))
             return
         }
         let controls = SiriRemoteSource.managementDevices()
         guard let product = selectedProduct,
               let control = source.liveControl(for: product, in: controls, source: { $0.source }) else {
-            receive(.failure("无法确定按下 Siri 键的遥控器，请检查连接后重试。"))
+            receive(.failure(tr("无法确定按下 Siri 键的遥控器，请检查连接后重试。",
+                "Couldn’t identify which remote sent the Siri button press. Check the connection and try again.")))
             return
         }
         guard IOHIDDeviceOpen(control.device, 0) == kIOReturnSuccess else {
-            receive(.failure("无法打开这只 Siri Remote 的麦克风管理接口，请重新连接。"))
+            receive(.failure(tr("无法打开这只 Siri Remote 的麦克风管理接口，请重新连接。", "Couldn’t open microphone controls. Reconnect this Siri Remote.")))
             return
         }
         device = control.device
@@ -123,14 +128,16 @@ final class SiriRemoteTransport: SiriLiveTransport {
         // Only this button owner's management interface receives the pair.
         // A single "on" byte also occurs in unrelated BLE writes.
         if verifyControl, Self.setMicrophone(device, enabled: false) != kIOReturnSuccess {
-            receive(.failure("无法核对这只 Siri Remote 的麦克风控制指令，请松开侧键后重试。"))
+            receive(.failure(tr("无法核对这只 Siri Remote 的麦克风控制指令，请松开侧键后重试。",
+                "Couldn’t verify the microphone command for this Siri Remote. Release the side button and try again.")))
             return
         }
         let result = Self.setMicrophone(device, enabled: true)
         activated = result == kIOReturnSuccess
         if !activated {
             let code = String(format: "0x%08x", UInt32(bitPattern: result))
-            receive(.failure("遥控器未接受麦克风启用指令（\(code)），请松开侧键后重新连接。"))
+            receive(.failure(tr("遥控器未接受麦克风启用指令（\(code)），请松开侧键后重新连接。",
+                "The remote rejected the microphone command (\(code)). Release the side button and reconnect.")))
         }
     }
 

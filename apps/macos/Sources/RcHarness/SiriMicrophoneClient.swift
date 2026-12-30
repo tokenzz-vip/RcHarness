@@ -45,7 +45,7 @@ final class SiriMicrophoneClient: SiriServiceChecking {
         case .clearConflictWithConsent: live = false
         }
         guard let command = SiriMicrophoneIPC.encode(request) else {
-            receive(.failure("无法核对 Siri Remote 的语音请求。"))
+            receive(.failure(tr("无法核对 Siri Remote 的语音请求。", "Couldn’t verify the Siri Remote voice request.")))
             return
         }
         let current = revision
@@ -53,7 +53,7 @@ final class SiriMicrophoneClient: SiriServiceChecking {
                                                              UInt64(XPC_CONNECTION_MACH_SERVICE_PRIVILEGED))
         guard SiriMicrophoneIPC.secure(connection, peer: SiriMicrophoneIPC.serviceID) else {
             xpc_connection_cancel(connection)
-            receive(.failure("无法验证 Siri Remote 语音服务的签名。"))
+            receive(.failure(tr("无法验证 Siri Remote 语音服务的签名。", "Couldn’t verify the signature of the Siri Remote voice service.")))
             return
         }
         self.connection = connection
@@ -63,8 +63,12 @@ final class SiriMicrophoneClient: SiriServiceChecking {
                 guard let response = SiriMicrophoneIPC.decode(object, as: SiriServiceReply.self) else {
                     let clearing = self.clearGrant != nil
                     self.revoke()
-                    receive(.failure(clearing ? "语音服务连接中断，请稍后重新检查配置。若刚更新应用，请等待 15 秒后重试。"
-                                                : "Siri Remote 语音服务连接中断。若刚更新应用，请等待 15 秒后重试。否则请检查后台运行许可和应用签名。"))
+                    let message = clearing
+                        ? tr("语音服务连接中断，请稍后重新检查配置。若刚更新应用，请等待 15 秒后重试。",
+                             "The voice service disconnected. Check the settings again shortly. If you just updated, wait 15 seconds and try again.")
+                        : tr("Siri Remote 语音服务连接中断。若刚更新应用，请等待 15 秒后重试。否则请检查后台运行许可和应用签名。",
+                             "The Siri Remote voice service disconnected. If you just updated, wait 15 seconds and try again. Otherwise, check background permissions and the app signature.")
+                    receive(.failure(message))
                     return
                 }
                 switch response {
@@ -75,12 +79,12 @@ final class SiriMicrophoneClient: SiriServiceChecking {
                         guard let self, self.revision == current else { return }
                         if self.clearGrant != nil && SiriServiceRegistration.sayAllRunning() {
                             self.revoke()
-                            receive(.failure("请先从菜单栏退出 SayAll（RemoteMic），再重新检查。"))
+                            receive(.failure(tr("请先从菜单栏退出 SayAll（RemoteMic），再重新检查。", "Quit SayAll (RemoteMic) from the menu bar and check again.")))
                             return
                         }
                         guard let peer = self.connection, let message = self.grant.message(key: "grant") else {
                             self.revoke()
-                            receive(.failure("无法向 Siri Remote 语音服务提交本次授权。"))
+                            receive(.failure(tr("无法向 Siri Remote 语音服务提交本次授权。", "Couldn’t send authorization to the Siri Remote voice service.")))
                             return
                         }
                         xpc_connection_send_message(peer, message)
@@ -94,7 +98,8 @@ final class SiriMicrophoneClient: SiriServiceChecking {
                     guard status == 0 else {
                         AudioDiagnostics.log("[RcHarness] Siri Remote live grant invalid after handoff status=\(status)")
                         self.revoke()
-                        receive(.failure("管理员授权在提交到蓝牙服务前已失效（\(status)）。"))
+                        receive(.failure(tr("管理员授权在提交到蓝牙服务前已失效（\(status)）。",
+                            "Administrator authorization expired before reaching the Bluetooth service (\(status)).")))
                         return
                     }
                     self.liveLink.open { [weak self] event in
@@ -107,7 +112,7 @@ final class SiriMicrophoneClient: SiriServiceChecking {
                         case .ready:
                             AudioDiagnostics.log("[RcHarness] Siri Remote Bluetooth live authorization confirmed")
                             guard let peer = self.connection, let seal = SiriMicrophoneIPC.encode(SiriLiveCommand.seal)
-                            else { receive(.failure("无法结束临时管理员授权。")); return }
+                            else { receive(.failure(tr("无法结束临时管理员授权。", "Couldn’t end temporary administrator authorization."))); return }
                             self.sealing = true
                             xpc_connection_send_message(peer, seal)
                         default: receive(event)
@@ -151,11 +156,21 @@ final class SiriServiceRegistration: ObservableObject {
         var clearable: SiriDiagnosticConflict?
         var sourcesDiffer = false
 
+        static func description(for flags: SiriDiagnosticConflict.Flags) -> String {
+            guard AppLanguage.isEnglish else { return SiriLiveConfiguration.Issue.diagnosticsInUse(flags).message }
+            switch flags {
+            case .fileTracing: return "Bluetooth diagnostic file tracing is on. Settings were left unchanged."
+            case .authenticationDisabled: return "Extra authentication for Bluetooth diagnostics is off. Settings were left unchanged."
+            case .both: return "Bluetooth diagnostic file tracing is on and extra authentication is off. Settings were left unchanged."
+            }
+        }
+
         static func offeringClear(_ conflict: SiriDiagnosticConflict) -> Self {
-            let message = SiriLiveConfiguration.Issue.diagnosticsInUse(conflict.flags).message
+            let message = description(for: conflict.flags)
             let action = conflict.cacheOnly
-                ? "配置文件已清空，系统仍保留旧值。可清除冲突配置后再启用麦克风。"
-                : "请先退出其他遥控器语音应用。若设置未恢复，可清除冲突配置。"
+                ? tr("配置文件已清空，系统仍保留旧值。可清除冲突配置后再启用麦克风。",
+                    "The file is empty, but macOS still has the previous settings. Clear the conflict and enable the microphone again.")
+                : tr("请先退出其他遥控器语音应用。若设置未恢复，可清除冲突配置。", "Quit other remote voice apps first. If the settings don’t revert, clear the conflict.")
             return Self(message: message + "\n" + action, clearable: conflict)
         }
     }
@@ -178,23 +193,26 @@ final class SiriServiceRegistration: ObservableObject {
             let fileFlags = try SiriLiveConfiguration.conflict(in: persisted)
             guard let flags = fileFlags ?? cachedFlags else {
                 guard !SiriLiveConfiguration.compatibleBaseline(current, persisted) else { return nil }
-                return Conflict(message: "配置文件与系统偏好不一致，请稍后重新检查。", sourcesDiffer: true)
+                return Conflict(message: tr("配置文件与系统偏好不一致，请稍后重新检查。",
+                    "The file and system settings differ. Check again shortly."), sourcesDiffer: true)
             }
-            let message = SiriLiveConfiguration.Issue.diagnosticsInUse(flags).message
+            let message = Conflict.description(for: flags)
             if sayAllRunning() {
-                return Conflict(message: message + "\n请从菜单栏退出 SayAll（RemoteMic），再重新检查。")
+                return Conflict(message: message + tr("\n请从菜单栏退出 SayAll（RemoteMic），再重新检查。",
+                    "\nQuit SayAll (RemoteMic) from the menu bar and check again."))
             }
             // The service accepts a cache-only cleanup only for an empty file.
             // Otherwise it requires matching snapshots, including unrelated keys.
             let cacheOnly = persisted.isEmpty
             guard cacheOnly || current as NSDictionary == persisted as NSDictionary else {
-                return Conflict(message: message + "\n配置文件与系统偏好不一致，请稍后重新检查。", sourcesDiffer: true)
+                return Conflict(message: message + tr("\n配置文件与系统偏好不一致，请稍后重新检查。",
+                    "\nThe file and system settings differ. Check again shortly."), sourcesDiffer: true)
             }
             return .offeringClear(.init(flags, cacheOnly: cacheOnly))
         } catch let issue as SiriLiveConfiguration.Issue {
             return Conflict(message: issue.message)
         } catch {
-            return Conflict(message: "暂时无法读取蓝牙诊断配置，请稍后重新检查。")
+            return Conflict(message: tr("暂时无法读取蓝牙诊断配置，请稍后重新检查。", "Couldn’t read Bluetooth diagnostics settings. Check again shortly."))
         }
     }
 
@@ -291,7 +309,8 @@ final class SiriServiceRegistration: ObservableObject {
         // Restored preferences can be visible before the daemon finishes
         // reloading them. Only a new request needs this check, never an attach.
         if recoveryPending() {
-            conflict = Conflict(message: "上次蓝牙诊断尚未结束，请稍后重新检查。")
+            conflict = Conflict(message: tr("上次蓝牙诊断尚未结束，请稍后重新检查。",
+                "The previous Bluetooth diagnostics session is still running. Check again shortly."))
             return
         }
         conflict = inspect()
@@ -313,7 +332,8 @@ final class SiriServiceRegistration: ObservableObject {
         guard profile.adapter == .siriRemote, !clearing else { return false }
         cancelInstallation()
         guard install || !recoveryPending() else {
-            result = "蓝牙诊断尚未恢复完成，请稍后再移除语音服务。"
+            result = tr("蓝牙诊断尚未恢复完成，请稍后再移除语音服务。",
+                "Bluetooth diagnostics settings are still being restored. Wait before removing the voice service.")
             return false
         }
         result = ""
@@ -321,7 +341,7 @@ final class SiriServiceRegistration: ObservableObject {
             try register(install)
             refresh()
             if install && status == .absent {
-                result = "语音服务未能注册，请重试。"
+                result = tr("语音服务未能注册，请重试。", "Couldn’t register the voice service. Try again.")
                 return false
             }
             return true
@@ -330,7 +350,7 @@ final class SiriServiceRegistration: ObservableObject {
             // SMAppService can return EPERM while successfully adding a
             // pending daemon to Login Items. Its current status is authoritative.
             if install && status == .pending { return true }
-            result = "语音服务操作失败。\(error.localizedDescription)"
+            result = tr("语音服务操作失败。\(error.localizedDescription)", "The voice service failed. \(error.localizedDescription)")
             return false
         }
     }
@@ -341,7 +361,7 @@ final class SiriServiceRegistration: ObservableObject {
         guard status == .absent, profile.adapter == .siriRemote, let product = profile.productID,
               !clearing, !restoring else { return }
         guard let remotes = SiriRemoteSource.liveSources(product: product, in: sources()) else {
-            result = "无法确认已连接的 Siri Remote，请检查连接后重试。"
+            result = tr("无法确认已连接的 Siri Remote，请检查连接后重试。", "Couldn’t identify the Siri Remote. Check the connection and try again.")
             return
         }
         guard changeRegistration(for: profile, install: true) else { return }
@@ -355,7 +375,7 @@ final class SiriServiceRegistration: ObservableObject {
         cancelInstallation()
         guard status == .enabled, profile.id == installation.profileID, let product = profile.productID else { return false }
         guard SiriRemoteSource.liveSources(product: product, in: sources()) == installation.remotes else {
-            result = "已连接的 Siri Remote 有变化，请重新启用遥控器麦克风。"
+            result = tr("已连接的 Siri Remote 有变化，请重新启用遥控器麦克风。", "The connected Siri Remote changed. Enable the microphone again.")
             return false
         }
         return true
@@ -372,28 +392,28 @@ final class SiriServiceRegistration: ObservableObject {
         guard status == .enabled else { return }
         checkConfiguration()
         guard conflict?.clearable == confirmed else {
-            result = "蓝牙诊断状态已变化，未清除配置。"
+            result = tr("蓝牙诊断状态已变化，未清除配置。", "Bluetooth diagnostics changed. No settings were cleared.")
             return
         }
         let current = revision
         operation = .authorizeClear
-        result = "正在核对蓝牙诊断设置"
+        result = tr("正在核对蓝牙诊断设置", "Checking Bluetooth diagnostics settings")
         timeout = schedule(180) { [weak self] in
-            self?.finish("管理员验证超时，操作已结束。")
+            self?.finish(tr("管理员验证超时，操作已结束。", "Administrator approval timed out. The operation stopped."))
         }
         client.clearConflict(product: product, conflict: confirmed) { [weak self] event in
             guard let self, self.clearing, self.operation != .verifyClear, self.revision == current else { return }
             switch event {
             case .authorizing:
-                self.result = "请在 macOS 弹窗中完成管理员验证"
+                self.result = tr("请在 macOS 弹窗中完成管理员验证", "Confirm administrator access in the macOS dialog")
             case .authorizationSubmitted:
                 self.operation = .commitClear
-                self.result = "正在清除冲突配置"
+                self.result = tr("正在清除冲突配置", "Clearing conflicting settings")
                 self.timeout?.cancel()
                 self.timeout = self.schedule(9) { [weak self] in
-                    self?.finish("未收到清除结果，请重新检查配置。")
+                    self?.finish(tr("未收到清除结果，请重新检查配置。", "No result received. Check the settings again."))
                 }
-            case .authorizationCancelled: self.finish("已取消清除。")
+            case .authorizationCancelled: self.finish(tr("已取消清除。", "Reset canceled."))
             case .ready:
                 self.operation = .verifyClear
                 self.verifyClear(remaining: 12)
@@ -408,7 +428,7 @@ final class SiriServiceRegistration: ObservableObject {
     private func verifyClear(remaining: Int) {
         timeout?.cancel()
         if remaining > 0, recoveryPending() || inspect()?.sourcesDiffer == true {
-            result = "正在等待系统同步蓝牙诊断设置"
+            result = tr("正在等待系统同步蓝牙诊断设置", "Waiting for macOS to sync Bluetooth diagnostics settings")
             let current = revision
             timeout = schedule(1) { [weak self] in
                 guard let self, self.revision == current, self.operation == .verifyClear else { return }
@@ -417,7 +437,9 @@ final class SiriServiceRegistration: ObservableObject {
             return
         }
         finish("")
-        result = conflict == nil ? "已清除冲突配置，麦克风保持关闭。" : "未能确认配置已清除，请重新检查。"
+        result = conflict == nil
+            ? tr("已清除冲突配置，麦克风保持关闭。", "Conflicting settings cleared. The microphone is still off.")
+            : tr("未能确认配置已清除，请重新检查。", "Couldn’t confirm that the settings were cleared. Check again.")
     }
 
     func cancel() {

@@ -5,7 +5,7 @@ enum StatisticsRange: String, CaseIterable, Identifiable {
     case day, lastSevenDays, all
     var id: String { rawValue }
     var title: String {
-        switch self { case .day: "今天"; case .lastSevenDays: "最近 7 天"; case .all: "全部" }
+        switch self { case .day: tr("今天", "Today"); case .lastSevenDays: tr("最近 7 天", "Last 7 days"); case .all: tr("全部", "All time") }
     }
 }
 
@@ -21,19 +21,19 @@ struct StatisticsPage: View {
         let summary = UsageSummary(usage: store.usage, range: range)
         let recordedButtons = summary.buttonRanking.filter { $0.value > 0 }
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-            Text("统计所选时段内所有遥控器的使用情况，同名按键合并计数。")
+            Text(tr("统计所选时段内所有遥控器的使用情况，同名按键合并计数。", "Includes all remotes for this period. Buttons with the same name are counted together."))
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                metric("按键总次数", value: "\(summary.pressCount)")
-                metric("语音时长", value: duration(summary.voiceSeconds))
-                metric("使用天数", value: "\(summary.activeDays)")
-                metric("最长单次语音", value: duration(summary.sessions.first?.seconds ?? 0))
+                metric(tr("按键总次数", "Button presses"), value: "\(summary.pressCount)")
+                metric(tr("语音时长", "Voice time"), value: duration(summary.voiceSeconds))
+                metric(tr("使用天数", "Active days"), value: "\(summary.activeDays)")
+                metric(tr("最长单次语音", "Longest session"), value: duration(summary.sessions.first?.seconds ?? 0))
             }
             if summary.activeDays == 0 && summary.sessions.isEmpty {
                 SettingsPanel {
-                    SettingsEmpty(symbol: "chart.bar", title: "此时间范围内还没有使用记录",
-                                  detail: "使用遥控器按键或语音后，这里会显示次数、时长和排行。统计仅保存在这台 Mac。")
+                    SettingsEmpty(symbol: "chart.bar", title: tr("此时间范围内还没有使用记录", "No activity in this period"),
+                                  detail: tr("使用遥控器按键或语音后，这里会显示次数、时长和排行。统计仅保存在这台 Mac。", "Press a button or use dictation to see counts, durations and rankings. Data stays on this Mac."))
                 }
             } else {
                 HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
@@ -41,9 +41,9 @@ struct StatisticsPage: View {
                     usageChart(summary, voice: true)
                 }
                 HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
-                    SettingsPanel("按键使用排行 · 全部按键", symbol: "chart.bar.xaxis") {
+                    SettingsPanel(tr("按键使用排行 · 全部按键", "Most used buttons"), symbol: "chart.bar.xaxis") {
                         if recordedButtons.isEmpty {
-                            Text("此时间范围内还没有按键记录").font(.callout).foregroundStyle(SettingsStyle.secondaryText)
+                            Text(tr("此时间范围内还没有按键记录", "No button presses in this period")).font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                         } else {
                             VStack(spacing: SettingsStyle.Spacing.inline) {
                                 ForEach(Array(recordedButtons.enumerated()), id: \.element.key) { index, entry in
@@ -51,15 +51,15 @@ struct StatisticsPage: View {
                                         rank(index)
                                         Text(ControllerInput(rawValue: entry.key)?.label ?? entry.key).font(SettingsStyle.Typography.body)
                                         Spacer()
-                                        Text("\(entry.value) 次").font(.system(size: 12, design: .monospaced))
+                                        Text(tr("\(entry.value) 次", "\(entry.value)")).font(.system(size: 12, design: .monospaced))
                                     }.frame(minHeight: 24)
                                 }
                             }
                         }
                     }
-                    SettingsPanel("单次语音时长排行 · 前 \(UsageSummary.voiceRankingLimit) 次", symbol: "waveform") {
+                    SettingsPanel(tr("单次语音时长排行 · 前 \(UsageSummary.voiceRankingLimit) 次", "Longest voice sessions · Top \(UsageSummary.voiceRankingLimit)"), symbol: "waveform") {
                         if summary.rankedSessions.isEmpty {
-                            Text("此时间范围内还没有语音记录").font(.callout).foregroundStyle(SettingsStyle.secondaryText)
+                            Text(tr("此时间范围内还没有语音记录", "No voice sessions in this period")).font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                         } else {
                             VStack(spacing: SettingsStyle.Spacing.inline) {
                                 ForEach(Array(summary.rankedSessions.enumerated()), id: \.element.id) { index, session in
@@ -106,14 +106,14 @@ struct StatisticsPage: View {
             HStack(spacing: SettingsStyle.Spacing.inline) {
                 Image(systemName: voice ? "waveform" : "keyboard")
                     .foregroundStyle(colorMode.tint)
-                Text(voice ? "语音时长" : "按键次数").font(SettingsStyle.Typography.panelTitle)
+                Text(voice ? tr("语音时长", "Voice time") : tr("按键次数", "Button presses")).font(SettingsStyle.Typography.panelTitle)
                 Spacer(minLength: 8)
                 Text(summary.chartResolution.title).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             }
             if buckets.contains(where: { voice ? $0.voiceSeconds > 0 : $0.count > 0 }) {
                 chart(buckets, resolution: summary.chartResolution, voice: voice)
             } else {
-                Text("此时间范围内还没有\(voice ? "语音" : "按键")记录")
+                Text(tr("此时间范围内还没有\(voice ? "语音" : "按键")记录", "No \(voice ? "voice sessions" : "button presses") in this period"))
                     .font(.callout).foregroundStyle(SettingsStyle.secondaryText)
                     .frame(maxWidth: .infinity, minHeight: 185)
             }
@@ -122,11 +122,11 @@ struct StatisticsPage: View {
 
     private func chart(_ days: [UsageDay], resolution: UsageChartResolution, voice: Bool) -> some View {
         Chart(days) { day in
-            BarMark(x: .value("日期", day.date, unit: resolution.component), y: .value(voice ? "秒" : "次", voice ? day.voiceSeconds : Double(day.count)), width: .ratio(0.55))
+            BarMark(x: .value(tr("日期", "Date"), day.date, unit: resolution.component), y: .value(voice ? tr("秒", "Seconds") : tr("次", "Presses"), voice ? day.voiceSeconds : Double(day.count)), width: .ratio(0.55))
                 .foregroundStyle(colorMode.tint.opacity(voice ? 0.78 : 1)).cornerRadius(4)
                 .annotation(position: .top, spacing: 4) {
                     if days.count <= 14 {
-                        Text(voice ? "\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1))))秒" : "\(day.count)")
+                        Text(voice ? tr("\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1))))秒", "\(day.voiceSeconds.formatted(.number.precision(.fractionLength(0...1)))) s") : "\(day.count)")
                             .font(SettingsStyle.Typography.caption.weight(.medium)).monospacedDigit()
                             .foregroundStyle(SettingsStyle.secondaryText)
                             .lineLimit(1).minimumScaleFactor(0.75)
@@ -179,7 +179,7 @@ enum UsageChartResolution {
     }
 
     var title: String {
-        switch self { case .day: "按天汇总"; case .month: "按月汇总"; case .year: "按年汇总" }
+        switch self { case .day: tr("按天汇总", "Daily"); case .month: tr("按月汇总", "Monthly"); case .year: tr("按年汇总", "Yearly") }
     }
 
     var axisFormat: Date.FormatStyle {
@@ -221,6 +221,7 @@ struct UsageSummary {
         startDate = start
         endDate = today
         var dateFormat = Date.FormatStyle.dateTime.year().month(.twoDigits).day(.twoDigits)
+        dateFormat.locale = AppLanguage.locale
         dateFormat.calendar = calendar
         dateFormat.timeZone = calendar.timeZone
         let firstLabel = start.formatted(dateFormat)

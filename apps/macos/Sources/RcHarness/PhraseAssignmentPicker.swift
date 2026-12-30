@@ -15,17 +15,17 @@ struct PhraseAssignmentPicker: View {
     var body: some View {
         let matches = results
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-            Label("\(input.label) · 选择常用语", systemImage: input.symbol)
+            Label(tr("\(input.label) · 选择常用语", "\(input.label) · Choose phrase"), systemImage: input.symbol)
                 .font(.system(size: 14, weight: .semibold))
                 .accessibilityAddTraits(.isHeader)
             HStack(spacing: SettingsStyle.Spacing.inline) {
                 Image(systemName: "magnifyingglass")
                     .foregroundStyle(.secondary)
                     .accessibilityHidden(true)
-                TextField("搜索标题或正文", text: $query)
+                TextField(tr("搜索标题或正文", "Search titles or text"), text: $query)
                     .textFieldStyle(.plain)
                     .focused($searchFocused)
-                    .accessibilityLabel("搜索常用语")
+                    .accessibilityLabel(tr("搜索常用语", "Search phrases"))
                 if !query.isEmpty {
                     Button {
                         query = ""
@@ -35,8 +35,8 @@ struct PhraseAssignmentPicker: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .accessibilityLabel("清除搜索")
-                    .help("清除搜索")
+                    .accessibilityLabel(tr("清除搜索", "Clear search"))
+                    .help(tr("清除搜索", "Clear search"))
                 }
             }
             .padding(SettingsStyle.compactControlPadding)
@@ -46,19 +46,19 @@ struct PhraseAssignmentPicker: View {
                     .strokeBorder(searchFocused ? colorMode.tint : SettingsStyle.workspaceDivider)
                     .allowsHitTesting(false)
             }
-            option("不分配", id: nil)
+            option(tr("不分配", "Unassign"), id: nil)
             Divider()
             HStack {
-                Text(query.isEmpty ? "常用语库" : "搜索结果")
+                Text(query.isEmpty ? tr("常用语库", "Phrase library") : tr("搜索结果", "Search results"))
                 Spacer()
-                Text("\(matches.count) 条").monospacedDigit()
+                Text(tr("\(matches.count) 条", "\(matches.count)")).monospacedDigit()
             }.font(SettingsStyle.Typography.caption).foregroundStyle(.secondary)
             ScrollView {
                 if matches.isEmpty {
                     VStack(spacing: SettingsStyle.Spacing.inline) {
                         Image(systemName: "magnifyingglass").font(.system(size: 22))
-                        Text(query.isEmpty ? "还没有常用语" : "没有匹配的常用语")
-                        Text(query.isEmpty ? "先在常用语库中新建一条" : "试试更短的关键词，或清除搜索")
+                        Text(query.isEmpty ? tr("还没有常用语", "No phrases yet") : tr("没有匹配的常用语", "No matching phrases"))
+                        Text(query.isEmpty ? tr("先在常用语库中新建一条", "Create a phrase in the library first.") : tr("试试更短的关键词，或清除搜索", "Try a shorter search or clear it."))
                             .font(SettingsStyle.Typography.caption)
                     }
                     .foregroundStyle(.secondary)
@@ -66,7 +66,7 @@ struct PhraseAssignmentPicker: View {
                 } else {
                     LazyVStack(spacing: 4) {
                         ForEach(matches) { phrase in
-                            option(phrase.displayTitle, id: phrase.id, preview: phrase.text.isEmpty ? phrase.englishText : phrase.text)
+                            option(phrase.displayTitle, id: phrase.id, preview: phrase.previewText)
                         }
                     }
                 }

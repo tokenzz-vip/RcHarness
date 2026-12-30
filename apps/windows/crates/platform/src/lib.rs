@@ -18,8 +18,49 @@ pub use native::{activate, foreground, open_app, running, set_startup, single_in
 #[cfg(windows)]
 pub use tray::Tray;
 
-/// Visible title shared by the dashboard, tray and second-launch window lookup.
+/// Windows display language, independent of the region used for number formats.
+#[cfg(windows)]
+pub fn system_language() -> String {
+    use windows::Win32::Globalization::{GetUserPreferredUILanguages, MUI_LANGUAGE_NAME};
+    use windows::core::PWSTR;
+    let mut count = 0;
+    let mut length = 0;
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, None, &mut length).is_err()
+            || length == 0
+        {
+            return String::new();
+        }
+        let mut names = vec![0u16; length as usize];
+        if GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            Some(PWSTR(names.as_mut_ptr())),
+            &mut length,
+        )
+        .is_err()
+        {
+            return String::new();
+        }
+        String::from_utf16_lossy(names.split(|&ch| ch == 0).next().unwrap_or_default())
+    }
+}
+
+#[cfg(not(windows))]
+pub fn system_language() -> String {
+    ["LC_ALL", "LC_MESSAGES", "LANG"]
+        .into_iter()
+        .filter_map(|name| std::env::var(name).ok())
+        .find(|s| !s.is_empty())
+        .unwrap_or_default()
+}
+
+/// The second-launch lookup recognizes both window titles.
 pub const DISPLAY_NAME: &str = "逍遥控";
+
+pub fn display_name() -> &'static str {
+    rcharness_core::language::tr(DISPLAY_NAME, "RcHarness")
+}
 
 #[derive(Clone, Copy, Debug)]
 pub enum TrayAction {
@@ -38,6 +79,7 @@ pub enum TrayAction {
 
 #[cfg(not(windows))]
 mod preview {
+    use rcharness_core::language::tr;
     pub fn single_instance() -> Result<(), String> {
         Ok(())
     }
@@ -51,18 +93,18 @@ mod preview {
         activate(exe)
     }
     pub fn activate(_: &str) -> Result<(), String> {
-        Err("需要 Windows 桌面".into())
+        Err(tr("需要 Windows 桌面", "Windows desktop required").into())
     }
     pub fn startup() -> bool {
         false
     }
     pub fn set_startup(_: bool) -> Result<(), String> {
-        Err("需要 Windows 桌面".into())
+        Err(tr("需要 Windows 桌面", "Windows desktop required").into())
     }
     pub struct Tray;
     impl Tray {
         pub fn start() -> Result<Self, String> {
-            Err("系统托盘需要 Windows".into())
+            Err(tr("系统托盘需要 Windows", "System tray requires Windows").into())
         }
         pub fn update(&self, _: &str, _: bool, _: bool, _: bool, _: bool, _: bool) {}
         pub fn poll(&self) -> Option<super::TrayAction> {

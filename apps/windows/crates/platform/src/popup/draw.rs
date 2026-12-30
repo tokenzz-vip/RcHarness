@@ -3,6 +3,7 @@ use super::{
     AppLayout, PopupBody, PopupContent,
     images::{self, AppIcons},
 };
+use rcharness_core::language::tr;
 mod overview;
 mod phrases;
 use rcharness_core::model::Accent;
@@ -233,14 +234,17 @@ impl Canvas {
             );
             self.label(
                 rect(pad, mid, w - pad, mid + self.px(20)),
-                "没有正在运行的应用",
+                tr("没有正在运行的应用", "No apps running"),
                 self.bold,
                 ink,
                 DT_CENTER,
             );
             self.label(
                 rect(pad, mid + self.px(26), w - pad, mid + self.px(46)),
-                "请先在「应用绑定」中启用应用，再打开该应用。",
+                tr(
+                    "请先在「应用绑定」中启用应用，再打开该应用。",
+                    "Enable an app in Apps, then open it.",
+                ),
                 self.small,
                 ink,
                 DT_CENTER,

@@ -32,7 +32,7 @@ impl VoiceDraft {
         let alternate = r.voice_shortcut_for(!r.voice_toggle).to_owned();
         let other = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("例如 Ctrl+Alt+V")
+                .placeholder(tr("例如 Ctrl+Alt+V", "e.g. Ctrl+Alt+V"))
                 .default_value(alternate)
         });
         changes.push(watch_input(&other, cx));
@@ -72,11 +72,20 @@ impl Dashboard {
         let remote = self.settings.remote();
         let available = remote.supports_mic_toggle();
         let mic_note = if draft.mic {
-            "请在输入法或听写工具中选择与「连接与语音」页接收设备配对的录音端。"
+            tr(
+                "请在输入法或听写工具中选择与「连接与语音」页接收设备配对的录音端。",
+                "In your dictation app, select the recording device paired with the receiver under Connection & Voice.",
+            )
         } else if !self.readiness().output_ready {
-            "若要使用遥控器麦克风，请先在「连接与语音」中选择接收设备。"
+            tr(
+                "若要使用遥控器麦克风，请先在「连接与语音」中选择接收设备。",
+                "To use the remote mic, choose a receiver under Connection & Voice first.",
+            )
         } else {
-            "请在输入法或听写工具中选择电脑上的麦克风。"
+            tr(
+                "请在输入法或听写工具中选择电脑上的麦克风。",
+                "In your dictation app, select your computer’s microphone.",
+            )
         };
         // Reuse the same microphone control as setup, replacing its immediate
         // change handler so that Cancel leaves both audio and bindings intact.
@@ -96,29 +105,34 @@ impl Dashboard {
                 }
             }));
         let tip = if !remote.supports_voice_hold() {
-            format!(
+            tr_format!(
                 "{} 无法可靠报告松手，语音键仅支持点按模式。",
-                remote.short_name
+                "{} may miss button releases. Only tap mode is available.",
+                remote.display_name()
             )
         } else if !available {
-            format!("{} 使用任一麦克风都只支持长按模式。", remote.short_name)
+            tr_format!(
+                "{} 使用任一麦克风都只支持长按模式。",
+                "{} supports only hold mode with either mic.",
+                remote.display_name()
+            )
         } else if draft.mic {
-            "Chromecast 点按收音为实验性功能。\n首次使用请确认松手后仍能收音，不兼容时可切回长按模式。".to_owned()
+            tr("Chromecast 点按收音为实验性功能。\n首次使用请确认松手后仍能收音，不兼容时可切回长按模式。", "Tap mode on Chromecast is experimental.\nCheck that recording continues after release. If it stops, use hold mode.").to_owned()
         } else {
-            "点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。".to_owned()
+            tr("点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。", "Match the tap shortcut in your input method. Check that recording continues after release. If it stops, use hold mode.").to_owned()
         };
         let cards = [(false, &draft.hold), (true, &draft.tap)]
             .into_iter()
             .map(|(tap, field)| {
-                let title = if tap { "点按模式" } else { "长按模式" };
+                let title = if tap { tr("点按模式", "Tap") } else { tr("长按模式", "Hold") };
                 let detail = if tap && !available {
-                    "此型号不支持点按开始或结束听写。"
+                    tr("此型号不支持点按开始或结束听写。", "This remote cannot start or stop dictation with a tap.")
                 } else if tap {
-                    "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。"
+                    tr("按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", "Press Voice to start. Press it again or press another remote button to stop.")
                 } else if draft.mic {
-                    "按住说话，松手结束。尾音排空后释放快捷键。"
+                    tr("按住说话，松手结束。尾音排空后释放快捷键。", "Hold to speak and release to stop. The shortcut stays active until the last audio plays.")
                 } else {
-                    "按住说话，松手结束。"
+                    tr("按住说话，松手结束。", "Hold to speak and release to stop.")
                 };
                 let disabled = if tap {
                     !available
@@ -152,7 +166,7 @@ impl Dashboard {
                     .rounded(px(6.))
                     .bg(t.muted.opacity(0.8))
                     .child(row().justify_between().child(select).when(disabled, |d| {
-                        d.child(caption("此遥控器不可用", cx).font_weight(FontWeight::NORMAL))
+                        d.child(caption(tr("此遥控器不可用", "Unavailable on this remote"), cx).font_weight(FontWeight::NORMAL))
                     }))
                     .child(caption(detail, cx).line_height(px(16.)));
                 if tap && !available {
@@ -161,9 +175,9 @@ impl Dashboard {
                 card.child(self.voice_picker(tap, Some(field), cx)).child(
                     caption(
                         if tap {
-                            "选择一个按键，或两个不同按键的组合。"
+                            tr("选择一个按键，或两个不同按键的组合。", "Choose one key or two different keys.")
                         } else {
-                            "选择一个按键。"
+                            tr("选择一个按键。", "Choose one key.")
                         },
                         cx,
                     )
@@ -178,9 +192,15 @@ impl Dashboard {
                     .line_height(px(17.))
                     .text_color(t.muted_foreground)
                     .child(if available {
-                        "两种模式分别绑定快捷键，请与语音工具的设置保持一致。"
+                        tr(
+                            "两种模式分别绑定快捷键，请与语音工具的设置保持一致。",
+                            "Each mode has its own shortcut. Match both to your dictation app.",
+                        )
                     } else {
-                        "请将长按快捷键设为与语音工具相同的按键。"
+                        tr(
+                            "请将长按快捷键设为与语音工具相同的按键。",
+                            "Match the hold shortcut to your dictation app.",
+                        )
                     }),
             )
             .child(

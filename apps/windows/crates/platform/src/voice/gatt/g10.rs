@@ -6,6 +6,7 @@ use super::{
     characteristic, read, sig,
 };
 use crate::input::Readers;
+use rcharness_core::tr_format;
 
 fn matches_pnp(remote: &Remote, value: &[u8]) -> bool {
     matches!(*value, [1, vl, vh, pl, ph, _, _]
@@ -41,7 +42,12 @@ fn same_source(expected: u64, hid: Option<u64>, connected: &[u64]) -> bool {
 }
 
 fn unique(remote: &Remote, readers: &Readers, expected: u64) -> Result<BluetoothLEDevice, String> {
-    let found = candidates(remote).map_err(|e| format!("无法确认蓝牙语音来源 · {e}"))?;
+    let found = candidates(remote).map_err(|e| {
+        tr_format!(
+            "无法确认蓝牙语音来源 · {e}",
+            "Could not verify Bluetooth voice source · {e}"
+        )
+    })?;
     let addresses = found
         .iter()
         .map(|d| d.BluetoothAddress().unwrap_or_default())
@@ -71,7 +77,12 @@ pub(super) fn find(remote: &Remote, readers: &Readers) -> Result<(BluetoothLEDev
     let device = unique(remote, readers, expected)?;
     let pnp = characteristic(&device, sig(0x180a), sig(0x2a50))
         .and_then(|c| read(&c))
-        .map_err(|e| format!("无法确认遥控器 PnP 身份 · {e}"))?;
+        .map_err(|e| {
+            tr_format!(
+                "无法确认遥控器 PnP 身份 · {e}",
+                "Could not verify remote PnP identity · {e}"
+            )
+        })?;
     if !matches_pnp(remote, &pnp) || readers.g10_address() != Some(expected) {
         return Err("遥控器型号与当前选择不符".into());
     }

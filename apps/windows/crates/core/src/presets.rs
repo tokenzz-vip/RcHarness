@@ -1,98 +1,161 @@
 //! Windows desktop shortcuts and their sources are listed in docs/features/windows-presets.md.
-use crate::model::{Action, BUILTINS, Macro, Profile, Remote, Settings};
+use crate::language::english;
+use crate::model::{Action, BUILTINS, Macro, Map, Profile, Remote, Settings};
+use std::sync::LazyLock;
 
-// Stable command ID suffix, editable label, Windows shortcut.
-fn commands(app: &str) -> &'static [(&'static str, &'static str, &'static str)] {
+// Stable command ID suffix, original name, English label, Windows shortcut.
+type Command = (&'static str, &'static str, &'static str, &'static str);
+
+fn commands(app: &str) -> &'static [Command] {
     match app {
         "chatgpt" => &[
-            ("new", "新建会话", "Ctrl+N"),
-            ("recent1", "转到最近聊天1", "Ctrl+Alt+1"),
-            ("recent2", "转到最近聊天2", "Ctrl+Alt+2"),
-            ("recent3", "转到最近聊天3", "Ctrl+Alt+3"),
-            ("recent4", "转到最近聊天4", "Ctrl+Alt+4"),
-            ("recent5", "转到最近聊天5", "Ctrl+Alt+5"),
-            ("recent6", "转到最近聊天6", "Ctrl+Alt+6"),
-            ("commands", "打开命令菜单", "Ctrl+Shift+P"),
-            ("temporary", "新建临时聊天", "Ctrl+Shift+N"),
-            ("previous", "上一个会话或标签页", "Ctrl+Shift+Tab"),
-            ("next", "下一个会话或标签页", "Ctrl+Tab"),
+            ("new", "新建会话", "New chat", "Ctrl+N"),
+            ("recent1", "转到最近聊天1", "Recent 1", "Ctrl+Alt+1"),
+            ("recent2", "转到最近聊天2", "Recent 2", "Ctrl+Alt+2"),
+            ("recent3", "转到最近聊天3", "Recent 3", "Ctrl+Alt+3"),
+            ("recent4", "转到最近聊天4", "Recent 4", "Ctrl+Alt+4"),
+            ("recent5", "转到最近聊天5", "Recent 5", "Ctrl+Alt+5"),
+            ("recent6", "转到最近聊天6", "Recent 6", "Ctrl+Alt+6"),
+            ("commands", "打开命令菜单", "Commands", "Ctrl+Shift+P"),
+            ("temporary", "新建临时聊天", "Temp chat", "Ctrl+Shift+N"),
+            (
+                "previous",
+                "上一个会话或标签页",
+                "Prev chat",
+                "Ctrl+Shift+Tab",
+            ),
+            ("next", "下一个会话或标签页", "Next chat", "Ctrl+Tab"),
         ],
         "claude" => &[
-            ("new", "新建会话", "Ctrl+N"),
-            ("env1", "选择环境1", "Alt+1"),
-            ("env2", "选择环境2", "Alt+2"),
-            ("env3", "选择环境3", "Alt+3"),
-            ("env4", "选择环境4", "Alt+4"),
-            ("env5", "选择环境5", "Alt+5"),
-            ("env6", "选择环境6", "Alt+6"),
-            ("environment", "新建环境", "Alt+0"),
-            ("previous", "上一个会话", "Ctrl+Shift+Tab"),
-            ("next", "下一个会话", "Ctrl+Tab"),
-            ("view", "循环视图模式", "Ctrl+O"),
-            ("browser", "切换浏览器面板", "Ctrl+Shift+B"),
-            ("terminal", "切换终端面板", "Ctrl+`"),
-            ("diff", "切换差异面板", "Ctrl+Shift+D"),
-            ("model", "打开模型菜单", "Ctrl+Shift+I"),
-            ("effort", "打开努力程度菜单", "Ctrl+Shift+E"),
-            ("side", "打开侧边聊天", "Ctrl+;"),
+            ("new", "新建会话", "New chat", "Ctrl+N"),
+            ("env1", "选择环境1", "Env 1", "Alt+1"),
+            ("env2", "选择环境2", "Env 2", "Alt+2"),
+            ("env3", "选择环境3", "Env 3", "Alt+3"),
+            ("env4", "选择环境4", "Env 4", "Alt+4"),
+            ("env5", "选择环境5", "Env 5", "Alt+5"),
+            ("env6", "选择环境6", "Env 6", "Alt+6"),
+            ("environment", "新建环境", "New env", "Alt+0"),
+            ("previous", "上一个会话", "Prev chat", "Ctrl+Shift+Tab"),
+            ("next", "下一个会话", "Next chat", "Ctrl+Tab"),
+            ("view", "循环视图模式", "Cycle view", "Ctrl+O"),
+            ("browser", "切换浏览器面板", "Browser", "Ctrl+Shift+B"),
+            ("terminal", "切换终端面板", "Terminal", "Ctrl+`"),
+            ("diff", "切换差异面板", "Diff panel", "Ctrl+Shift+D"),
+            ("model", "打开模型菜单", "Models", "Ctrl+Shift+I"),
+            ("effort", "打开努力程度菜单", "Effort", "Ctrl+Shift+E"),
+            ("side", "打开侧边聊天", "Side chat", "Ctrl+;"),
         ],
         "cursor" => &[
-            ("new", "新建会话", "Ctrl+N"),
-            ("side", "切换侧边面板", "Ctrl+I"),
-            ("previous", "上一个会话", "Ctrl+["),
-            ("next", "下一个会话", "Ctrl+]"),
-            ("commands", "打开命令面板", "Ctrl+Shift+P"),
-            ("model", "循环切换 AI 模型", "Ctrl+/"),
-            ("mode", "循环切换 Agent 模式", "Shift+Tab"),
-            ("layout", "切换 Agent 布局", "Ctrl+E"),
-            ("tab", "新建会话标签页", "Ctrl+T"),
-            ("message", "切换到下一条消息", "Tab"),
-            ("modes", "打开模式菜单", "Ctrl+."),
+            ("new", "新建会话", "New chat", "Ctrl+N"),
+            ("side", "切换侧边面板", "Side panel", "Ctrl+I"),
+            ("previous", "上一个会话", "Prev chat", "Ctrl+["),
+            ("next", "下一个会话", "Next chat", "Ctrl+]"),
+            ("commands", "打开命令面板", "Commands", "Ctrl+Shift+P"),
+            ("model", "循环切换 AI 模型", "Next model", "Ctrl+/"),
+            ("mode", "循环切换 Agent 模式", "Next mode", "Shift+Tab"),
+            ("layout", "切换 Agent 布局", "Layout", "Ctrl+E"),
+            ("tab", "新建会话标签页", "New tab", "Ctrl+T"),
+            ("message", "切换到下一条消息", "Next msg", "Tab"),
+            ("modes", "打开模式菜单", "Modes", "Ctrl+."),
         ],
         "deepseek" => &[
-            ("new", "新建会话", "Ctrl+N"),
-            ("search", "搜索会话", "Ctrl+K"),
-            ("workspace", "添加工作区", "Ctrl+O"),
-            ("fork", "分叉会话", "Ctrl+Alt+F"),
-            ("right", "切换右侧面板", "Ctrl+Alt+B"),
-            ("left", "切换左侧栏", "Ctrl+B"),
-            ("files", "浏览工作区文件", "Ctrl+P"),
-            ("increase", "放大内容字号", "Ctrl+="),
-            ("decrease", "缩小内容字号", "Ctrl+-"),
-            ("split", "分割面板", "Ctrl+\\"),
-            ("fullscreen", "切换面板全屏", "Ctrl+Alt+Enter"),
+            ("new", "新建会话", "New chat", "Ctrl+N"),
+            ("search", "搜索会话", "Find chat", "Ctrl+K"),
+            ("workspace", "添加工作区", "Add workspace", "Ctrl+O"),
+            ("fork", "分叉会话", "Fork chat", "Ctrl+Alt+F"),
+            ("right", "切换右侧面板", "Right panel", "Ctrl+Alt+B"),
+            ("left", "切换左侧栏", "Left sidebar", "Ctrl+B"),
+            ("files", "浏览工作区文件", "Find files", "Ctrl+P"),
+            ("increase", "放大内容字号", "Text size +", "Ctrl+="),
+            ("decrease", "缩小内容字号", "Text size −", "Ctrl+-"),
+            ("split", "分割面板", "Split panel", "Ctrl+\\"),
+            (
+                "fullscreen",
+                "切换面板全屏",
+                "Full screen",
+                "Ctrl+Alt+Enter",
+            ),
         ],
         "workbuddy" => &[
-            ("locate", "定位当前任务", "Ctrl+Shift+E"),
-            ("previous", "上一个任务", "Ctrl+["),
-            ("next", "下一个任务", "Ctrl+]"),
-            ("search", "全局搜索", "Ctrl+K"),
+            ("locate", "定位当前任务", "Find task", "Ctrl+Shift+E"),
+            ("previous", "上一个任务", "Prev task", "Ctrl+["),
+            ("next", "下一个任务", "Next task", "Ctrl+]"),
+            ("search", "全局搜索", "Search", "Ctrl+K"),
         ],
         "opencode" => &[
-            ("new", "新建会话", "Ctrl+N"),
-            ("tab1", "转到会话标签页1", "Ctrl+1"),
-            ("tab2", "转到会话标签页2", "Ctrl+2"),
-            ("tab3", "转到会话标签页3", "Ctrl+3"),
-            ("tab4", "转到会话标签页4", "Ctrl+4"),
-            ("tab5", "转到会话标签页5", "Ctrl+5"),
-            ("tab6", "转到会话标签页6", "Ctrl+6"),
-            ("sidebar", "切换侧边栏", "Ctrl+Shift+B"),
-            ("window", "新建窗口", "Ctrl+Shift+N"),
-            ("previous", "上一个会话", "Alt+Up"),
-            ("next", "下一个会话", "Alt+Down"),
+            ("new", "新建会话", "New chat", "Ctrl+N"),
+            ("tab1", "转到会话标签页1", "Tab 1", "Ctrl+1"),
+            ("tab2", "转到会话标签页2", "Tab 2", "Ctrl+2"),
+            ("tab3", "转到会话标签页3", "Tab 3", "Ctrl+3"),
+            ("tab4", "转到会话标签页4", "Tab 4", "Ctrl+4"),
+            ("tab5", "转到会话标签页5", "Tab 5", "Ctrl+5"),
+            ("tab6", "转到会话标签页6", "Tab 6", "Ctrl+6"),
+            ("sidebar", "切换侧边栏", "Sidebar", "Ctrl+Shift+B"),
+            ("window", "新建窗口", "New window", "Ctrl+Shift+N"),
+            ("previous", "上一个会话", "Prev chat", "Alt+Up"),
+            ("next", "下一个会话", "Next chat", "Alt+Down"),
         ],
         _ => &[],
     }
 }
 
+const GENERAL: &[(&str, &str, &str, &[&str])] = &[
+    (
+        "select-copy",
+        "全选并复制",
+        "Select all and copy",
+        &["Ctrl+A", "Ctrl+C"],
+    ),
+    (
+        "select-paste",
+        "全选并粘贴",
+        "Select all and paste",
+        &["Ctrl+A", "Ctrl+V"],
+    ),
+];
+
+impl Macro {
+    /// A renamed preset is user content, even when its ID is still built in.
+    pub fn display_name(&self) -> &str {
+        if english() {
+            self.english_name()
+        } else {
+            &self.name
+        }
+    }
+
+    fn english_name(&self) -> &str {
+        static LABELS: LazyLock<Map<(String, String)>> = LazyLock::new(|| {
+            let mut labels = Map::new();
+            for &(id, original, translated, _) in GENERAL {
+                labels.insert(id.to_owned(), (original.to_owned(), translated.to_owned()));
+            }
+            for (_, name) in BUILTINS {
+                let app = name.to_ascii_lowercase();
+                for (command, original, translated, _) in commands(&app) {
+                    labels.insert(
+                        format!("win-{app}-{command}"),
+                        (format!("{name}-{original}"), format!("{name}-{translated}")),
+                    );
+                }
+            }
+            labels
+        });
+        match LABELS.get(&self.id) {
+            Some((original, translated)) if *original == self.name => translated,
+            _ => &self.name,
+        }
+    }
+}
+
 pub(crate) fn macros() -> Vec<Macro> {
-    let mut macros = vec![
-        Macro::shortcuts("select-copy", "全选并复制", &["Ctrl+A", "Ctrl+C"]),
-        Macro::shortcuts("select-paste", "全选并粘贴", &["Ctrl+A", "Ctrl+V"]),
-    ];
+    let mut macros: Vec<_> = GENERAL
+        .iter()
+        .map(|(id, name, _, keys)| Macro::shortcuts(id, name, keys))
+        .collect();
     for (_, name) in BUILTINS {
         let app = name.to_ascii_lowercase();
-        for (command, title, keys) in commands(&app) {
+        for (command, title, _, keys) in commands(&app) {
             let mut item = Macro::shortcuts(
                 &format!("win-{app}-{command}"),
                 &format!("{name}-{title}"),
@@ -169,7 +232,8 @@ pub(crate) fn profile(id: String, name: String, remote: &Remote, macros: &[Macro
     };
 
     let action = |command: &str| {
-        let Some((_, title, _)) = commands(&app).iter().find(|(key, _, _)| *key == command) else {
+        let Some((_, title, _, _)) = commands(&app).iter().find(|(key, _, _, _)| *key == command)
+        else {
             return Action::Disabled;
         };
         let id = format!("win-{app}-{command}");
@@ -249,5 +313,23 @@ impl Settings {
             self.remote(),
             &self.macros,
         );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_unchanged_builtin_names_get_english_labels() {
+        for mut item in macros() {
+            let original = item.name.clone();
+            assert_ne!(item.english_name(), original);
+            item.name = "我的组合动作".into();
+            assert_eq!(item.english_name(), item.name);
+            item.name = original;
+            item.id = "custom".into();
+            assert_eq!(item.english_name(), item.name);
+        }
     }
 }

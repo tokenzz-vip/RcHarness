@@ -7,13 +7,13 @@ enum SetupStep: String, CaseIterable, Codable, Identifiable {
     var index: Int { Self.allCases.firstIndex(of: self)! }
     var title: String {
         switch self {
-        case .welcome: "欢迎使用"
-        case .permissions: "系统权限"
-        case .remote: "连接遥控器"
-        case .audio: "麦克风设置"
-        case .voice: "语音快捷键"
-        case .test: "试用语音"
-        case .complete: "设置完成"
+        case .welcome: tr("欢迎使用", "Welcome")
+        case .permissions: tr("系统权限", "Permissions")
+        case .remote: tr("连接遥控器", "Pair remote")
+        case .audio: tr("麦克风设置", "Microphone")
+        case .voice: tr("语音快捷键", "Voice shortcut")
+        case .test: tr("试用语音", "Voice test")
+        case .complete: tr("设置完成", "Finish")
         }
     }
     var symbol: String {
@@ -208,17 +208,19 @@ extension RemoteDashboardModel {
 
     func siriMicrophoneIssue(defaultInputUID: String?) -> String? {
         guard remoteProfile.adapter == .siriRemote else { return nil }
-        guard isConnected else { return "请先连接 Siri Remote。" }
-        if pausedSiriProfile != nil { return "实时诊断已启用，请检查遥控器连接和映射状态后重试。" }
+        guard isConnected else { return tr("请先连接 Siri Remote。", "Connect your Siri Remote first.") }
+        if pausedSiriProfile != nil { return tr("实时诊断已启用，请检查遥控器连接和映射状态后重试。",
+            "Live diagnostics are on. Check the connection and button mapping, then try again.") }
         guard voiceReady else {
             return siriMicrophoneStatus == .disabled
-                ? "请在「连接与语音」的「Siri 键」下启用遥控器麦克风。"
+                ? tr("请在「连接与语音」的「Siri 键」下启用遥控器麦克风。", "In Connection, enable the remote microphone under Siri button.")
                 : siriMicrophoneStatus.detail
         }
-        guard microphoneGranted else { return "请在「设置 → 权限」中允许麦克风访问。" }
-        guard setupReadiness.audio else { return "请在「连接与语音」中检查虚拟麦克风和接收设备。" }
+        guard microphoneGranted else { return tr("请在「设置 → 权限」中允许麦克风访问。", "Allow microphone access in Settings → Permissions.") }
+        guard setupReadiness.audio else { return tr("请在「连接与语音」中检查虚拟麦克风和接收设备。", "Check the virtual microphone and receiver in Connection.") }
         if voiceTarget == .siri, defaultInputUID != outputUID {
-            return "请在「系统设置 → 声音 → 输入」中选择与「\(AppInfo.displayName)」中相同的接收设备，再使用 Siri。"
+            return tr("请在「系统设置 → 声音 → 输入」中选择与「\(AppInfo.displayName)」中相同的接收设备，再使用 Siri。",
+                "Before using Siri, go to System Settings → Sound → Input and select the same receiver as in \(AppInfo.displayName).")
         }
         return nil
     }

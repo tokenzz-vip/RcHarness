@@ -22,31 +22,31 @@ struct MacroReferencePicker: View {
     }
 
     private var selectionTitle: String {
-        selectedMacro?.name ?? ((referenceID ?? "").isEmpty ? "选择组合动作" : "已删除的组合动作")
+        selectedMacro?.displayName ?? ((referenceID ?? "").isEmpty ? tr("选择组合动作", "Choose macro") : tr("已删除的组合动作", "Deleted macro"))
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-            MappingEditorField("筛选标签") {
+            MappingEditorField(tr("筛选标签", "Filter by tag")) {
                 MacroTagFilter(selection: $tagIDs, tags: model.macroTags)
             }
-            MappingEditorField("组合动作") {
-                SettingsSelectionPopover(title: selectionTitle, accessibilityLabel: "组合动作",
+            MappingEditorField(tr("组合动作", "Macros")) {
+                SettingsSelectionPopover(title: selectionTitle, accessibilityLabel: tr("组合动作", "Macros"),
                     identifier: "macro-reference-picker") { height, dismiss in
                     MacroReferenceMenu(referenceID: $referenceID, tagIDs: tagIDs, model: model,
                         parentMacroID: parentMacroID, maximumHeight: height, dismiss: dismiss)
                 }
             }
             if matchingMacros.isEmpty {
-                Text("这些标签下没有组合动作，请切换标签。")
+                Text(tr("这些标签下没有组合动作，请切换标签。", "No macros match these tags. Try another tag."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if selectedOutsideFilter != nil {
-                Text("当前已选动作不在这些标签下，现有绑定保持不变。")
+                Text(tr("当前已选动作不在这些标签下，现有绑定保持不变。", "The selected macro is outside this filter. Its binding is unchanged."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if let referenceID, !referenceID.isEmpty, selectedMacro == nil {
-                Text("引用的组合动作已删除，请重新选择。")
+                Text(tr("引用的组合动作已删除，请重新选择。", "The linked macro was deleted. Choose another."))
                     .font(.caption).foregroundStyle(SettingsStyle.errorColor)
             }
         }
@@ -83,7 +83,7 @@ private struct MacroReferenceMenu: View {
         let count = matches.count + (outside == nil ? 0 : 1) + (deleted ? 1 : 0)
         let listHeight = min(maximumHeight - 45, CGFloat(max(1, count)) * 28)
         VStack(spacing: 0) {
-            SettingsSelectionRow(title: "选择组合动作", selected: (referenceID ?? "").isEmpty) {
+            SettingsSelectionRow(title: tr("选择组合动作", "Choose macro"), selected: (referenceID ?? "").isEmpty) {
                 referenceID = ""
                 dismiss()
             }
@@ -91,14 +91,14 @@ private struct MacroReferenceMenu: View {
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 0) {
-                        if let macro = outside { option(macro, suffix: "（当前已选）") }
+                        if let macro = outside { option(macro, suffix: tr("（当前已选）", " (selected)")) }
                         if deleted {
-                            SettingsSelectionRow(title: "已删除的组合动作", selected: true, action: {})
+                            SettingsSelectionRow(title: tr("已删除的组合动作", "Deleted macro"), selected: true, action: {})
                                 .disabled(true)
                         }
                         ForEach(matches) { macro in option(macro) }
                         if count == 0 {
-                            Text("没有匹配的组合动作")
+                            Text(tr("没有匹配的组合动作", "No matching macros"))
                                 .font(.system(size: 12)).foregroundStyle(.secondary)
                                 .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
                                 .padding(.horizontal, SettingsStyle.Spacing.inline)
@@ -114,7 +114,7 @@ private struct MacroReferenceMenu: View {
 
     private func option(_ macro: SavedMacro, suffix: String = "") -> some View {
         let createsCycle = parentMacroID.map { !model.canNestMacro(macro.id, in: $0) } ?? false
-        return SettingsSelectionRow(title: macro.name + suffix + (createsCycle ? "（循环引用）" : ""),
+        return SettingsSelectionRow(title: macro.displayName + suffix + (createsCycle ? tr("（循环引用）", " (cycle)") : ""),
                                     selected: referenceID == macro.id.uuidString) {
             guard model.macro(for: macro.id.uuidString) != nil,
                   parentMacroID.map({ model.canNestMacro(macro.id, in: $0) }) ?? true else { return }

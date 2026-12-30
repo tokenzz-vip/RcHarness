@@ -5,12 +5,12 @@ enum SiriTapRegion: String, Codable, CaseIterable {
 
     var label: String {
         switch self {
-        case .left: "左键轻触"
-        case .right: "右键轻触"
-        case .up: "上键轻触"
-        case .down: "下键轻触"
-        case .center: "OK键轻触"
-        case .global: "全局轻触"
+        case .left: tr("左键轻触", "Tap left")
+        case .right: tr("右键轻触", "Tap right")
+        case .up: tr("上键轻触", "Tap up")
+        case .down: tr("下键轻触", "Tap down")
+        case .center: tr("OK键轻触", "Tap OK")
+        case .global: tr("全局轻触", "Tap anywhere")
         }
     }
 }

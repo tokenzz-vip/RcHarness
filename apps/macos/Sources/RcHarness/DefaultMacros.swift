@@ -6,11 +6,12 @@ enum DefaultMacros {
     // Each release adds only its new presets, preserving deletions from older sets.
     static let version = 6
 
-    /// Only shorten untouched preset names. Saved names and editor labels stay intact.
+    /// Only translate or shorten original preset names. User edits always take precedence.
     static func cardTitle(for macro: SavedMacro, compact: Bool = false) -> String {
         guard let preset = presetsByID[macro.id], preset.name == macro.name,
               let separator = macro.name.firstIndex(of: "-") else { return macro.name }
         let title = macro.name[macro.name.index(after: separator)...]
+        if AppLanguage.isEnglish, let english = englishTitles[String(title)] { return english }
         guard compact else { return String(title) }
         if title.hasPrefix("转到会话标签页") { return String(title.dropFirst("转到会话".count)) }
         if title.hasPrefix("转到最近聊天") { return String(title.dropFirst("转到".count)) }
@@ -19,6 +20,12 @@ enum DefaultMacros {
             return "\(title[..<start]) \(shortcut.label)"
         }
         return String(title)
+    }
+
+    static func displayName(for macro: SavedMacro) -> String {
+        guard AppLanguage.isEnglish, presetsByID[macro.id]?.name == macro.name,
+              let separator = macro.name.firstIndex(of: "-") else { return macro.name }
+        return "\(macro.name[..<separator]) · \(cardTitle(for: macro))"
     }
 
     private static let presetsByID = Dictionary(uniqueKeysWithValues:

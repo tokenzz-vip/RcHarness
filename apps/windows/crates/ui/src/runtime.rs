@@ -179,7 +179,7 @@ impl Runtime {
             self.refresh_panel(s);
         }
     }
-    fn refresh_panel(&mut self, s: &Settings) {
+    pub(super) fn refresh_panel(&mut self, s: &Settings) {
         if let Some(p) = &self.panel {
             self.popup.show(&p.content(s));
         }
@@ -227,7 +227,8 @@ impl Dashboard {
         if self.runtime.dirty.take().is_some()
             && let Err(e) = self.settings.save(&self.path)
         {
-            self.notices.error(format!("自动保存失败 · {e}"));
+            self.notices
+                .error(tr_format!("自动保存失败 · {e}", "Autosave failed · {e}"));
         }
     }
     pub(super) fn restart(&mut self, cx: &mut Context<Self>) -> bool {
@@ -500,12 +501,17 @@ impl Dashboard {
             if !accepted {
                 if !can_start && input == Input::Down {
                     if output_missing {
-                        self.notices
-                            .fault(NoticeSource::Receiver, "请先选择可用的接收设备。");
+                        self.notices.fault(
+                            NoticeSource::Receiver,
+                            tr(
+                                "请先选择可用的接收设备。",
+                                "Choose an available receiver first.",
+                            ),
+                        );
                     } else {
                         self.notices.fault(
                             NoticeSource::Voice,
-                            "蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。",
+                            tr("蓝牙语音尚未连接，请检查遥控器麦克风或改用电脑麦克风。", "Bluetooth voice is offline. Check the remote mic or use the PC mic."),
                         );
                     }
                 }
@@ -730,7 +736,7 @@ impl Dashboard {
                 tap_sync::Action::Closed | tap_sync::Action::NoResponse => {
                     if action == tap_sync::Action::NoResponse {
                         self.notices.warn(
-                            "未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。",
+                            tr("未检测到微信输入法录音，已停止收音。请检查点按快捷键和录音设备。", "WeChat IME is not recording. Capture stopped. Check the tap shortcut and recording device."),
                         );
                         if let Some(guide) = &mut self.guide {
                             guide.reset_trial();

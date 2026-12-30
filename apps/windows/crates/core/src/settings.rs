@@ -1,5 +1,7 @@
 //! Validate every reference before replacing live settings.
+use crate::language::{AppLanguage, tr};
 use crate::model::*;
+use crate::tr_format;
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -26,7 +28,13 @@ fn read_json(path: &Path) -> Result<String, String> {
     let mut json = String::new();
     File::open(path)
         .and_then(|file| file.take((MAX_BYTES + 1) as u64).read_to_string(&mut json))
-        .map_err(|err| format!("无法读取 {}：{err}", path.display()))?;
+        .map_err(|err| {
+            tr_format!(
+                "无法读取 {}：{err}",
+                "Could not read {} · {err}",
+                path.display()
+            )
+        })?;
     Ok(json)
 }
 
@@ -45,38 +53,81 @@ fn archive_original(path: &Path, raw: &str, migration: &str) -> Result<(), Strin
                 return file
                     .write_all(raw.as_bytes())
                     .and_then(|_| file.sync_all())
-                    .map_err(|e| format!("保存旧版配置副本失败 · {e}"));
+                    .map_err(|e| {
+                        tr_format!(
+                            "保存旧版配置副本失败 · {e}",
+                            "Could not save the previous configuration · {e}"
+                        )
+                    });
             }
             Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {
                 if read_json(&archive).is_ok_and(|saved| saved == raw) {
                     return Ok(());
                 }
             }
-            Err(e) => return Err(format!("创建旧版配置副本失败 · {e}")),
+            Err(e) => {
+                return Err(tr_format!(
+                    "创建旧版配置副本失败 · {e}",
+                    "Could not back up the previous configuration · {e}"
+                ));
+            }
         }
     }
-    Err("无法为旧版配置创建独立副本".into())
+    Err(tr(
+        "无法为旧版配置创建独立副本",
+        "Could not back up the previous configuration.",
+    )
+    .into())
+}
+
+// Language is a local UI preference. Importing a backup must never switch it.
+impl AppLanguage {
+    pub fn path(settings: &Path) -> PathBuf {
+        settings.with_extension("language")
+    }
+
+    pub fn load(settings: &Path) -> Self {
+        fs::read_to_string(Self::path(settings))
+            .map(|s| Self::parse(s.trim()))
+            .unwrap_or_default()
+    }
+
+    pub fn save(self, settings: &Path) -> Result<(), String> {
+        replace_file(&Self::path(settings), self.value())
+    }
 }
 
 impl Settings {
     pub fn validate(&self) -> Result<(), String> {
         if self.version != 1 {
-            return Err("仅支持 Windows 版格式 1 的配置文件".into());
+            return Err(tr(
+                "仅支持 Windows 版格式 1 的配置文件",
+                "Only Windows configuration files in format 1 are supported.",
+            )
+            .into());
         }
         if !matches!(self.theme.as_str(), "system" | "light" | "dark") {
-            return Err("主题无效".into());
+            return Err(tr("主题无效", "Invalid theme").into());
         }
         if self.remotes.len() != remotes().len()
             || !self.remotes.contains_key(&self.selected_remote)
         {
-            return Err("配置中的遥控器型号无效".into());
+            return Err(tr(
+                "配置中的遥控器型号无效",
+                "Invalid remote model in configuration",
+            )
+            .into());
         }
         if !self.stats.by_key.keys().all(|key| historical_key(key)) {
-            return Err("统计数据包含未知按键".into());
+            return Err(tr(
+                "统计数据包含未知按键",
+                "Statistics contain an unknown button.",
+            )
+            .into());
         }
         for day in self.stats.days.values() {
             if day.longest.len() > 15 || day.by_key.keys().any(|k| !historical_key(k)) {
-                return Err("每日统计格式无效".into());
+                return Err(tr("每日统计格式无效", "Invalid daily statistics format").into());
             }
         }
         let mut phrases = HashSet::new();
@@ -88,7 +139,11 @@ impl Settings {
                 || (!phrase.english_title.is_empty() && !name_ok(&phrase.english_title))
                 || (!phrase.english_text.is_empty() && !text_ok(&phrase.english_text))
             {
-                return Err("常用语标识重复、标题无效或正文超出 16384 字".into());
+                return Err(tr(
+                    "常用语标识重复、标题无效或正文超出 16384 字",
+                    "Duplicate phrase ID, invalid title or text longer than 16,384 characters.",
+                )
+                .into());
             }
         }
         if self
@@ -96,7 +151,11 @@ impl Settings {
             .iter()
             .any(|(key, id)| !PAD_KEYS.contains(&key.as_str()) || !phrases.contains(id))
         {
-            return Err("五向分配包含未知按键或常用语，请先解除分配".into());
+            return Err(tr(
+                "五向分配包含未知按键或常用语，请先解除分配",
+                "Remove assignments to missing buttons or phrases first.",
+            )
+            .into());
         }
         let mut tag_ids = HashSet::new();
         let mut tag_names = HashSet::new();
@@ -106,7 +165,11 @@ impl Settings {
                 || !tag_ids.insert(&tag.id)
                 || !tag_names.insert(tag.normalized_name())
             {
-                return Err("标签名称和标识不能为空、重复或超过 128 字".into());
+                return Err(tr(
+                    "标签名称和标识不能为空、重复或超过 128 字",
+                    "Tag names and IDs must be unique and contain 1–128 characters.",
+                )
+                .into());
             }
         }
         let mut macros = HashSet::new();
@@ -117,14 +180,22 @@ impl Settings {
                 .iter()
                 .any(|id| !tag_ids.contains(id) || !seen.insert(id))
             {
-                return Err("组合动作中存在重复或未知标签".into());
+                return Err(tr(
+                    "组合动作中存在重复或未知标签",
+                    "A macro contains duplicate or unknown tags.",
+                )
+                .into());
             }
             if !name_ok(&item.id)
                 || !macros.insert(&item.id)
                 || !name_ok(&item.name)
                 || !(1..=MAX_MACRO_STEPS).contains(&item.steps.len())
             {
-                return Err("组合动作标识、名称无效或步骤数超出 1 至 100 的范围".into());
+                return Err(tr(
+                    "组合动作标识、名称无效或步骤数超出 1 至 100 的范围",
+                    "Invalid macro ID or name, or step count outside 1–100.",
+                )
+                .into());
             }
             for step in &item.steps {
                 self.validate_action(&step.action)?;
@@ -134,7 +205,11 @@ impl Settings {
 
         for remote in remotes() {
             let Some(config) = self.remotes.get(&remote.id) else {
-                return Err(format!("缺少 {} 的配置", remote.short_name));
+                return Err(tr_format!(
+                    "缺少 {} 的配置",
+                    "Missing configuration for {}",
+                    remote.display_name()
+                ));
             };
             if !(1..=40).contains(&config.mouse_speed)
                 || !config.mouse_left.is_empty() && config.mouse_left == config.mouse_right
@@ -146,9 +221,10 @@ impl Settings {
                             || config.globals.contains_key(remote.physical_input(key)))
                 })
             {
-                return Err(format!(
+                return Err(tr_format!(
                     "请检查 {} 的鼠标速度、左右键绑定与全局按键冲突",
-                    remote.short_name
+                    "Check the mouse speed and button assignments for {} for conflicts with global buttons.",
+                    remote.display_name()
                 ));
             }
             if !valid_shortcut(&config.voice_shortcut)
@@ -163,9 +239,10 @@ impl Settings {
                 || !config.voice_toggle && !remote.supports_voice_hold()
                 || config.voice_toggle && (!remote.has_voice() || !remote.supports_mic_toggle())
             {
-                return Err(format!(
+                return Err(tr_format!(
                     "请检查 {} 的语音快捷键、触发方式与音频接收设备",
-                    remote.short_name
+                    "Check voice shortcuts, trigger mode and audio receiver for {}.",
+                    remote.display_name()
                 ));
             }
             let mut ids = HashSet::new();
@@ -176,7 +253,11 @@ impl Settings {
                     || !name_ok(&profile.name)
                     || !names.insert(profile.name.trim().to_lowercase())
                 {
-                    return Err("同一遥控器的方案标识和名称不能为空或重复".into());
+                    return Err(tr(
+                        "同一遥控器的方案标识和名称不能为空或重复",
+                        "Profile IDs and names must be unique and nonempty for each remote.",
+                    )
+                    .into());
                 }
                 self.validate_bindings(remote, &profile.bindings)?;
             }
@@ -186,9 +267,10 @@ impl Settings {
                 config.default_profile.as_str(),
             ] {
                 if !ids.contains(required) {
-                    return Err(format!(
+                    return Err(tr_format!(
                         "{} 的初始、默认或当前方案不存在",
-                        remote.short_name
+                        "Initial, default or current profile missing for {}.",
+                        remote.display_name()
                     ));
                 }
             }
@@ -198,11 +280,21 @@ impl Settings {
                 .keys()
                 .any(|key| remote.physical_input(key) != key)
             {
-                return Err(format!("{} 的全局按键必须按实体键设置", remote.short_name));
+                return Err(tr_format!(
+                    "{} 的全局按键必须按实体键设置",
+                    "Global buttons on {} must use physical buttons.",
+                    remote.display_name()
+                ));
             }
             if !config.global_slots.is_empty() {
                 let mut assigned = HashSet::new();
-                let invalid = || format!("{} 的全局按键位置与绑定不一致", remote.short_name);
+                let invalid = || {
+                    tr_format!(
+                        "{} 的全局按键位置与绑定不一致",
+                        "Global button slots and bindings do not match on {}.",
+                        remote.display_name()
+                    )
+                };
                 if config.global_slots.len() < REQUIRED_GLOBAL_SLOTS
                     || !matches!(config.global_slots.first(), Some(GlobalSlot::Key(_)))
                 {
@@ -233,7 +325,11 @@ impl Settings {
                 || !valid_exe(&app.exe)
                 || !apps.insert(app.exe.to_ascii_lowercase())
             {
-                return Err("应用名称无效或进程名重复，请使用如 Code.exe 的文件名".into());
+                return Err(tr(
+                    "应用名称无效或进程名重复，请使用如 Code.exe 的文件名",
+                    "Invalid app name or duplicate process. Use a filename such as Code.exe.",
+                )
+                .into());
             }
             for (remote, id) in &app.profiles {
                 if !self
@@ -241,13 +337,20 @@ impl Settings {
                     .get(remote)
                     .is_some_and(|r| r.profiles.iter().any(|p| p.id == *id))
                 {
-                    return Err(format!("「{}」绑定的方案不存在，请先解绑", app.name));
+                    return Err(tr_format!(
+                        "「{}」绑定的方案不存在，请先解绑",
+                        "Remove the binding to the missing profile for “{}” first.",
+                        app.name
+                    ));
                 }
             }
         }
         for (exe, name) in BUILTINS {
             if !apps.contains(&exe.to_ascii_lowercase()) {
-                return Err(format!("缺少内置应用 {name}"));
+                return Err(tr_format!(
+                    "缺少内置应用 {name}",
+                    "Missing built-in app {name}"
+                ));
             }
         }
         Ok(())
@@ -256,7 +359,11 @@ impl Settings {
     fn validate_bindings(&self, remote: &Remote, bindings: &Map<Binding>) -> Result<(), String> {
         for (key, binding) in bindings {
             if !remote.supports(key) || key == "options" {
-                return Err(format!("{} 不允许映射此按键 {key}", remote.short_name));
+                return Err(tr_format!(
+                    "{} 不允许映射此按键 {key}",
+                    "{} does not support mapping {key}.",
+                    remote.display_name()
+                ));
             }
             for action in [&binding.single, &binding.double, &binding.long] {
                 self.validate_action(action)?;
@@ -267,9 +374,19 @@ impl Settings {
 
     pub(crate) fn validate_action(&self, action: &Action) -> Result<(), String> {
         match action {
-            Action::Shortcut(keys) if !valid_shortcut(keys) => Err(format!("无效快捷键 {keys}")),
-            Action::Text(text) if !text_ok(text) => Err("输入文字不能为空或超过 16384 字".into()),
-            Action::OpenApp(exe) if !valid_exe(exe) => Err("仅支持使用进程名激活应用".into()),
+            Action::Shortcut(keys) if !valid_shortcut(keys) => {
+                Err(tr_format!("无效快捷键 {keys}", "Invalid shortcut {keys}"))
+            }
+            Action::Text(text) if !text_ok(text) => Err(tr(
+                "输入文字不能为空或超过 16384 字",
+                "Text must contain 1–16,384 characters.",
+            )
+            .into()),
+            Action::OpenApp(exe) if !valid_exe(exe) => Err(tr(
+                "仅支持使用进程名激活应用",
+                "Use a process name to activate the app.",
+            )
+            .into()),
             Action::Phrase(id) | Action::PhraseEnglish(id)
                 if !self.phrases.iter().any(|p| {
                     p.id == *id
@@ -277,21 +394,31 @@ impl Settings {
                             || !p.english_text.is_empty())
                 }) =>
             {
-                Err("仍有按键或组合动作引用这条常用语，请先更改绑定".into())
+                Err(tr(
+                    "仍有按键或组合动作引用这条常用语，请先更改绑定",
+                    "Remove this phrase from buttons and macros first.",
+                )
+                .into())
             }
-            Action::Macro(id) if !self.macros.iter().any(|item| item.id == *id) => {
-                Err("仍有按键引用这个组合动作，请先更改绑定".into())
-            }
+            Action::Macro(id) if !self.macros.iter().any(|item| item.id == *id) => Err(tr(
+                "仍有按键引用这个组合动作，请先更改绑定",
+                "Unbind this macro from all buttons first.",
+            )
+            .into()),
             _ => Ok(()),
         }
     }
 
     fn decode(json: &str) -> Result<(Self, Option<&'static str>), String> {
         if json.len() > MAX_BYTES {
-            return Err("配置文件超过 8 MiB".into());
+            return Err(tr("配置文件超过 8 MiB", "Configuration exceeds 8 MiB.").into());
         }
-        let mut settings: Self =
-            serde_json::from_str(json).map_err(|err| format!("无法读取 Windows 配置：{err}"))?;
+        let mut settings: Self = serde_json::from_str(json).map_err(|err| {
+            tr_format!(
+                "无法读取 Windows 配置：{err}",
+                "Could not read Windows configuration · {err}"
+            )
+        })?;
 
         // Three-model v1 files need a new G10 configuration, built only
         // from still-existing macros. Earlier four-model files keep edits.
@@ -337,7 +464,7 @@ impl Settings {
         self.validate()?;
         let json = serde_json::to_string_pretty(self).map_err(|err| err.to_string())?;
         if json.len() > MAX_BYTES {
-            return Err("配置文件超过 8 MiB".into());
+            return Err(tr("配置文件超过 8 MiB", "Configuration exceeds 8 MiB.").into());
         }
         Ok(json)
     }
@@ -366,7 +493,12 @@ impl Settings {
         let previous = match File::open(&recovery) {
             Ok(file) => Some(StagedFile::new(&recovery, file)?),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
-            Err(e) => return Err(format!("无法读取原恢复副本：{e}")),
+            Err(e) => {
+                return Err(tr_format!(
+                    "无法读取原恢复副本：{e}",
+                    "Could not read the previous restore point · {e}"
+                ));
+            }
         };
         let changed = next.backup_previous(path)?;
         replace_file(&recovery, &snapshot)?;
@@ -377,7 +509,12 @@ impl Settings {
                 Some(file) => file.restore(&recovery),
                 None => fs::remove_file(&recovery).map_err(|e| e.to_string()),
             };
-            rollback.map_err(|e| format!("{error}；恢复原副本失败：{e}"))?;
+            rollback.map_err(|e| {
+                tr_format!(
+                    "{error}；恢复原副本失败：{e}",
+                    "{error}. Rollback failed · {e}"
+                )
+            })?;
             return Err(error);
         }
         Ok(next)
@@ -426,27 +563,53 @@ impl StagedFile {
         let id = SERIAL.fetch_add(1, Ordering::Relaxed);
         let temporary = path.with_file_name(format!(".rcharness-{}-{id}.tmp", std::process::id()));
         if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)
-                .map_err(|err| format!("无法创建 {}：{err}", parent.display()))?;
+            fs::create_dir_all(parent).map_err(|err| {
+                tr_format!(
+                    "无法创建 {}：{err}",
+                    "Could not create {} · {err}",
+                    parent.display()
+                )
+            })?;
         }
-        let mut file =
-            File::create_new(&temporary).map_err(|err| format!("无法创建配置临时文件：{err}"))?;
+        let mut file = File::create_new(&temporary).map_err(|err| {
+            tr_format!(
+                "无法创建配置临时文件：{err}",
+                "Could not create temporary file · {err}"
+            )
+        })?;
         let staged = Self(temporary);
         let result = std::io::copy(&mut source, &mut file).and_then(|_| file.sync_all());
         drop(file);
-        result.map_err(|e| format!("无法写入配置临时文件：{e}"))?;
+        result.map_err(|e| {
+            tr_format!(
+                "无法写入配置临时文件：{e}",
+                "Could not write temporary file · {e}"
+            )
+        })?;
         Ok(staged)
     }
 
     fn commit(mut self, path: &Path) -> Result<(), String> {
-        fs::rename(&self.0, path).map_err(|err| format!("无法保存 {}：{err}", path.display()))?;
+        fs::rename(&self.0, path).map_err(|err| {
+            tr_format!(
+                "无法保存 {}：{err}",
+                "Could not save {} · {err}",
+                path.display()
+            )
+        })?;
         self.0.clear();
         Ok(())
     }
 
     fn restore(mut self, path: &Path) -> Result<(), String> {
         let saved = std::mem::take(&mut self.0);
-        fs::rename(&saved, path).map_err(|e| format!("{e}，原副本保留在 {}", saved.display()))
+        fs::rename(&saved, path).map_err(|e| {
+            tr_format!(
+                "{e}，原副本保留在 {}",
+                "{e}. Original backup retained in {}",
+                saved.display()
+            )
+        })
     }
 }
 

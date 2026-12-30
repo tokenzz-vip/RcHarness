@@ -204,8 +204,8 @@ struct SettingsSearchField: View {
                 }
                 .buttonStyle(.plain)
                 .foregroundStyle(.secondary)
-                .accessibilityLabel("清除搜索")
-                .help("清除搜索")
+                .accessibilityLabel(tr("清除搜索", "Clear search"))
+                .help(tr("清除搜索", "Clear search"))
             }
         }
         .font(SettingsStyle.Typography.body)
@@ -352,14 +352,14 @@ func batterySymbol(for level: Float) -> String {
 
 enum AppInfo {
     static let chineseName = "逍遥控"
-    static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? chineseName
-    static let fullName = "\(chineseName) · RcHarness"
-    static let slogan = "小小遥控器，大大生产力"
+    static var displayName: String { tr(chineseName, "RcHarness") }
+    static var fullName: String { tr("\(chineseName) · RcHarness", "RcHarness · \(chineseName)") }
+    static var slogan: String { tr("小小遥控器，大大生产力", "A small remote for everyday tasks") }
 
     /// Single source of truth: the bundle's Info.plist (set by build_app.sh).
     static var version: String { displayVersion(Bundle.main.infoDictionary ?? [:]) }
     static func displayVersion(_ info: [String: Any]) -> String {
-        guard let version = info["CFBundleShortVersionString"] as? String else { return "开发版本" }
+        guard let version = info["CFBundleShortVersionString"] as? String else { return tr("开发版本", "Development build") }
         guard let suffix = info["RcHarnessPrerelease"] as? String, !suffix.isEmpty else { return version }
         return "\(version)-\(suffix)"
     }
@@ -423,18 +423,18 @@ enum SettingsDialogs {
         let harnesses = model.boundHarnesses(for: profileID)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = "恢复「\(model.activeMappingName)」的默认映射？"
-        let preserved = model.remoteProfile.supportsVoiceInput ? "全局按键和语音快捷键" : "全局按键"
-        alert.informativeText = "将覆盖此方案的自定义按键映射，且无法撤销。\(preserved)保持不变。"
+        alert.messageText = tr("恢复「\(model.activeMappingName)」的默认映射？", "Reset “\(model.activeMappingName)” to its default mappings?")
+        let preserved = model.remoteProfile.supportsVoiceInput ? tr("全局按键和语音快捷键", "Global buttons and voice shortcuts") : tr("全局按键", "Global buttons")
+        alert.informativeText = tr("将覆盖此方案的自定义按键映射，且无法撤销。\(preserved)保持不变。", "This permanently replaces the custom mappings in this profile. \(preserved) will stay the same.")
         if !harnesses.isEmpty {
-            alert.informativeText += "\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些应用同时生效。"
+            alert.informativeText += tr("\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些应用同时生效。", "\nThis also affects the following apps using this profile: \(harnesses.map(\.name).joined(separator: ", ")).")
         }
-        alert.addButton(withTitle: "取消")
-        let resetButton = alert.addButton(withTitle: "恢复当前方案")
+        alert.addButton(withTitle: tr("取消", "Cancel"))
+        let resetButton = alert.addButton(withTitle: tr("恢复当前方案", "Reset profile"))
         resetButton.hasDestructiveAction = true
         guard present(alert) == .alertSecondButtonReturn else { return }
         guard model.remoteProfile.id == remoteID, model.selectedProfileID == profileID else {
-            model.postNotice("当前遥控器或按键方案已切换，未恢复默认映射", level: .warning)
+            model.postNotice(tr("当前遥控器或按键方案已切换，未恢复默认映射", "The remote or profile changed. No mappings were reset."), level: .warning)
             return
         }
         model.resetMapping()
@@ -482,13 +482,13 @@ struct ShortcutBindingEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
             HStack {
-                Text(shortcut?.label ?? "尚未设置快捷键").font(.system(size: 13, design: .monospaced))
+                Text(shortcut?.localizedLabel ?? tr("尚未设置快捷键", "No shortcut set")).font(.system(size: 13, design: .monospaced))
                 Spacer()
-                Button("键盘选键") {
+                Button(tr("键盘选键", "On-screen keyboard")) {
                     capturing = false
                     onChooseKeyboard($shortcut)
                 }
-                Button(capturing ? "取消录制" : "录制快捷键") {
+                Button(capturing ? tr("取消录制", "Cancel") : tr("录制快捷键", "Record shortcut")) {
                     progress = .waiting
                     if !capturing { recordingAttempt += 1 }
                     capturing.toggle()
@@ -500,7 +500,7 @@ struct ShortcutBindingEditor: View {
                         .font(.caption).foregroundStyle(Color.accentColor).fixedSize(horizontal: false, vertical: true)
                     Spacer()
                     if progress != .waiting {
-                        Button("重新录制") {
+                        Button(tr("重新录制", "Record again")) {
                             progress = .waiting
                             recordingAttempt += 1
                         }
@@ -525,9 +525,9 @@ struct ShortcutBindingEditor: View {
 
     private var recordingHint: String {
         switch progress {
-        case .waiting: "请按下并松开快捷键；离开窗口将取消录制。"
-        case let .waitingForRelease(label): "已识别 \(label)，请松开按键。"
-        case .tooManyKeys: "一次只能录制一个主键，请松开后重试。"
+        case .waiting: tr("请按下并松开快捷键；离开窗口将取消录制。", "Press and release the shortcut. Leaving this window cancels recording.")
+        case let .waitingForRelease(label): tr("已识别 \(label)，请松开按键。", "Detected \(RecordedShortcut.localizedLabel(label)). Release the keys.")
+        case .tooManyKeys: tr("一次只能录制一个主键，请松开后重试。", "Use one main key at a time. Release the keys and try again.")
         }
     }
 }

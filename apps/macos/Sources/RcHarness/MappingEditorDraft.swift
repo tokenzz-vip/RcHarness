@@ -35,7 +35,7 @@ extension RemoteProfile {
 
     func mappingLabel(for input: ControllerInput) -> String {
         guard hasDualLegends(input) else { return label(for: input) }
-        return input == .menu ? "菜单 / 背光" : "返回 / 主页"
+        return input == .menu ? tr("菜单 / 背光", "Menu / Backlight") : tr("返回 / 主页", "Back / Home")
     }
 
     func mappingTargets(for input: ControllerInput) -> [MappingTarget] {
@@ -47,7 +47,7 @@ extension RemoteProfile {
 
     // The firmware-only action is visible in the UI but is never a stored binding.
     func hardwareAction(for target: MappingTarget) -> String? {
-        adapter == .g10sProBT && target.input == .menu && target.trigger == .long ? "切换背光" : nil
+        adapter == .g10sProBT && target.input == .menu && target.trigger == .long ? tr("切换背光", "Backlight") : nil
     }
 
     func displayedTargets(for input: ControllerInput) -> [MappingTarget] {
@@ -59,8 +59,8 @@ extension RemoteProfile {
 
     func triggerTitle(for target: MappingTarget) -> String {
         guard hasDualLegends(target.input), target.trigger != .double else { return target.trigger.title }
-        if target.input == .menu { return target.trigger == .single ? "短按（菜单）" : "长按（背光）" }
-        return target.input == .buttonB ? "短按（返回）" : "长按（主页）"
+        if target.input == .menu { return target.trigger == .single ? tr("短按（菜单）", "Tap (Menu)") : tr("长按（背光）", "Hold (Light)") }
+        return target.input == .buttonB ? tr("短按（返回）", "Tap (Back)") : tr("长按（主页）", "Hold (Home)")
     }
 }
 

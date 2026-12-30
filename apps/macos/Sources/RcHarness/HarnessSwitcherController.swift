@@ -60,10 +60,10 @@ final class HarnessSwitcherController {
         case .activated:
             onSelection(item)
         case .unavailable:
-            onError("该应用已退出或停用，请重新打开应用列表。")
+            onError(tr("该应用已退出或停用，请重新打开应用列表。", "This app closed or was disabled. Open the app list again."))
         case .failed:
             Log.app.error("Harness activation failed pid=\(item.id) accessibility_granted=\(AXIsProcessTrusted())")
-            onError(AXIsProcessTrusted() ? "无法切换到「\(item.name)」，请重试。" : "无法切换到「\(item.name)」，请在系统设置中开启「\(AppInfo.displayName)」的辅助功能权限后重试。")
+            onError(AXIsProcessTrusted() ? tr("无法切换到「\(item.name)」，请重试。", "Couldn’t switch to “\(item.name)”. Try again.") : tr("无法切换到「\(item.name)」，请在系统设置中开启「\(AppInfo.displayName)」的辅助功能权限后重试。", "Couldn’t switch to “\(item.name)”. Allow Accessibility access for \(AppInfo.displayName) in System Settings and try again."))
         }
     }
 

@@ -344,7 +344,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     private func updateIdentity() {
         guard identity.confirmed else {
             if identity.rejected {
-                let message = "检测到遥控器型号 \(detectedModelNumber ?? "未知")，与当前选择的 \(profile.model) 不符"
+                let message = tr("检测到遥控器型号 \(detectedModelNumber ?? "未知")，与当前选择的 \(profile.model) 不符", "Detected \(detectedModelNumber ?? "unknown") instead of the selected \(profile.model)")
                 if let peripheral = remote {
                     connection.rejected(peripheral.identifier, message: message)
                 } else {
@@ -367,7 +367,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     func receiveCommandFailure(_ error: Error, peripheralID: UUID) {
         // Reset through the connection controller. Sending CLOSE on a failed
         // TX characteristic would create another failed-write callback.
-        connection.failed(peripheralID, message: "遥控器语音命令失败，正在重新连接：\(error.localizedDescription)")
+        connection.failed(peripheralID, message: tr("遥控器语音命令失败，正在重新连接：\(error.localizedDescription)", "Voice command failed. Reconnecting: \(error.localizedDescription)"))
     }
 
     func receiveCharacteristicDiscoveryFailure(_ error: Error, service: CBUUID, peripheralID: UUID) {
@@ -478,10 +478,10 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         // Generate the missing release/STOP and drain the received tail before
         // releasing the target shortcut, just as a normal physical release.
         finishStream(cancelled: false)
-        let retry = voiceMode == .tap ? "请重新点按语音键" : "请重新按住语音键"
+        let retry = voiceMode == .tap ? tr("请重新点按语音键", "Tap the voice button again.") : tr("请重新按住语音键", "Hold the voice button again.")
         report(reason == .idle
-            ? "遥控器语音数据超时，已结束收音；\(retry)"
-            : "单次语音已达 \(Int(RemoteVoiceStreamWatchdog.maximumDuration)) 秒，已结束收音；\(retry)")
+            ? tr("遥控器语音数据超时，已结束收音；\(retry)", "Recording stopped because audio timed out. \(retry)")
+            : tr("单次语音已达 \(Int(RemoteVoiceStreamWatchdog.maximumDuration)) 秒，已结束收音；\(retry)", "Recording stopped after \(Int(RemoteVoiceStreamWatchdog.maximumDuration)) seconds. \(retry)"))
     }
 
     private func updateVoiceButton(pressed: Bool) {
@@ -527,7 +527,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             // The reply describes supported interaction levels, not an echo
             // of our selection. PTT/HTT support also includes on-request.
             guard voiceMode != .tap || caps.interactionModel.map({ $0 <= 3 }) == true else {
-                tapCaptureFailed("此遥控器固件未接受点按收音")
+                tapCaptureFailed(tr("此遥控器固件未接受点按收音", "This firmware doesn’t support tap to record"))
                 return
             }
             isReady = true
@@ -598,7 +598,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
             stream.synchronize(sample: Int16(bitPattern: bits), index: Int(bytes[6]))
             enhancer.reset()
         case 0x0C where voiceMode == .tap:
-            tapCaptureFailed("遥控器无法开启点按收音")
+            tapCaptureFailed(tr("遥控器无法开启点按收音", "Couldn’t start tap recording"))
         default:
             break
         }
@@ -622,7 +622,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
     }
 
     private func tapCaptureFailed(_ reason: String) {
-        let message = reason + (profile.supportsVoiceHold ? "，请切回长按模式。" : "，请重新连接遥控器后重试。")
+        let message = reason + (profile.supportsVoiceHold ? tr("，请切回长按模式。", ". Switch back to hold mode.") : tr("，请重新连接遥控器后重试。", ". Reconnect the remote and try again."))
         closeMicrophone()
         report(message)
         onCaptureFailure?(message)
@@ -702,7 +702,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         }
         guard reason == 0 else {
             write([0x0D, session])
-            tapCaptureFailed("遥控器未进入点按收音")
+            tapCaptureFailed(tr("遥控器未进入点按收音", "Tap recording didn’t start"))
             return
         }
         guard tapPhase != .idle, tapPress == nil, sessionGate.acceptsStart(at: now()) else {
@@ -766,7 +766,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         tapStartup = schedule(1) { [weak self] in
             guard let self, self.tapRevision == revision,
                   self.tapPhase == .opening || self.tapPhase == .streaming else { return }
-            self.tapCaptureFailed("点按开麦后未收到音频")
+            self.tapCaptureFailed(tr("点按开麦后未收到音频", "No audio received after tapping"))
         }
     }
 
@@ -835,7 +835,7 @@ final class XiaomiRemoteVoice: NSObject, @preconcurrency CBCentralManagerDelegat
         guard self.central === central, wanted else { return }
         connection.setPoweredOn(central.state == .poweredOn)
         if central.state != .poweredOn {
-            report(central.state == .unauthorized ? "请允许「\(AppInfo.displayName)」使用蓝牙" : "蓝牙暂不可用")
+            report(central.state == .unauthorized ? tr("请允许「\(AppInfo.displayName)」使用蓝牙", "Allow \(AppInfo.displayName) to use Bluetooth") : "蓝牙暂不可用")
         }
     }
 

@@ -7,26 +7,27 @@ enum SiriMicrophoneStatus: Equatable {
 
     var title: String {
         switch self {
-        case .disabled: "未启用"
-        case .checking: "检查中"
-        case .waitingForAdmin: "等待管理员验证"
-        case .waitingForService: "等待蓝牙服务确认"
-        case .cancelled: "已取消"
-        case .liveReady: "实时诊断已启用"
-        case .needsConfirmation: "待手动启用"
-        case .authorizationFailed: "蓝牙授权未通过"
-        case .audioFailed: "收音失败"
+        case .disabled: tr("未启用", "Disabled")
+        case .checking: tr("检查中", "Checking…")
+        case .waitingForAdmin: tr("等待管理员验证", "Awaiting admin approval")
+        case .waitingForService: tr("等待蓝牙服务确认", "Waiting for Bluetooth")
+        case .cancelled: tr("已取消", "Canceled")
+        case .liveReady: tr("实时诊断已启用", "Live diagnostics on")
+        case .needsConfirmation: tr("待手动启用", "Enable manually")
+        case .authorizationFailed: tr("蓝牙授权未通过", "Bluetooth access denied")
+        case .audioFailed: tr("收音失败", "Audio input failed")
         }
     }
 
     var detail: String {
         switch self {
-        case .disabled: "遥控器麦克风未启用"
-        case .checking: "正在检查蓝牙诊断授权"
-        case .waitingForAdmin: "请在系统弹窗中确认管理员身份"
-        case .waitingForService: "已提交蓝牙诊断授权，正在等待系统确认"
-        case .cancelled: "已取消蓝牙诊断授权。"
-        case .liveReady: "实时诊断已启用。退出应用后仍会保留，停用麦克风即可结束。"
+        case .disabled: tr("遥控器麦克风未启用", "Remote microphone disabled")
+        case .checking: tr("正在检查蓝牙诊断授权", "Checking authorization for Bluetooth diagnostics")
+        case .waitingForAdmin: tr("请在系统弹窗中确认管理员身份", "Confirm administrator access in the system dialog")
+        case .waitingForService: tr("已提交蓝牙诊断授权，正在等待系统确认", "Waiting for macOS to confirm authorization for Bluetooth diagnostics")
+        case .cancelled: tr("已取消蓝牙诊断授权。", "Authorization for Bluetooth diagnostics was canceled.")
+        case .liveReady: tr("实时诊断已启用。退出应用后仍会保留，停用麦克风即可结束。",
+            "Live diagnostics remain on after you quit. Disable the microphone to stop diagnostics.")
         case .needsConfirmation(let message), .authorizationFailed(let message), .audioFailed(let message): message
         }
     }
@@ -51,7 +52,9 @@ protocol SiriLiveTransport: AnyObject {
 
 enum SiriStopResult {
     case confirmed, deviceUnconfirmed, sessionUnconfirmed
-    static let unconfirmedDeviceMessage = "未能确认停止收音，请断开原遥控器后重试。"
+    static var unconfirmedDeviceMessage: String {
+        tr("未能确认停止收音，请断开原遥控器后重试。", "Couldn’t confirm that recording stopped. Disconnect the original remote and try again.")
+    }
 }
 
 @MainActor
@@ -189,7 +192,7 @@ final class SiriRemoteVoiceController {
         guard revision == current, authorizing else { return }
         let session = UUID()
         liveSession = session
-        watch(5, message: "系统蓝牙诊断服务未响应。请检查蓝牙诊断配置。")
+        watch(5, message: tr("系统蓝牙诊断服务未响应。请检查蓝牙诊断配置。", "The Bluetooth diagnostics service isn’t responding. Check the diagnostics settings."))
         transport.prepareLive { [weak self] event in
             guard let self, self.liveSession == session else { return }
             if self.pausedProfile != nil || self.enabled {
@@ -199,17 +202,20 @@ final class SiriRemoteVoiceController {
             guard self.revision == current, self.authorizing else { return }
             switch event {
             case .authorizing:
-                self.watch(180, message: "等待管理员验证超时，请重新启用。")
+                self.watch(180, message: tr("等待管理员验证超时，请重新启用。", "Administrator approval timed out. Enable the microphone again."))
                 self.onStatus?(.waitingForAdmin)
             case .authorizationSubmitted:
-                self.watch(15, message: "管理员验证已通过，蓝牙诊断服务未确认授权。")
+                self.watch(15, message: tr("管理员验证已通过，蓝牙诊断服务未确认授权。",
+                    "Administrator approval succeeded. The Bluetooth diagnostics service hasn’t confirmed authorization."))
                 self.onStatus?(.waitingForService)
             case .authorizationRepeated:
-                self.timeoutMessage = "管理员验证已通过，蓝牙诊断服务仍要求授权。"
+                self.timeoutMessage = tr("管理员验证已通过，蓝牙诊断服务仍要求授权。",
+                    "Administrator approval succeeded. The Bluetooth diagnostics service still requires authorization.")
                 AudioDiagnostics.log("[RcHarness] Siri Remote live authorization challenged again")
                 self.challenge.wait { [weak self] in
                     guard let self, self.liveSession == session, self.authorizing else { return }
-                    self.failSession("管理员验证已通过，但 macOS 蓝牙服务拒绝了本次实时诊断授权。")
+                    self.failSession(tr("管理员验证已通过，但 macOS 蓝牙服务拒绝了本次实时诊断授权。",
+                        "The macOS Bluetooth service denied live diagnostics despite administrator approval."))
                 }
             case .authorizationCancelled:
                 self.disable(status: .cancelled)
@@ -256,26 +262,26 @@ final class SiriRemoteVoiceController {
     func press(profile: RemoteProfile, source: SiriRemoteSource?, gainDB: Float) {
         guard profile.adapter == .siriRemote, decoder == nil else { return }
         guard enabledProfile?.id == profile.id else {
-            onFailure?("请先在「连接与语音」中启用 Siri Remote 麦克风。")
+            onFailure?(tr("请先在「连接与语音」中启用 Siri Remote 麦克风。", "Enable the Siri Remote microphone in Connection first."))
             return
         }
         guard let source, source.productID == profile.productID else {
-            onFailure?("无法确认 Siri 键来源，请检查遥控器型号并重新连接。")
+            onFailure?(tr("无法确认 Siri 键来源，请检查遥控器型号并重新连接。", "Couldn’t identify the Siri button source. Check the remote model and reconnect."))
             return
         }
         guard let decoder = SiriRemoteOpusDecoder(gainDB: gainDB) else {
-            onFailure?("系统无法解码遥控器的 Opus 音频。")
+            onFailure?(tr("系统无法解码遥控器的 Opus 音频。", "macOS can’t decode Opus audio from the remote."))
             return
         }
         self.decoder = decoder
         let current = revision
-        watch(2, message: "本次没有收到遥控器音频。请按住 Siri 键说话，松开结束。")
+        watch(2, message: tr("本次没有收到遥控器音频。请按住 Siri 键说话，松开结束。", "No audio received. Hold the Siri button to speak and release to stop."))
         transport.open(source: source) { [weak self] event in
             guard let self, self.revision == current else { return }
             switch event {
             case .bound(let handle):
                 guard !self.bound, handle <= 0x0EFF else {
-                    self.failPress("遥控器的蓝牙音频连接发生变化，请重新连接。")
+                    self.failPress(tr("遥控器的蓝牙音频连接发生变化，请重新连接。", "The Bluetooth audio connection changed. Reconnect the remote."))
                     return
                 }
                 self.bound = true
@@ -291,7 +297,7 @@ final class SiriRemoteVoiceController {
 
     private func deliver(_ frame: Data, revision current: Int) {
         guard let samples = decoder?.decode(frame) else {
-            failPress("遥控器音频解码失败，请松开后重试。")
+            failPress(tr("遥控器音频解码失败，请松开后重试。", "Couldn’t decode the remote’s audio. Release the button and try again."))
             return
         }
         if !streaming {
@@ -301,7 +307,7 @@ final class SiriRemoteVoiceController {
         // Starting the output can synchronously cancel this press.
         guard revision == current else { return }
         decodedSamples += samples.count
-        watch(1, message: "遥控器音频已中断，请重试。")
+        watch(1, message: tr("遥控器音频已中断，请重试。", "Remote audio was interrupted. Try again."))
         onSamples?(samples)
     }
 
@@ -313,7 +319,8 @@ final class SiriRemoteVoiceController {
         if received { onStream?(.ended) }
         else if unverified {
             AudioDiagnostics.log("[RcHarness] Siri Remote live microphone control not confirmed")
-            onFailure?("多只遥控器在线，未能核对本次麦克风控制指令。请松开后重试。")
+            onFailure?(tr("多只遥控器在线，未能核对本次麦克风控制指令。请松开后重试。",
+                "Multiple remotes are connected. Couldn’t verify the microphone command. Release the button and try again."))
         } else {
             onFailure?(timeoutMessage)
         }
@@ -345,7 +352,8 @@ final class SiriRemoteVoiceController {
                 switch result {
                 case .confirmed: break
                 case .deviceUnconfirmed: self.onFailure?(SiriStopResult.unconfirmedDeviceMessage)
-                case .sessionUnconfirmed: self.onFailure?("未能确认后台实时诊断已结束，请重新检查配置。")
+                case .sessionUnconfirmed: self.onFailure?(tr("未能确认后台实时诊断已结束，请重新检查配置。",
+                    "Couldn’t confirm that live diagnostics stopped. Check the settings again."))
                 }
             }
         }

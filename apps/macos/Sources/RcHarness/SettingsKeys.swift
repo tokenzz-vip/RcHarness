@@ -10,6 +10,7 @@ enum SettingsKeys {
     static let voiceFnTap = "RcHarness.voiceFnTap"
     static let showDockIcon = "RcHarness.showDockIcon"
     static let showKeyProfilePrefix = "RcHarness.showKeyProfilePrefix"
+    static let appLanguage = "RcHarness.appLanguage"
     static let themeMode = "RcHarness.themeMode"
     static let colorMode = "RcHarness.colorMode"
     static let openAtLaunch = "RcHarness.openAtLaunch"

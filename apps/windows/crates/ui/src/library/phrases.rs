@@ -162,8 +162,14 @@ impl PhraseEditor {
     }
     fn new(id: String, data: Option<&Phrase>, w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
         let titles = [
-            (data.map_or("新常用语", |p| p.title.as_str()), "内容1标题"),
-            (data.map_or("", |p| p.english_title.as_str()), "内容2标题"),
+            (
+                data.map_or(tr("新常用语", "New phrase"), |p| p.title.as_str()),
+                tr("内容1标题", "Title 1"),
+            ),
+            (
+                data.map_or("", |p| p.english_title.as_str()),
+                tr("内容2标题", "Title 2"),
+            ),
         ]
         .map(|(value, prompt)| {
             let input = cx.new(|cx| {
@@ -180,8 +186,14 @@ impl PhraseEditor {
             input
         });
         let texts = [
-            (data.map_or("", |p| p.text.as_str()), "内容1正文"),
-            (data.map_or("", |p| p.english_text.as_str()), "内容2正文"),
+            (
+                data.map_or("", |p| p.text.as_str()),
+                tr("内容1正文", "Text 1"),
+            ),
+            (
+                data.map_or("", |p| p.english_text.as_str()),
+                tr("内容2正文", "Text 2"),
+            ),
         ]
         .map(|(value, prompt)| {
             let input = cx.new(|cx| {
@@ -212,12 +224,12 @@ impl PhraseEditor {
             .iter()
             .map(|field| field.read(cx).value().to_string())
             .find(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| "未命名常用语".to_owned());
+            .unwrap_or_else(|| tr("未命名常用语", "Untitled phrase").to_owned());
         let mut body = column().gap_4();
         for i in 0..2 {
             let text = self.texts[i].clone();
-            let title_label = ["内容1标题", "内容2标题"][i];
-            let text_label = ["内容1正文", "内容2正文"][i];
+            let title_label = [tr("内容1标题", "Title 1"), tr("内容2标题", "Title 2")][i];
+            let text_label = [tr("内容1正文", "Text 1"), tr("内容2正文", "Text 2")][i];
             body = body.child(
                 column()
                     .gap_2()
@@ -228,11 +240,11 @@ impl PhraseEditor {
                         row()
                             .line_height(px(16.))
                             .justify_between()
-                            .child(
-                                div()
-                                    .font_weight(FontWeight::SEMIBOLD)
-                                    .child(format!("内容 {}", i + 1)),
-                            )
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(tr_format!(
+                                "内容 {}",
+                                "Text {}",
+                                i + 1
+                            )))
                             .child(
                                 Button::new(("copy", i))
                                     .xsmall()
@@ -246,9 +258,13 @@ impl PhraseEditor {
                                         )
                                         .ink,
                                     )
-                                    .accessibility_label(format!("复制内容 {}正文", i + 1))
+                                    .accessibility_label(tr_format!(
+                                        "复制内容 {}正文",
+                                        "Copy text {}",
+                                        i + 1
+                                    ))
                                     .child(control_label(
-                                        "复制".into(),
+                                        tr("复制", "Copy").into(),
                                         CAPTION_SIZE,
                                         FontWeight::MEDIUM,
                                     ))
@@ -258,7 +274,7 @@ impl PhraseEditor {
                                         cx.write_to_clipboard(ClipboardItem::new_string(
                                             text.read(cx).value().to_string(),
                                         ));
-                                        this.notices.success("常用语已复制");
+                                        this.notices.success(tr("常用语已复制", "Phrase copied"));
                                         cx.notify();
                                     })),
                             ),
@@ -267,7 +283,7 @@ impl PhraseEditor {
                         column()
                             .gap(px(6.))
                             .child(
-                                caption("标题", cx)
+                                caption(tr("标题", "Title"), cx)
                                     .font_weight(FontWeight::MEDIUM)
                                     .line_height(px(15.)),
                             )
@@ -277,7 +293,7 @@ impl PhraseEditor {
                         column()
                             .gap(px(6.))
                             .child(
-                                caption("正文", cx)
+                                caption(tr("正文", "Text"), cx)
                                     .font_weight(FontWeight::MEDIUM)
                                     .line_height(px(15.)),
                             )
@@ -307,7 +323,7 @@ impl PhraseEditor {
                             .truncate()
                             .flex_1(),
                     )
-                    .child(caption("修改后自动保存", cx).flex_shrink_0()),
+                    .child(caption(tr("修改后自动保存", "Autosaved"), cx).flex_shrink_0()),
             )
             .when_some(self.error.clone(), |d, e| {
                 d.child(caption(e, cx).text_color(cx.theme().danger))
@@ -342,11 +358,11 @@ impl PhraseEditor {
             panel = panel.child(
                 row()
                     .justify_between()
-                    .child(caption("填写正文后保存", cx))
+                    .child(caption(tr("填写正文后保存", "Enter text to save"), cx))
                     .child(
                         Button::new("cancel-phrase")
                             .small()
-                            .body_label("取消")
+                            .body_label(tr("取消", "Cancel"))
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.library.phrase = None;
                                 cx.notify();
@@ -381,9 +397,9 @@ impl Dashboard {
         };
         if let Err(e) = next.validate() {
             editor.error = Some(if editor.texts[0].read(cx).value().is_empty() {
-                "内容 1 正文为空，暂未保存".into()
+                tr("内容 1 正文为空，暂未保存", "Enter text 1 to save").into()
             } else {
-                format!("暂未保存 · {e}")
+                tr_format!("暂未保存 · {e}", "Unsaved · {e}")
             });
         } else {
             editor.error = None;
@@ -426,7 +442,7 @@ impl Dashboard {
                 div()
                     .flex_1()
                     .font_weight(FontWeight::MEDIUM)
-                    .child("不分配"),
+                    .child(tr("不分配", "Unassign")),
             )
             .when(!self.settings.phrase_pad.contains_key(key), |d| {
                 d.bg(colors.selection).child(
@@ -444,9 +460,21 @@ impl Dashboard {
         let mut list = column().gap_1();
         if ordered.is_empty() {
             let (title, detail) = if query.is_empty() {
-                ("还没有常用语", "先在常用语库中新建一条")
+                (
+                    tr("还没有常用语", "No phrases yet"),
+                    tr(
+                        "先在常用语库中新建一条",
+                        "Create a phrase in the library first",
+                    ),
+                )
             } else {
-                ("没有匹配的常用语", "试试更短的关键词，或清除搜索")
+                (
+                    tr("没有匹配的常用语", "No matching phrases"),
+                    tr(
+                        "试试更短的关键词，或清除搜索",
+                        "Try a shorter search or clear it",
+                    ),
+                )
             };
             list = list.child(empty_state(Icon::new(Symbol::Search), title, detail, cx));
         }
@@ -492,13 +520,21 @@ impl Dashboard {
             }))
             .child(
                 row().child(mapping::symbol(key).size(px(14.))).child(
-                    heading(format!("{} · 选择常用语", key_name(key)))
-                        .text_size(px(14.))
-                        .flex_1()
-                        .truncate(),
+                    heading(tr_format!(
+                        "{} · 选择常用语",
+                        "{} · Choose a phrase",
+                        key_name(key)
+                    ))
+                    .text_size(px(14.))
+                    .flex_1()
+                    .truncate(),
                 ),
             )
-            .child(search_input(&self.library.search, "搜索常用语", cx))
+            .child(search_input(
+                &self.library.search,
+                tr("搜索常用语", "Search phrases"),
+                cx,
+            ))
             .child(unassign)
             .child(
                 row()
@@ -508,13 +544,13 @@ impl Dashboard {
                     .justify_between()
                     .child(caption(
                         if query.is_empty() {
-                            "常用语库"
+                            tr("常用语库", "Phrase library")
                         } else {
-                            "搜索结果"
+                            tr("搜索结果", "Results")
                         },
                         cx,
                     ))
-                    .child(caption(format!("{count} 条"), cx)),
+                    .child(caption(tr_format!("{count} 条", "{count} total"), cx)),
             )
             .child(
                 div()
@@ -574,8 +610,8 @@ impl Dashboard {
                 .and_then(|i| free.get(i))
                 .map(|&i| self.settings.phrases[i].id.clone());
             controls = controls.child(
-                action_button(("move", n), ["上移", "下移"][n])
-                    .w(px(67.))
+                action_button(("move", n), [tr("上移", "Up"), tr("下移", "Down")][n])
+                    .min_w(px(67.))
                     .icon(Icon::new(if n == 0 {
                         Symbol::ArrowUp
                     } else {
@@ -614,8 +650,8 @@ impl Dashboard {
         if order.is_empty() {
             list = list.child(empty_state(
                 Page::Phrases.symbol(),
-                "还没有常用语",
-                "点击“新建”开始添加。",
+                tr("还没有常用语", "No phrases yet"),
+                tr("点击“新建”开始添加。", "Click New to add one."),
                 cx,
             ));
         }
@@ -659,20 +695,22 @@ impl Dashboard {
                     cx.notify();
                 }))
                 .when(drag, |d| {
-                    d.tooltip(|w, cx| Tooltip::new("拖动此行调整顺序").build(w, cx))
-                        .on_drag(
-                            DragPhrase {
-                                id: id.clone(),
-                                title: phrase.title.clone(),
-                            },
-                            |item, _, _, cx| cx.new(|_| item.clone()),
-                        )
-                        .drag_over::<DragPhrase>(|d, _, _, cx| {
-                            d.bg(cx.theme().primary.opacity(0.15))
-                        })
-                        .on_drop(cx.listener(move |this, source: &DragPhrase, _, cx| {
+                    d.tooltip(|w, cx| {
+                        Tooltip::new(tr("拖动此行调整顺序", "Drag to reorder")).build(w, cx)
+                    })
+                    .on_drag(
+                        DragPhrase {
+                            id: id.clone(),
+                            title: phrase.title.clone(),
+                        },
+                        |item, _, _, cx| cx.new(|_| item.clone()),
+                    )
+                    .drag_over::<DragPhrase>(|d, _, _, cx| d.bg(cx.theme().primary.opacity(0.15)))
+                    .on_drop(cx.listener(
+                        move |this, source: &DragPhrase, _, cx| {
                             this.move_phrase(&source.id, &id, cx)
-                        }))
+                        },
+                    ))
                 });
             list = list.child(entry);
         }
@@ -690,9 +728,9 @@ impl Dashboard {
                         row()
                             .h(px(47.))
                             .justify_between()
-                            .child(heading("常用语库"))
+                            .child(heading(tr("常用语库", "Phrase library")))
                             .child(
-                                action_button("library-add", "新建")
+                                action_button("library-add", tr("新建", "New"))
                                     .w(px(68.))
                                     .icon(Icon::new(Symbol::Plus))
                                     .on_click(cx.listener(|this, _, w, cx| {
@@ -713,8 +751,14 @@ impl Dashboard {
                             .line_height(px(17.))
                             .mb_2()
                             .justify_between()
-                            .child(caption("未绑定项可拖动排序", cx))
-                            .child(caption(format!("{} 条", self.settings.phrases.len()), cx)),
+                            .child(caption(
+                                tr("未绑定项可拖动排序", "Drag free items to sort"),
+                                cx,
+                            ))
+                            .child(caption(
+                                tr_format!("{} 条", "{} total", self.settings.phrases.len()),
+                                cx,
+                            )),
                     )
                     .when(current.is_some(), |d| d.child(controls)),
             )
@@ -727,12 +771,15 @@ impl Dashboard {
                     .child(
                         row()
                             .child(Icon::new(Symbol::Pencil).size(px(15.)))
-                            .child(heading("常用语内容")),
+                            .child(heading(tr("常用语内容", "Phrase details"))),
                     )
                     .child(div().flex_1().flex().items_center().child(empty_state(
                         Page::Phrases.symbol(),
-                        "选择一条常用语",
-                        "选择后可编辑两组标题和正文。",
+                        tr("选择一条常用语", "Select a phrase"),
+                        tr(
+                            "选择后可编辑两组标题和正文。",
+                            "Edit both titles and text entries here.",
+                        ),
                         cx,
                     )))
             },

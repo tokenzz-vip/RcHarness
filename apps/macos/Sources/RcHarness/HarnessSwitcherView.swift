@@ -8,15 +8,15 @@ struct HarnessSwitcherView: View {
         VStack(spacing: 16) {
             HStack(spacing: 8) {
                 HarnessIcon(size: 15)
-                Text("运行中的应用").font(.system(size: 13, weight: .semibold))
+                Text(tr("运行中的应用", "Running apps")).font(.system(size: 13, weight: .semibold))
                 Spacer()
                 Text("\(model.items.count)").font(.caption).foregroundStyle(.secondary)
             }
             if model.items.isEmpty {
                 VStack(spacing: 10) {
                     Image(systemName: "app.dashed").font(.system(size: 38)).foregroundStyle(.secondary)
-                    Text("没有正在运行的应用").font(.headline)
-                    Text("请先在「\(SettingsPage.harness.title)」中启用应用，再打开该应用。")
+                    Text(tr("没有正在运行的应用", "No running apps")).font(.headline)
+                    Text(tr("请先在「\(SettingsPage.harness.title)」中启用应用，再打开该应用。", "Enable an app in \(SettingsPage.harness.title), then open it."))
                         .font(.caption).foregroundStyle(.secondary).multilineTextAlignment(.center)
                 }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -58,9 +58,9 @@ struct HarnessSwitcherView: View {
                 }
             }
             HStack(spacing: 16) {
-                Text("← → 选择")
-                Text("确认 OK 切换")
-                Text("返回 / 主页 关闭")
+                Text(tr("← → 选择", "← → Select"))
+                Text(tr("确认 OK 切换", "OK Switch"))
+                Text(tr("返回 / 主页 关闭", "Back / Home Close"))
             }
             .font(.system(size: 11)).foregroundStyle(.secondary)
             .accessibilityElement(children: .combine)

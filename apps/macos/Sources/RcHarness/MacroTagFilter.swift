@@ -7,16 +7,16 @@ struct MacroTagFilter: View {
     var isAssignment = false
 
     private var names: [String] {
-        tags.filter { selection.contains($0.id) }.map(\.name)
+        tags.filter { selection.contains($0.id) }.map(\.displayName)
     }
 
-    private var emptyTitle: String { isAssignment ? "选择标签" : "全部标签" }
+    private var emptyTitle: String { isAssignment ? tr("选择标签", "Choose tags") : tr("全部标签", "All tags") }
 
     var body: some View {
-        SettingsSelectionPopover(title: emptyTitle, accessibilityLabel: isAssignment ? "选择动作标签" : "按标签筛选组合动作",
+        SettingsSelectionPopover(title: emptyTitle, accessibilityLabel: isAssignment ? tr("选择动作标签", "Choose macro tags") : tr("按标签筛选组合动作", "Filter macros by tag"),
             identifier: isAssignment ? "macro-tag-assignment" : "macro-tag-filter",
-            accessibilityValue: names.isEmpty ? (isAssignment ? "无标签" : emptyTitle) : names.joined(separator: "、"),
-            accessibilityHelp: "可选择多个标签，再次点击可取消",
+            accessibilityValue: names.isEmpty ? (isAssignment ? tr("无标签", "Untagged") : emptyTitle) : names.joined(separator: "、"),
+            accessibilityHelp: tr("可选择多个标签，再次点击可取消", "Select multiple tags. Click again to deselect."),
             label: { MacroTagSelectionLabel(names: names, emptyTitle: emptyTitle) }) { height, _ in
             MacroTagFilterMenu(selection: $selection, tags: tags, showsAll: !isAssignment, maximumHeight: height)
         }
@@ -70,11 +70,11 @@ struct MacroTagFilterMenu: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 if showsAll {
-                    row("全部标签", selected: selection.isEmpty) { selection.removeAll() }
+                    row(tr("全部标签", "All tags"), selected: selection.isEmpty) { selection.removeAll() }
                     Divider().padding(.horizontal, SettingsStyle.Spacing.inline).padding(.vertical, 4)
                 }
                 ForEach(tags) { tag in
-                    row(tag.name, selected: selection.contains(tag.id)) {
+                    row(tag.displayName, selected: selection.contains(tag.id)) {
                         if selection.contains(tag.id) { selection.remove(tag.id) }
                         else { selection.insert(tag.id) }
                     }

@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "cases": [
+    { "preference": null, "system": "zh-Hans-CN", "resolved": "zh-Hans" },
+    { "preference": null, "system": "en-GB", "resolved": "en" },
+    { "preference": "system", "system": "zh-Hant-TW", "resolved": "zh-Hans" },
+    { "preference": "system", "system": "ZH_cn", "resolved": "zh-Hans" },
+    { "preference": "system", "system": "fr-FR", "resolved": "en" },
+    { "preference": "system", "system": "zha", "resolved": "en" },
+    { "preference": "other", "system": "zh", "resolved": "zh-Hans" },
+    { "preference": "en", "system": "zh-CN", "resolved": "en" },
+    { "preference": "zh-Hans", "system": "en-US", "resolved": "zh-Hans" }
+  ]
+}

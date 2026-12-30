@@ -23,15 +23,15 @@ struct PhrasesPage: View {
     }
 
     private var assignmentPanel: some View {
-        SettingsPanel("按键分配", symbol: "gamecontroller") {
+        SettingsPanel(tr("按键分配", "Button assignments"), symbol: "gamecontroller") {
             VStack(alignment: .leading, spacing: 0) {
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-                    Text("把常用语放到遥控器的五个输入位置。")
+                    Text(tr("把常用语放到遥控器的五个输入位置。", "Assign phrases to the five directional pad buttons."))
                         .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: SettingsStyle.Spacing.inline) {
                         Image(systemName: "circle.grid.2x2.fill")
-                        Text("\(boundPhraseCount) / \(PhraseAssignments.inputs.count) 个位置已绑定")
+                        Text(tr("\(boundPhraseCount) / \(PhraseAssignments.inputs.count) 个位置已绑定", "\(boundPhraseCount) of \(PhraseAssignments.inputs.count) assigned"))
                             .monospacedDigit()
                         Spacer(minLength: 0)
                     }
@@ -61,8 +61,8 @@ struct PhrasesPage: View {
                 .frame(maxWidth: .infinity)
                 Spacer(minLength: SettingsStyle.Spacing.sections)
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-                    instructionRow("1.circle", title: "单击", detail: "输入内容 1")
-                    instructionRow("2.circle", title: "双击", detail: "输入内容 2")
+                    instructionRow("1.circle", title: tr("单击", "Single"), detail: tr("输入内容 1", "Insert text 1"))
+                    instructionRow("2.circle", title: tr("双击", "Double"), detail: tr("输入内容 2", "Insert text 2"))
                 }
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(SettingsStyle.controlPadding)
@@ -74,8 +74,8 @@ struct PhrasesPage: View {
                 Spacer(minLength: SettingsStyle.Spacing.sections)
                 VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
                     Divider()
-                    Text("如何唤出").font(SettingsStyle.Typography.body.weight(.medium))
-                    Text("先在按键映射中绑定“唤出常用语”，再用遥控器打开浮层。")
+                    Text(tr("如何唤出", "How to open phrases")).font(SettingsStyle.Typography.body.weight(.medium))
+                    Text(tr("先在按键映射中绑定“唤出常用语”，再用遥控器打开浮层。", "Assign “Show phrases” to a button, then press it to open the overlay."))
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -83,7 +83,7 @@ struct PhrasesPage: View {
                 Button {
                     model.page = .mapping
                 } label: {
-                    Label("返回按键映射", systemImage: "arrow.left")
+                    Label(tr("返回按键映射", "Button mapping"), systemImage: "arrow.left")
                 }
                 .buttonStyle(secondaryButton)
             }
@@ -108,28 +108,28 @@ struct PhrasesPage: View {
     }
 
     private func assignmentTitle(_ input: ControllerInput) -> String {
-        guard let id = model.phraseAssignments[input] else { return "未分配" }
-        return model.phrases.first(where: { $0.id == id })?.displayTitle ?? "已删除"
+        guard let id = model.phraseAssignments[input] else { return tr("未分配", "Unassigned") }
+        return model.phrases.first(where: { $0.id == id })?.displayTitle ?? tr("已删除", "Deleted")
     }
 
     private var phraseListPanel: some View {
         SettingsPanel(contentPadding: EdgeInsets()) {
             VStack(spacing: 0) {
-                SettingsLibraryHeader(title: "常用语库") {
+                SettingsLibraryHeader(title: tr("常用语库", "Phrase library")) {
                     Button {
-                        let phrase = SavedPhrase(title: "新常用语", text: "")
+                        let phrase = SavedPhrase(title: tr("新常用语", "New phrase"), text: "")
                         model.phrases.append(phrase)
                         selectedPhraseID = phrase.id
                     } label: {
-                        Label("新建", systemImage: "plus")
+                        Label(tr("新建", "New"), systemImage: "plus")
                     }
                     .buttonStyle(secondaryButton)
                 }
                 HStack(alignment: .firstTextBaseline, spacing: SettingsStyle.Spacing.inline) {
-                    Text("未绑定项可拖动排序")
+                    Text(tr("未绑定项可拖动排序", "Drag unassigned items"))
                         .lineLimit(1)
                     Spacer(minLength: 0)
-                    Text("\(model.phrases.count) 条")
+                    Text(tr("\(model.phrases.count) 条", "\(model.phrases.count)"))
                         .monospacedDigit()
                         .fixedSize()
                 }
@@ -146,7 +146,7 @@ struct PhrasesPage: View {
                 }
                 Divider()
                 if model.phrases.isEmpty {
-                    SettingsEmpty(symbol: "text.bubble", title: "还没有常用语", detail: "点击“新建”开始添加。")
+                    SettingsEmpty(symbol: "text.bubble", title: tr("还没有常用语", "No phrases yet"), detail: tr("点击“新建”开始添加。", "Click New to add a phrase."))
                         .padding(.top, SettingsStyle.Spacing.sections)
                     Spacer(minLength: 0)
                 } else {
@@ -174,18 +174,18 @@ struct PhrasesPage: View {
                 guard let index, canMoveUp else { return }
                 model.moveUnboundPhrases(fromOffsets: IndexSet(integer: index), toOffset: index - 1)
             } label: {
-                Label("上移", systemImage: "arrow.up")
+                Label(tr("上移", "Up"), systemImage: "arrow.up")
             }
             .disabled(!canMoveUp)
-            .accessibilityLabel("上移所选常用语")
+            .accessibilityLabel(tr("上移所选常用语", "Move selected phrase up"))
             Button {
                 guard let index, canMoveDown else { return }
                 model.moveUnboundPhrases(fromOffsets: IndexSet(integer: index), toOffset: index + 2)
             } label: {
-                Label("下移", systemImage: "arrow.down")
+                Label(tr("下移", "Down"), systemImage: "arrow.down")
             }
             .disabled(!canMoveDown)
-            .accessibilityLabel("下移所选常用语")
+            .accessibilityLabel(tr("下移所选常用语", "Move selected phrase down"))
             Spacer(minLength: 0)
         }
         .buttonStyle(secondaryButton)
@@ -201,25 +201,25 @@ struct PhrasesPage: View {
                         .lineLimit(1)
                         .help(phrase.wrappedValue.displayTitle)
                     Spacer(minLength: 0)
-                    Text("修改后自动保存")
+                    Text(tr("修改后自动保存", "Changes save automatically"))
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(SettingsStyle.secondaryText)
                         .fixedSize()
                 }
                 ScrollView {
                     VStack(alignment: .leading, spacing: SettingsStyle.Spacing.groups) {
-                        contentEditor("内容 1", title: phrase.title, text: phrase.text,
-                                       titlePlaceholder: "内容1标题", textPlaceholder: "内容1正文")
+                        contentEditor(tr("内容 1", "Text 1"), title: phrase.title, text: phrase.text,
+                                       titlePlaceholder: tr("内容1标题", "Text 1 title"), textPlaceholder: tr("内容1正文", "Text 1 body"))
                         Divider()
-                        contentEditor("内容 2", title: phrase.englishTitle, text: phrase.englishText,
-                                       titlePlaceholder: "内容2标题", textPlaceholder: "内容2正文")
+                        contentEditor(tr("内容 2", "Text 2"), title: phrase.englishTitle, text: phrase.englishText,
+                                       titlePlaceholder: tr("内容2标题", "Text 2 title"), textPlaceholder: tr("内容2正文", "Text 2 body"))
                     }
                 }
                 .frame(minHeight: 0, maxHeight: .infinity)
                 Divider()
                 HStack {
                     Spacer()
-                    Button("删除", role: .destructive) {
+                    Button(tr("删除", "Delete"), role: .destructive) {
                         guard let id = selectedPhraseID else { return }
                         model.requestDeletion(.phrase(id))
                     }.controlSize(.small)
@@ -228,9 +228,9 @@ struct PhrasesPage: View {
             }
             .id(selectedPhraseID)
         } else {
-            SettingsPanel("常用语内容", symbol: "pencil") {
+            SettingsPanel(tr("常用语内容", "Phrase details"), symbol: "pencil") {
                 Spacer(minLength: 0)
-                SettingsEmpty(symbol: "text.bubble", title: "选择一条常用语", detail: "选择后可编辑两组标题和正文。")
+                SettingsEmpty(symbol: "text.bubble", title: tr("选择一条常用语", "Select a phrase"), detail: tr("选择后可编辑两组标题和正文。", "Select a phrase to edit both titles and texts."))
                 Spacer(minLength: 0)
             }
         }
@@ -245,25 +245,25 @@ struct PhrasesPage: View {
                 Spacer()
                 Button {
                     model.copy(text.wrappedValue)
-                    model.postNotice("常用语已复制", level: .success)
+                    model.postNotice(tr("常用语已复制", "Phrase copied"), level: .success)
                 } label: {
-                    Label("复制", systemImage: "doc.on.doc")
+                    Label(tr("复制", "Copy"), systemImage: "doc.on.doc")
                 }
                 .buttonStyle(.borderless)
                 .tint(model.colorMode.tint)
                 .font(SettingsStyle.Typography.caption.weight(.medium))
-                .accessibilityLabel("复制\(heading)正文")
+                .accessibilityLabel(tr("复制\(heading)正文", "Copy \(heading)"))
                 .disabled(text.wrappedValue.isEmpty)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("标题").font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(tr("标题", "Title")).font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
                 TextField(titlePlaceholder, text: title)
                     .font(SettingsStyle.Typography.body)
                     .textFieldStyle(.roundedBorder)
                     .accessibilityLabel(titlePlaceholder)
             }
             VStack(alignment: .leading, spacing: 6) {
-                Text("正文").font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
+                Text(tr("正文", "Text")).font(SettingsStyle.Typography.caption.weight(.medium)).foregroundStyle(.secondary)
                 TextEditor(text: text)
                     .font(SettingsStyle.Typography.body).frame(height: 116).scrollContentBackground(.hidden)
                     .padding(7)
@@ -366,7 +366,9 @@ struct PhrasePadView: View {
     }
 
     private func keyLabel(_ input: ControllerInput) -> some View {
-        VStack(spacing: 6 * contentScale) {
+        let english = AppLanguage.isEnglish
+        let vertical = input == .dpadUp || input == .dpadDown
+        return VStack(spacing: (english ? 3 : 6) * contentScale) {
             if input == .buttonA {
                 Text("OK").font(.system(size: 15 * contentScale, weight: .semibold))
             } else {
@@ -374,12 +376,18 @@ struct PhrasePadView: View {
             }
             HStack(spacing: 3 * contentScale) {
                 Text(title(input)).font(.system(size: 11 * contentScale, weight: .medium))
-                    .lineLimit(1).truncationMode(.middle)
+                    .lineLimit(english ? 2 : 1)
+                    .multilineTextAlignment(.center)
+                    .minimumScaleFactor(english ? 0.88 : 1)
+                    .truncationMode(english ? .tail : .middle)
                 if showsAssignmentMarks && isAssigned(input) {
                     Image(systemName: "checkmark").font(.system(size: 7 * contentScale, weight: .semibold))
                         .foregroundStyle(.secondary)
                 }
             }
+            // Top and bottom sectors have extra horizontal space. Leave room
+            // around the OK circle for two-line English titles on either side.
+            .frame(width: (english ? (vertical ? 96 : 56) : 66) * contentScale)
             .foregroundStyle(isAssigned(input) ? .primary : .secondary)
         }
         .accessibilityHidden(true)

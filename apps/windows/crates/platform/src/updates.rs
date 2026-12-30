@@ -1,6 +1,10 @@
 //! Read-only check for Windows releases. The UI opens a fixed repository's
 //! release page using the validated tag. No asset URLs are followed here.
 
+#[cfg(not(windows))]
+use rcharness_core::language::tr;
+#[cfg(windows)]
+use rcharness_core::tr_format;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
@@ -163,7 +167,12 @@ pub fn check() -> Result<Candidates, String> {
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
     let result = client().map_err(|e| e.to_string()).and_then(|client| {
         releases::available(installed(), |page| {
-            fetch(&client, page).map_err(|e| format!("无法访问 GitHub 发布列表（{e}）"))
+            fetch(&client, page).map_err(|e| {
+                tr_format!(
+                    "无法访问 GitHub 发布列表（{e}）",
+                    "Could not access GitHub releases ({e})"
+                )
+            })
         })
     });
     unsafe { RoUninitialize() };
@@ -172,7 +181,11 @@ pub fn check() -> Result<Candidates, String> {
 
 #[cfg(not(windows))]
 pub fn check() -> Result<Candidates, String> {
-    Err("请在 Windows 客户端中检查更新".into())
+    Err(tr(
+        "请在 Windows 客户端中检查更新",
+        "Check for updates on Windows",
+    )
+    .into())
 }
 
 // A stable release follows every preview with the same numeric version.
@@ -216,6 +229,7 @@ fn version(value: &str, local: bool) -> Option<Version> {
 #[cfg(any(windows, test))]
 mod releases {
     use super::{Candidates, Deserialize, Stage, version};
+    use rcharness_core::{language::tr, tr_format};
 
     #[derive(Deserialize)]
     struct Release {
@@ -236,14 +250,21 @@ mod releases {
         installed: &str,
         mut fetch: impl FnMut(usize) -> Result<String, String>,
     ) -> Result<Candidates, String> {
-        let current = version(installed, true).ok_or("无法识别当前 Windows 版本")?;
+        let current = version(installed, true).ok_or(tr(
+            "无法识别当前 Windows 版本",
+            "Unrecognized Windows app version",
+        ))?;
         let mut newest = current;
         let mut stable = current;
         let mut candidates = Candidates::default();
         let mut page = 1;
         loop {
-            let releases: Vec<Release> = serde_json::from_str(&fetch(page)?)
-                .map_err(|e| format!("GitHub 发布列表格式错误（{e}）"))?;
+            let releases: Vec<Release> = serde_json::from_str(&fetch(page)?).map_err(|e| {
+                tr_format!(
+                    "GitHub 发布列表格式错误（{e}）",
+                    "Invalid GitHub release data ({e})"
+                )
+            })?;
             let last = releases.len() < 100;
             for release in releases {
                 if !release.draft

@@ -44,8 +44,8 @@ struct ProfilesPage: View {
                     .frame(maxWidth: .infinity)
                 }
             } else {
-                SettingsEmpty(symbol: "magnifyingglass", title: "没有匹配的方案",
-                              detail: "试试其他方案名称或绑定应用名称。")
+                SettingsEmpty(symbol: "magnifyingglass", title: tr("没有匹配的方案", "No matching profiles"),
+                              detail: tr("试试其他方案名称或绑定应用名称。", "Try another profile or app name."))
                     .padding(SettingsStyle.Spacing.groups)
             }
         }
@@ -78,7 +78,7 @@ struct ProfilesPage: View {
                          bindings: [UUID?: [HarnessConfiguration]]) -> some View {
         VStack(spacing: 0) {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Text("全部方案")
+                Text(tr("全部方案", "All profiles"))
                     .font(SettingsStyle.Typography.panelTitle)
                     .accessibilityAddTraits(.isHeader)
                 Spacer(minLength: 0)
@@ -86,13 +86,13 @@ struct ProfilesPage: View {
                     Image(systemName: "plus").frame(width: 20)
                 }
                 .buttonStyle(secondaryButton)
-                .accessibilityLabel("新建方案")
-                .help("新建方案")
+                .accessibilityLabel(tr("新建方案", "New profile"))
+                .help(tr("新建方案", "New profile"))
             }
             .padding(.horizontal, SettingsStyle.Spacing.groups)
             .frame(height: 48)
 
-            SettingsSearchField(colorMode: model.colorMode, prompt: "搜索方案或应用", query: $query)
+            SettingsSearchField(colorMode: model.colorMode, prompt: tr("搜索方案或应用", "Search profiles or apps"), query: $query)
                 .onExitCommand { query = "" }
                 .padding(.horizontal, SettingsStyle.Spacing.groups)
                 .padding(.bottom, SettingsStyle.Spacing.controls)
@@ -118,7 +118,7 @@ struct ProfilesPage: View {
 
     private func libraryRow(_ profile: SavedKeyProfile, selected: Bool, bindings: [HarnessConfiguration]) -> some View {
         let name = model.profileDisplayName(profile)
-        let bindingSummary = bindings.isEmpty ? "未绑定应用" : bindings.map(\.name).joined(separator: "、")
+        let bindingSummary = bindings.isEmpty ? tr("未绑定应用", "No apps") : bindings.map(\.name).joined(separator: tr("、", ", "))
         let isDefault = profile.id == model.defaultProfileID
         let isActive = profile.id == model.selectedProfileID
         return Button {
@@ -145,10 +145,10 @@ struct ProfilesPage: View {
                 if isActive {
                     Image(systemName: model.operationMode == .mapping ? "checkmark.circle.fill" : "pause.circle")
                         .foregroundStyle(model.operationMode == .mapping ? model.colorMode.tint : secondaryText)
-                        .accessibilityLabel(model.operationMode == .mapping ? "当前生效" : "映射已暂停")
+                        .accessibilityLabel(model.operationMode == .mapping ? tr("当前生效", "Active") : tr("映射已暂停", "Paused"))
                 }
                 if isDefault {
-                    Text("默认")
+                    Text(tr("默认", "Default"))
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(secondaryText)
                         .fixedSize()
@@ -192,17 +192,17 @@ struct ProfilesPage: View {
                     .textSelection(.enabled)
                     .accessibilityAddTraits(.isHeader)
                 if isDefault {
-                    SettingsStatus(title: "默认")
+                    SettingsStatus(title: tr("默认", "Default"))
                         .fixedSize(horizontal: true, vertical: false)
-                        .help("前台应用没有绑定可用方案时，使用此方案。")
+                        .help(tr("前台应用没有绑定可用方案时，使用此方案。", "Used when the active app has no available profile."))
                 }
                 if isActive {
-                    SettingsStatus(title: isMapping ? "当前生效" : "映射已暂停", color: isMapping ? model.colorMode.tint : SettingsStyle.warningColor)
+                    SettingsStatus(title: isMapping ? tr("当前生效", "Active") : tr("映射已暂停", "Paused"), color: isMapping ? model.colorMode.tint : SettingsStyle.warningColor)
                         .fixedSize(horizontal: true, vertical: false)
                 }
             }
             Spacer(minLength: 0)
-            Button("编辑按键", systemImage: "pencil") {
+            Button(tr("编辑按键", "Edit buttons"), systemImage: "pencil") {
                 model.activateProfile(profile.id)
                 model.page = .mapping
             }
@@ -242,11 +242,11 @@ struct ProfilesPage: View {
                     Image(systemName: "keyboard")
                         .foregroundStyle(.secondary)
                         .accessibilityHidden(true)
-                    Text("按键预览")
+                    Text(tr("按键预览", "Button preview"))
                         .font(SettingsStyle.Typography.panelTitle)
                         .accessibilityAddTraits(.isHeader)
                 }
-                Text("已设置 \(configured) / \(items.count) 个按键")
+                Text(tr("已设置 \(configured) / \(items.count) 个按键", "\(configured) of \(items.count) buttons mapped"))
                     .font(SettingsStyle.Typography.caption)
                     .foregroundStyle(secondaryText)
             }
@@ -291,7 +291,7 @@ struct ProfilesPage: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 if item.isGlobal {
-                    Text("全局")
+                    Text(tr("全局", "Global"))
                         .font(SettingsStyle.Typography.small.weight(.medium))
                         .foregroundStyle(Color.accentColor)
                         .padding(.horizontal, 6).padding(.vertical, 2)
@@ -300,7 +300,7 @@ struct ProfilesPage: View {
                 }
             }
             if item.assigned.isEmpty {
-                Text("未设置")
+                Text(tr("未设置", "Not set"))
                     .font(SettingsStyle.Typography.caption)
                     .foregroundStyle(secondaryText)
             } else {
@@ -310,7 +310,7 @@ struct ProfilesPage: View {
                             Text(trigger.title)
                                 .font(SettingsStyle.Typography.caption)
                                 .foregroundStyle(secondaryText)
-                                .frame(width: 24, alignment: .leading)
+                                .frame(width: AppLanguage.isEnglish ? 46 : 24, alignment: .leading)
                         }
                         Text(title)
                             .font(SettingsStyle.Typography.caption)
@@ -349,7 +349,7 @@ struct ProfilesPage: View {
     private func profileBindings(_ bindings: [HarnessConfiguration], scrollable: Bool) -> some View {
         let icons = HStack(spacing: SettingsStyle.Spacing.inline) {
             ForEach(bindings) { harness in
-                let label = harness.isEnabled ? harness.name : "\(harness.name)（已停用）"
+                let label = harness.isEnabled ? harness.name : tr("\(harness.name)（已停用）", "\(harness.name) (disabled)")
                 ZStack(alignment: .bottomTrailing) {
                     profileIcon(harness, size: 24)
                         .frame(width: 28, height: 28)
@@ -368,12 +368,12 @@ struct ProfilesPage: View {
         }
 
         return HStack(spacing: SettingsStyle.Spacing.inline) {
-            Label("绑定应用", systemImage: "link")
+            Label(tr("绑定应用", "Linked apps"), systemImage: "link")
                 .font(SettingsStyle.Typography.body.weight(.semibold))
                 .accessibilityAddTraits(.isHeader)
                 .fixedSize()
             if bindings.isEmpty {
-                Text("未绑定应用")
+                Text(tr("未绑定应用", "No apps"))
                     .foregroundStyle(secondaryText)
                     .fixedSize()
             } else if scrollable {
@@ -389,16 +389,16 @@ struct ProfilesPage: View {
     private func profileActions(_ profile: SavedKeyProfile) -> some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             if profile.id != model.defaultProfileID {
-                Button("设为默认") { model.setDefaultProfile(profile.id) }
+                Button(tr("设为默认", "Set as default")) { model.setDefaultProfile(profile.id) }
             }
-            Button("复制方案") { onDuplicate(profile.id) }
-            if model.canRenameProfile(profile.id) { Button("重命名") { onRename(profile.id) } }
+            Button(tr("复制方案", "Duplicate")) { onDuplicate(profile.id) }
+            if model.canRenameProfile(profile.id) { Button(tr("重命名", "Rename")) { onRename(profile.id) } }
             if model.canDeleteProfile(profile.id) {
-                Button("删除方案", role: .destructive) {
+                Button(tr("删除方案", "Delete profile"), role: .destructive) {
                     model.requestDeletion(.profile(profile.id, remoteID: model.remoteProfile.id))
                 }
             }
-            Button("管理绑定") { model.page = .harness }
+            Button(tr("管理绑定", "Manage bindings")) { model.page = .harness }
         }
         .buttonStyle(secondaryButton)
         .fixedSize()

@@ -27,7 +27,7 @@ struct PhraseListView: NSViewRepresentable {
         table.registerForDraggedTypes([Coordinator.pasteboardType])
         table.setDraggingSourceOperationMask(.move, forLocal: true)
         table.setDraggingSourceOperationMask([], forLocal: false)
-        table.setAccessibilityLabel("常用语库")
+        table.setAccessibilityLabel(tr("常用语库", "Phrase library"))
         let scroll = NSScrollView()
         scroll.drawsBackground = false
         scroll.hasVerticalScroller = true
@@ -92,7 +92,7 @@ struct PhraseListView: NSViewRepresentable {
             updating = true
             defer { updating = false }
             let updated = parent.model.orderedPhrases.map { phrase in
-                let source = phrase.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? phrase.englishText : phrase.text
+                let source = phrase.previewText
                 let preview = source.split(whereSeparator: \.isNewline).first.map(String.init) ?? ""
                 return Row(id: phrase.id, title: phrase.displayTitle, preview: preview,
                     bindings: PhraseAssignments.inputs.filter { parent.model.phraseAssignments[$0] == phrase.id })
@@ -138,10 +138,10 @@ struct PhraseListView: NSViewRepresentable {
             leading.alignment = .centerY
             leading.spacing = 8
             if item.bindings.isEmpty {
-                let handle = symbol("line.3.horizontal", label: "拖动调整顺序", color: .secondaryLabelColor)
+                let handle = symbol("line.3.horizontal", label: tr("拖动调整顺序", "Drag to reorder"), color: .secondaryLabelColor)
                 handle.identifier = NSUserInterfaceItemIdentifier("phrase-drag-handle:" + item.id.uuidString)
                 leading.addArrangedSubview(handle)
-                cell.toolTip = "拖动此行调整顺序"
+                cell.toolTip = tr("拖动此行调整顺序", "Drag this row to reorder")
             }
             let copy = NSStackView()
             copy.orientation = .vertical
@@ -168,7 +168,7 @@ struct PhraseListView: NSViewRepresentable {
             bindings.alignment = .centerY
             bindings.spacing = 8
             for input in item.bindings {
-                bindings.addArrangedSubview(symbol(input.symbol, label: "已绑定" + input.label, color: colorMode.selectionInk))
+                bindings.addArrangedSubview(symbol(input.symbol, label: tr("已绑定", "Assigned") + input.label, color: colorMode.selectionInk))
             }
             if !item.bindings.isEmpty { stack.addArrangedSubview(bindings) }
             cell.addSubview(stack)

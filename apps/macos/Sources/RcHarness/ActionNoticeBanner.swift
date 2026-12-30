@@ -40,12 +40,12 @@ struct ActionNoticeBanner: View {
                     .font(SettingsStyle.Typography.body.weight(.semibold)).foregroundStyle(color)
                 Spacer(minLength: 8)
                 if count > 1 {
-                    Button("另有 \(count - 1) 条提示", action: onNext)
+                    Button(tr("另有 \(count - 1) 条提示", "\(count - 1) more"), action: onNext)
                         .font(SettingsStyle.Typography.caption).buttonStyle(.link)
-                        .accessibilityHint("切换提示，未关闭的失败仍会保留")
+                        .accessibilityHint(tr("切换提示，未关闭的失败仍会保留", "Next notice. Unresolved errors stay in the list."))
                 }
                 Button(action: onDismiss) { Image(systemName: "xmark") }
-                    .buttonStyle(.plain).help("关闭提示").accessibilityLabel("关闭提示")
+                    .buttonStyle(.plain).help(tr("关闭提示", "Dismiss")).accessibilityLabel(tr("关闭提示", "Dismiss"))
             }
             if detailsExpanded {
                 ScrollView {
@@ -60,9 +60,9 @@ struct ActionNoticeBanner: View {
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Button(detailsExpanded ? "收起详情" : "展开详情") { detailsExpanded.toggle() }
-                    .accessibilityValue(detailsExpanded ? "已展开" : "已收起")
-                Button(copied ? "已复制" : "复制详情") { onCopy(); copied = true }
+                Button(detailsExpanded ? tr("收起详情", "Hide details") : tr("展开详情", "Show details")) { detailsExpanded.toggle() }
+                    .accessibilityValue(detailsExpanded ? tr("已展开", "Expanded") : tr("已收起", "Collapsed"))
+                Button(copied ? tr("已复制", "Copied") : tr("复制详情", "Copy details")) { onCopy(); copied = true }
                 Spacer(minLength: 0)
             }
             .buttonStyle(.link)

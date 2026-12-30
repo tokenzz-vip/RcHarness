@@ -1,8 +1,6 @@
 //! Library actions preview the exact destination before changing a binding.
 use super::*;
 
-const GESTURES: [&str; 3] = ["单击", "双击", "长按"];
-
 pub(super) struct Assignment {
     action: Action,
     profile: String,
@@ -11,9 +9,9 @@ pub(super) struct Assignment {
 }
 
 pub(super) fn button(i: usize, action: Action, cx: &Context<Dashboard>) -> Button {
-    action_button(("bind-item", i), "绑定到遥控器")
+    action_button(("bind-item", i), tr("绑定到遥控器", "Assign button"))
         .icon(Icon::new(Symbol::Gamepad2))
-        .tooltip("绑定到遥控器")
+        .tooltip(tr("绑定到遥控器", "Assign button"))
         .on_click(cx.listener(move |this, _, w, cx| {
             this.tools.stop();
             this.focus.focus(w, cx);
@@ -49,7 +47,11 @@ impl Assignment {
             })
             .unwrap_or_else(|| Action::Disabled.label());
         let scope = if global.is_some() {
-            "全局按键 · 影响当前型号的所有方案".to_owned()
+            tr(
+                "全局按键 · 影响当前型号的所有方案",
+                "Global button · All profiles for this remote",
+            )
+            .to_owned()
         } else {
             profile.map_or_else(String::new, |p| s.profile_label(p))
         };
@@ -59,7 +61,7 @@ impl Assignment {
                     .text_size(px(18.))
                     .line_height(px(22.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child("绑定到遥控器"),
+                    .child(tr("绑定到遥控器", "Assign button")),
             )
             .child(s.action_label(&self.action));
         if let Action::Phrase(id) | Action::PhraseEnglish(id) = &self.action
@@ -67,25 +69,32 @@ impl Assignment {
                 .iter()
                 .any(|p| &p.id == id && !p.english_text.is_empty())
         {
-            page = page.child(row().child(caption("输入内容", cx)).child(picker(
-                "phrase-content",
-                if matches!(self.action, Action::Phrase(_)) {
-                    "内容 1"
-                } else {
-                    "内容 2"
-                },
-                vec![
-                    ("内容 1".into(), Action::Phrase(id.clone())),
-                    ("内容 2".into(), Action::PhraseEnglish(id.clone())),
-                ],
-                cx,
-                |this, action, _, cx| {
-                    if let Some(draft) = &mut this.library.binding {
-                        draft.action = action;
-                        cx.notify();
-                    }
-                },
-            )));
+            page = page.child(
+                row()
+                    .child(caption(tr("输入内容", "Insert"), cx))
+                    .child(picker(
+                        "phrase-content",
+                        if matches!(self.action, Action::Phrase(_)) {
+                            tr("内容 1", "Text 1")
+                        } else {
+                            tr("内容 2", "Text 2")
+                        },
+                        vec![
+                            (tr("内容 1", "Text 1").into(), Action::Phrase(id.clone())),
+                            (
+                                tr("内容 2", "Text 2").into(),
+                                Action::PhraseEnglish(id.clone()),
+                            ),
+                        ],
+                        cx,
+                        |this, action, _, cx| {
+                            if let Some(draft) = &mut this.library.binding {
+                                draft.action = action;
+                                cx.notify();
+                            }
+                        },
+                    )),
+            );
         }
         let keys = s
             .remote()
@@ -102,7 +111,7 @@ impl Assignment {
             .collect();
         page.child(
             row()
-                .child(caption("按键", cx))
+                .child(caption(tr("按键", "Button"), cx))
                 .child(picker(
                     "binding-key",
                     s.remote().key_name(key).to_owned(),
@@ -118,7 +127,7 @@ impl Assignment {
                         }
                     },
                 ))
-                .child(caption("手势", cx))
+                .child(caption(tr("手势", "Gesture"), cx))
                 .child(picker(
                     "binding-slot",
                     gestures[self.slot],
@@ -137,14 +146,17 @@ impl Assignment {
                 .p_3()
                 .rounded_lg()
                 .bg(cx.theme().muted)
-                .child(format!("{} · {scope}", s.remote().short_name))
-                .child(caption(format!("原动作 · {previous}"), cx)),
+                .child(format!("{} · {scope}", s.remote().display_name()))
+                .child(caption(
+                    tr_format!("原动作 · {previous}", "Current action · {previous}"),
+                    cx,
+                )),
         )
         .child(
             row()
                 .justify_end()
                 .child(
-                    action_button("cancel-binding", "取消").on_click(cx.listener(
+                    action_button("cancel-binding", tr("取消", "Cancel")).on_click(cx.listener(
                         |this, _, _, cx| {
                             this.library.binding = None;
                             cx.notify();
@@ -152,7 +164,7 @@ impl Assignment {
                     )),
                 )
                 .child(
-                    action_button("commit-binding", "保存绑定")
+                    action_button("commit-binding", tr("保存绑定", "Save"))
                         .primary()
                         .on_click(cx.listener(|this, _, _, cx| {
                             let Some(draft) = &this.library.binding else {
@@ -182,13 +194,14 @@ impl Dashboard {
         for key in keys {
             let global = s.current().globals.get(key);
             let binding = s.profile_binding(profile, key);
-            let assigned = GESTURES
+            let gestures = gesture_titles();
+            let assigned = gestures
                 .into_iter()
                 .zip([&binding.single, &binding.double, &binding.long])
                 .enumerate()
                 .filter_map(|(slot, (gesture, action))| {
                     if mapping::backlight(s.remote(), key, slot) {
-                        Some((gesture, "切换背光".to_string()))
+                        Some((gesture, tr("切换背光", "Backlight").to_string()))
                     } else if *action != Action::Disabled {
                         let label = match action {
                             Action::Shortcut(_) | Action::OpenApp(_) => {
@@ -225,7 +238,7 @@ impl Dashboard {
                         )
                         .when(global.is_some(), |r| {
                             r.child(
-                                caption("全局", cx)
+                                caption(tr("全局", "Global"), cx)
                                     .text_size(px(11.))
                                     .font_weight(FontWeight::MEDIUM)
                                     .line_height(px(14.))
@@ -238,15 +251,19 @@ impl Dashboard {
                         }),
                 );
             if assigned.is_empty() {
-                cell = cell.child(caption("未设置", cx));
+                cell = cell.child(caption(tr("未设置", "None"), cx));
             } else {
                 configured += 1;
                 for (gesture, action) in &assigned {
                     cell = cell.child(
                         row()
                             .gap_1()
-                            .when(assigned.len() > 1 || *gesture != GESTURES[0], |r| {
-                                r.child(caption(*gesture, cx).w(px(24.)).flex_shrink_0())
+                            .when(assigned.len() > 1 || *gesture != gestures[0], |r| {
+                                r.child(
+                                    caption(*gesture, cx)
+                                        .w(px(if english() { 44. } else { 24. }))
+                                        .flex_shrink_0(),
+                                )
                             })
                             .child(
                                 caption(action.clone(), cx)
@@ -292,8 +309,14 @@ impl Dashboard {
                             .size(px(15.))
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .child(heading("按键预览").mr_1())
-                    .child(caption(format!("已设置 {configured} / {total} 个按键"), cx)),
+                    .child(heading(tr("按键预览", "Button preview")).mr_1())
+                    .child(caption(
+                        tr_format!(
+                            "已设置 {configured} / {total} 个按键",
+                            "{configured} / {total} assigned"
+                        ),
+                        cx,
+                    )),
             )
             .child(grid)
     }
@@ -303,20 +326,30 @@ impl Dashboard {
         let blocked = impact.requires_unbinding();
         let title = match &target {
             Action::Phrase(_) => self.settings.phrases[i].title.clone(),
-            Action::Macro(_) => self.settings.macros[i].name.clone(),
+            Action::Macro(_) => self
+                .settings
+                .macro_name(&self.settings.macros[i])
+                .to_owned(),
             _ => self.settings.action_label(&target),
         };
         let used = blocked || !impact.slots.is_empty();
         let mut panel = column()
             .gap(px(24.))
             .child(
-                heading(format!("删除「{title}」？"))
+                heading(tr_format!("删除「{title}」？", "Delete “{title}”?"))
                     .line_height(px(22.))
                     .text_size(px(18.)),
             )
             .when(used, |d| {
                 d.child(
-                    caption("该项目正在被使用，删除将影响以下配置。", cx).text_size(px(BODY_SIZE)),
+                    caption(
+                        tr(
+                            "该项目正在被使用，删除将影响以下配置。",
+                            "This item is in use. Deleting it affects the following assignments.",
+                        ),
+                        cx,
+                    )
+                    .text_size(px(BODY_SIZE)),
                 )
             });
         if !impact.slots.is_empty() {
@@ -326,16 +359,23 @@ impl Dashboard {
                 .into_iter()
                 .map(key_name)
                 .collect::<Vec<_>>()
-                .join("、");
+                .join(tr("、", ", "));
             panel = panel.child(
-                caption(format!("{count} 个五向分配将解除 · {keys}"), cx).text_size(px(BODY_SIZE)),
+                caption(
+                    tr_format!(
+                        "{count} 个五向分配将解除 · {keys}",
+                        "Pad slots cleared ({count}) · {keys}"
+                    ),
+                    cx,
+                )
+                .text_size(px(BODY_SIZE)),
             );
         }
         if blocked {
             panel = panel.child(
                 caption(
-                    format!(
-                        "影响 {} 个组合动作、{} 个按键。请先解除直接引用，再删除。",
+                    tr_format!(
+                        "影响 {} 个组合动作、{} 个按键。请先解除直接引用，再删除。", "Macros affected · {}. Buttons affected · {}. Remove direct references before deleting.",
                         impact.macros.len(),
                         impact.mappings.len()
                     ),
@@ -345,17 +385,24 @@ impl Dashboard {
             );
             let macros = impact.macros.into_iter().map(|usage| {
                 let kind = if usage.direct {
-                    "直接引用"
+                    tr("直接引用", "Direct")
                 } else {
-                    "间接引用"
+                    tr("间接引用", "Indirect")
                 };
-                caption(format!("组合动作 · {} · {kind}", usage.item.name), cx)
-                    .text_size(px(BODY_SIZE))
+                caption(
+                    tr_format!(
+                        "组合动作 · {} · {kind}",
+                        "Macro · {} · {kind}",
+                        self.settings.macro_name(usage.item)
+                    ),
+                    cx,
+                )
+                .text_size(px(BODY_SIZE))
             });
             let mappings = impact.mappings.into_iter().map(|usage| {
                 let remote = remotes().iter().find(|r| r.short_name == usage.remote);
                 let key = remote.map_or(usage.key, |r| r.physical_input(usage.key));
-                let mut titles = remote.map_or(GESTURES, |r| r.gesture_titles(key));
+                let mut titles = remote.map_or_else(gesture_titles, |r| r.gesture_titles(key));
                 if key != usage.key {
                     titles[0] = titles[2];
                 }
@@ -365,16 +412,18 @@ impl Dashboard {
                     .filter_map(|(gesture, kind)| {
                         kind.map(|kind| match kind {
                             Reference::Direct => gesture.to_owned(),
-                            Reference::Indirect => format!("{gesture}（间接）"),
+                            Reference::Indirect => {
+                                tr_format!("{gesture}（间接）", "{gesture} (indirect)")
+                            }
                         })
                     })
                     .collect::<Vec<_>>()
-                    .join("、");
+                    .join(tr("、", ", "));
                 caption(
                     format!(
                         "{} · {} · {} · {gestures}",
-                        usage.remote,
-                        usage.profile.unwrap_or("全局按键"),
+                        remote.map_or(usage.remote, Remote::display_name),
+                        usage.profile.unwrap_or(tr("全局按键", "Global buttons")),
                         remote.map_or_else(|| key_name(key), |r| r.key_name(key))
                     ),
                     cx,
@@ -396,13 +445,13 @@ impl Dashboard {
         panel
             .when(!blocked, |d| {
                 d.child(
-                    caption("删除后可在窗口底部撤销，恢复原内容、顺序及五向分配。", cx)
+                    caption(tr("删除后可在窗口底部撤销，恢复原内容、顺序及五向分配。", "Use Undo at the bottom of the window to restore the item, its position and phrase pad assignments."), cx)
                         .text_size(px(BODY_SIZE)),
                 )
             })
             .child(self.delete_buttons(
                 i,
-                (!blocked).then_some(if used { "仍然删除" } else { "删除" }),
+                (!blocked).then_some(if used { tr("仍然删除", "Delete anyway") } else { tr("删除", "Delete") }),
                 cx,
             ))
     }

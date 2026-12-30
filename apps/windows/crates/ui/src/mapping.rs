@@ -28,10 +28,9 @@ fn app_names(apps: &[&AppBinding]) -> String {
     apps.iter()
         .map(|app| app.name.as_str())
         .collect::<Vec<_>>()
-        .join("、")
+        .join(tr("、", ", "))
 }
 
-const GESTURES: [&str; 3] = ["单击", "双击", "长按"];
 const MAX_WIDTH: f32 = 1120.;
 const BAR_HEIGHT: f32 = 44.;
 const FOOTER_HEIGHT: f32 = 44.;
@@ -132,9 +131,9 @@ fn filtered_actions(s: &Settings, filter: &[String]) -> Vec<(String, Action)> {
                 match a {
                     Shortcut(_) => action_title(&a),
                     OpenApp(ref exe) => app_name(s, exe),
-                    Macro(_) => format!("组合 · {name}"),
-                    Phrase(_) => format!("常用语 1 · {name}"),
-                    PhraseEnglish(_) => format!("常用语 2 · {name}"),
+                    Macro(_) => tr_format!("组合 · {name}", "Macro · {name}"),
+                    Phrase(_) => tr_format!("常用语 1 · {name}", "Phrase 1 · {name}"),
+                    PhraseEnglish(_) => tr_format!("常用语 2 · {name}", "Phrase 2 · {name}"),
                     _ => name,
                 },
                 a,
@@ -167,7 +166,7 @@ pub(crate) fn backlight(remote: &Remote, key: &str, slot: usize) -> bool {
 }
 
 fn backlight_label() -> Div {
-    row().gap(px(5.)).child(drawn_icon(r#"<rect x="5" y="10" width="14" height="12" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>"#).size(px(12.))).child("切换背光")
+    row().gap(px(5.)).child(drawn_icon(r#"<rect x="5" y="10" width="14" height="12" rx="2"/><path d="M8 10V6a4 4 0 0 1 8 0v4"/>"#).size(px(12.))).child(tr("切换背光", "Backlight"))
 }
 
 fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_kit::Subscription {
@@ -212,7 +211,7 @@ impl Dashboard {
         let active = self.emphasized(key);
         let voice = key == "options";
         let gestures = s.remote().gesture_titles(key);
-        let shared = gestures != GESTURES;
+        let shared = gestures != gesture_titles();
         // Keep the 12 pt caption by tightening vertical spacing on short cards.
         let compact = height < 61.;
         let (title_size, inset) = trigger_metrics(width);
@@ -233,7 +232,7 @@ impl Dashboard {
                             FontWeight::MEDIUM
                         })
                         .text_color(t.ring)
-                        .child("全局"),
+                        .child(tr("全局", "Global")),
                 )
             })
             .when(pressed && !shared && !voice, |d| {
@@ -281,7 +280,7 @@ impl Dashboard {
                 .role(Role::Button)
                 .tab_index(0)
                 .focus_visible(|d| d.border_color(t.ring))
-                .aria_label("语音键 · 全局")
+                .aria_label(tr("语音键 · 全局", "Voice · Global"))
                 .aria_value(title.clone())
                 .child(
                     div()
@@ -330,12 +329,13 @@ impl Dashboard {
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(card_title(s, action))
             };
-            let label = format!(
+            let label = tr_format!(
                 "{} · {}：{}",
+                "{} · {} · {}",
                 mapping_name(s.remote(), key),
                 gestures[slot],
                 if fixed {
-                    "切换背光".to_string()
+                    tr("切换背光", "Backlight").to_string()
                 } else {
                     match action {
                         Action::Shortcut(_) => action_title(action),
@@ -403,14 +403,19 @@ impl Dashboard {
         let enabled = s.mapping_enabled;
         let apps = self.bound_apps();
         let binding_description = if apps.is_empty() {
-            "未绑定应用".to_owned()
+            tr("未绑定应用", "No apps").to_owned()
         } else {
-            format!("已绑定 {} 个应用：{}", apps.len(), app_names(&apps))
+            tr_format!(
+                "已绑定 {} 个应用：{}",
+                "Linked apps ({}) · {}",
+                apps.len(),
+                app_names(&apps)
+            )
         };
         let state_description = if enabled {
             s.profile_label(s.profile())
         } else {
-            "遥控器按原生方式工作".to_owned()
+            tr("遥控器按原生方式工作", "Using native remote controls").to_owned()
         };
         let profiles: Vec<_> = r
             .profiles
@@ -419,7 +424,11 @@ impl Dashboard {
             .collect();
         let owner = cx.weak_entity();
         let profile = Button::new("active")
-            .tooltip(format!("仅显示「{}」的按键方案", s.remote().short_name))
+            .tooltip(tr_format!(
+                "仅显示「{}」的按键方案",
+                "Only profiles for {} appear here",
+                s.remote().display_name()
+            ))
             .small()
             .ghost()
             .h(px(24.))
@@ -494,7 +503,7 @@ impl Dashboard {
             .border_color(t.border)
             .rounded(px(10.))
             .px(px(12.))
-            .child(row().child("编辑方案").child(profile))
+            .child(row().child(tr("编辑方案", "Profile")).child(profile))
             .child(
                 Button::new("rename-active").secondary()
                     .small()
@@ -502,7 +511,7 @@ impl Dashboard {
                     .h(px(28.))
                     .w(px(34.))
                     .disabled(r.active_profile == "default" && r.default_profile == "default")
-                    .tooltip("重命名当前按键方案")
+                    .tooltip(tr("重命名当前按键方案", "Rename the current profile"))
                     .on_click(cx.listener(|this, _, w, cx| this.rename_active_profile(w, cx))),
             )
             .child(div().h(px(20.)).w(px(1.)).bg(t.border))
@@ -521,9 +530,9 @@ impl Dashboard {
                         Icon::new(Glyph::CirclePause).size(px(14.))
                     })
                     .child(if enabled {
-                        "当前生效"
+                        tr("当前生效", "Active")
                     } else {
-                        "映射已暂停"
+                        tr("映射已暂停", "Paused")
                     }),
             )
             .child(div().flex_1())
@@ -537,16 +546,16 @@ impl Dashboard {
                     .text_color(t.muted_foreground)
                     .child(icons)
                     .child(if apps.is_empty() {
-                        "未绑定应用"
+                        tr("未绑定应用", "No apps")
                     } else {
-                        "已绑定"
+                        tr("已绑定", "Linked")
                     }),
             )
             .child(
                 Button::new("manage-bindings").secondary()
                     .small()
                     .h(px(28.))
-                    .action_label("管理绑定")
+                    .action_label(tr("管理绑定", "Manage links"))
                     .on_click(cx.listener(|this, _, w, cx| this.navigate(Page::Apps, w, cx))),
             )
     }
@@ -569,7 +578,7 @@ impl Dashboard {
                     .secondary()
                     .small()
                     .h(px(28.))
-                    .action_label("设置全局按键")
+                    .action_label(tr("设置全局按键", "Global buttons"))
                     .on_click(cx.listener(|this, _, w, cx| {
                         this.navigate(Page::Connection, w, cx);
                         this.reveal_global_keys = this.page == Page::Connection;
@@ -580,12 +589,19 @@ impl Dashboard {
                     .secondary()
                     .small()
                     .h(px(28.))
-                    .accessibility_label("恢复默认")
+                    .accessibility_label(tr("恢复默认", "Reset"))
                     .child(
-                        control_label("恢复默认".into(), BODY_SIZE, FontWeight::MEDIUM)
-                            .text_color(dashboard::error_color(cx)),
+                        control_label(
+                            tr("恢复默认", "Reset").into(),
+                            BODY_SIZE,
+                            FontWeight::MEDIUM,
+                        )
+                        .text_color(dashboard::error_color(cx)),
                     )
-                    .tooltip("恢复当前方案的默认映射")
+                    .tooltip(tr(
+                        "恢复当前方案的默认映射",
+                        "Restore the default mappings for this profile",
+                    ))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.confirm_reset = true;
                         this.diagram = None;
@@ -689,12 +705,15 @@ pub(super) fn symbol(key: &str) -> Icon {
 pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
     use Action::*;
     match a {
-        Switcher => "应用列表",
-        RapidDelete => "快速删除",
-        SwitchApp => "切换应用",
-        TaskView => "查看所有窗口",
-        MouseMode => "鼠标模式",
-        StopMapping => "停止映射",
+        Switcher => tr("应用列表", "App list"),
+        RapidDelete => tr("快速删除", "Fast delete"),
+        SwitchApp => tr("切换应用", "Switch app"),
+        TaskView => tr("查看所有窗口", "Task view"),
+        MouseMode => tr("鼠标模式", "Mouse mode"),
+        StopMapping => tr("停止映射", "Pause"),
+        Overview if english() => "Shortcuts",
+        ShowDesktop if english() => "Desktop",
+        PhrasePad if english() => "Phrases",
         Shortcut(_) => return action_title(a),
         OpenApp(exe) => return app_name(s, exe),
         Macro(_) => {
@@ -703,6 +722,9 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
                 .split_once('-')
                 .filter(|(app, _)| s.apps.iter().any(|a| a.name == *app))
                 .map_or(name.as_str(), |(_, rest)| rest);
+            if english() {
+                return label.to_owned();
+            }
             return label
                 .replace("转到最近聊天", "最近聊天 ")
                 .replace("会话或标签页", "会话");

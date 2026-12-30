@@ -96,7 +96,7 @@ impl Dashboard {
                 .phrase_pad
                 .get(PAD_KEYS[i])
                 .and_then(|id| self.settings.phrases.iter().find(|p| &p.id == id));
-            let title = assigned.map_or("未分配", |p| p.title.as_str());
+            let title = assigned.map_or(tr("未分配", "Empty"), |p| p.title.as_str());
             content = content.child(
                 div()
                     .absolute()
@@ -195,10 +195,10 @@ impl Dashboard {
                                     .size(px(18.))
                                     .text_color(cx.theme().muted_foreground),
                             )
-                            .child(heading("按键分配")),
+                            .child(heading(tr("按键分配", "Phrase pad"))),
                     )
                     .child(
-                        caption("把常用语放到遥控器的五个输入位置。", cx)
+                        caption(tr("把常用语放到遥控器的五个输入位置。", "Assign phrases to five remote buttons."), cx)
                             .text_size(px(BODY_SIZE))
                             .line_height(px(16.)),
                     )
@@ -211,7 +211,7 @@ impl Dashboard {
                             .font_weight(FontWeight::MEDIUM)
                             .child(Icon::new(Symbol::Grid2x2).size(px(13.)))
                             .child(caption(
-                                format!("{} / 5 个位置已绑定", self.settings.phrase_pad.len()),
+                                tr_format!("{} / 5 个位置已绑定", "{} / 5 assigned", self.settings.phrase_pad.len()),
                                 cx,
                             )),
                     ),
@@ -230,8 +230,8 @@ impl Dashboard {
                     .border_1()
                     .border_color(cx.theme().border)
                     .bg(page_bg(cx))
-                    .child(instruction("①", "单击", "输入内容 1"))
-                    .child(instruction("②", "双击", "输入内容 2")),
+                    .child(instruction("①", tr("单击", "Tap"), tr("输入内容 1", "Insert text 1")))
+                    .child(instruction("②", tr("双击", "Double"), tr("输入内容 2", "Insert text 2"))),
             )
             .child(
                 column()
@@ -243,17 +243,17 @@ impl Dashboard {
                         div()
                             .line_height(px(16.))
                             .font_weight(FontWeight::MEDIUM)
-                            .child("如何唤出"),
+                            .child(tr("如何唤出", "Open the pad")),
                     )
                     .child(
-                        caption("先在按键映射中绑定“唤出常用语”，再用遥控器打开浮层。", cx)
+                        caption(tr("先在按键映射中绑定“唤出常用语”，再用遥控器打开浮层。", "In Button Mapping, assign a button to open the phrase pad, then press it on the remote."), cx)
                             .line_height(px(15.)),
                     ),
             )
             .child(
                 row().flex_shrink_0().child(
-                    action_button("back-mapping", "返回按键映射")
-                        .w(px(121.))
+                    action_button("back-mapping", tr("返回按键映射", "Button Mapping"))
+                        .min_w(px(121.))
                         .icon(Icon::new(Symbol::ArrowLeft))
                         .on_click(
                             cx.listener(|this, _, w, cx| this.navigate(Page::Mapping, w, cx)),

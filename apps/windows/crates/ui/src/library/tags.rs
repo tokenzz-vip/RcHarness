@@ -33,7 +33,7 @@ impl Dashboard {
             .unwrap_or_default();
         let name = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("标签名称")
+                .placeholder(tr("标签名称", "Tag name"))
                 .default_value(initial)
         });
         cx.subscribe_in(&name, w, |this, _, ev: &InputEvent, w, cx| match ev {
@@ -100,15 +100,23 @@ impl Dashboard {
     ) -> Popover {
         let instance = step.unwrap_or(MAX_MACRO_STEPS);
         let (id, empty, label) = if assigning {
-            ("macro-tag-assignment", "选择标签", "选择动作标签")
+            (
+                "macro-tag-assignment",
+                tr("选择标签", "Select tags"),
+                tr("选择动作标签", "Select macro tags"),
+            )
         } else {
-            ("macro-tag-filter", "全部标签", "按标签筛选组合动作")
+            (
+                "macro-tag-filter",
+                tr("全部标签", "All tags"),
+                tr("按标签筛选组合动作", "Filter macros by tag"),
+            )
         };
         let names = self
             .settings
             .tags()
             .filter(|t| selected.contains(&t.id))
-            .map(|t| t.name.as_str())
+            .map(MacroTag::display_name)
             .collect::<Vec<_>>();
         let mut visible = names.len().min(if assigning { 5 } else { 2 });
         let limit = if assigning { 32 } else { 12 };
@@ -139,7 +147,10 @@ impl Dashboard {
             .h(px(28.))
             .dropdown_caret(true)
             .accessibility_label(label)
-            .tooltip("可选择多个标签，再次点击可取消")
+            .tooltip(tr(
+                "可选择多个标签，再次点击可取消",
+                "Choose multiple tags. Click again to deselect.",
+            ))
             .child(
                 row()
                     .flex_1()
@@ -156,12 +167,12 @@ impl Dashboard {
             );
         let colors = dashboard::palette(self.settings.accent, cx.theme().is_dark());
         let items = (!assigning)
-            .then_some(("全部标签", None))
+            .then_some((tr("全部标签", "All tags"), None))
             .into_iter()
             .chain(
                 self.settings
                     .tags()
-                    .map(|t| (t.name.as_str(), Some(t.id.clone()))),
+                    .map(|t| (t.display_name(), Some(t.id.clone()))),
             );
         let list = div()
             .id(if assigning {
@@ -243,29 +254,29 @@ impl Manager {
     pub(super) fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
         let custom = &dashboard.settings.macro_tags;
         let cancel = || {
-            action_button("cancel-tag", "取消")
+            action_button("cancel-tag", tr("取消", "Cancel"))
                 .on_click(cx.listener(|this, _, w, cx| this.manage_tags(w, cx)))
         };
         match self {
             Self::Edit { name, index, error } => column()
                 .gap_4()
                 .child(dialog_title(if index.is_some() {
-                    "修改标签名称"
+                    tr("修改标签名称", "Rename tag")
                 } else {
-                    "新建标签"
+                    tr("新建标签", "New tag")
                 }))
                 .child(
                     column()
                         .gap_2()
-                        .child("标签名称")
-                        .child(title_input(name, "标签名称"))
+                        .child(tr("标签名称", "Tag name"))
+                        .child(title_input(name, tr("标签名称", "Tag name")))
                         .when_some(error.clone(), |d, msg| {
                             d.child(caption(msg, cx).text_color(cx.theme().danger))
                         }),
                 )
                 .child(
                     row().justify_end().child(cancel()).child(
-                        action_button("save-tag", "保存")
+                        action_button("save-tag", tr("保存", "Save"))
                             .primary()
                             .on_click(cx.listener(|this, _, w, cx| this.commit_tag(w, cx))),
                     ),
@@ -279,21 +290,24 @@ impl Manager {
                     .filter(|m| m.tags.contains(&tag.id))
                     .count();
                 let detail = if count > 0 {
-                    format!("将从 {count} 个组合动作中移除此标签，动作及按键绑定会保留。")
+                    tr_format!(
+                        "将从 {count} 个组合动作中移除此标签，动作及按键绑定会保留。",
+                        "Remove this tag from {count} macros. All actions and button mappings are kept."
+                    )
                 } else {
-                    "目前没有组合动作使用此标签。".to_owned()
+                    tr("目前没有组合动作使用此标签。", "No macros use this tag.").to_owned()
                 };
                 column()
                     .gap_4()
                     .child(
-                        heading(format!("删除「{}」？", tag.name))
+                        heading(tr_format!("删除「{}」？", "Delete “{}”?", tag.name))
                             .text_size(px(18.))
                             .line_height(px(22.)),
                     )
                     .child(caption(detail, cx).text_size(px(BODY_SIZE)))
                     .child(
                         row().justify_end().child(cancel()).child(
-                            action_button("confirm-tag-delete", "删除标签")
+                            action_button("confirm-tag-delete", tr("删除标签", "Delete tag"))
                                 .danger()
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     this.change_library(Some(LibraryItem::Tag(i)), cx);
@@ -304,19 +318,19 @@ impl Manager {
             }
             Self::Catalog => column()
                 .gap_4()
-                .child(dialog_title("管理标签"))
+                .child(dialog_title(tr("管理标签", "Manage tags")))
                 .child(
                     column()
                         .gap_2()
                         .child(
                             row()
-                                .child(heading("内置标签"))
+                                .child(heading(tr("内置标签", "Built-in tags")))
                                 .child(
                                     Icon::new(Symbol::Lock)
                                         .size(px(12.))
                                         .text_color(cx.theme().muted_foreground),
                                 )
-                                .child(caption("只读", cx)),
+                                .child(caption(tr("只读", "Read-only"), cx)),
                         )
                         .child(row().flex_wrap().children(BUILTIN_TAGS.iter().map(|tag| {
                             div().w(px(94.)).flex().child(
@@ -325,7 +339,7 @@ impl Manager {
                                     .py_1()
                                     .rounded(px(4.))
                                     .bg(cx.theme().foreground.opacity(0.045))
-                                    .child(tag.name.clone()),
+                                    .child(tag.display_name().to_owned()),
                             )
                         }))),
                 )
@@ -335,16 +349,16 @@ impl Manager {
                         .border_t_1()
                         .border_color(cx.theme().border)
                         .pt_4()
-                        .child(heading("自定义标签"))
+                        .child(heading(tr("自定义标签", "Custom tags")))
                         .child(
-                            action_button("new-tag", "新建标签")
+                            action_button("new-tag", tr("新建标签", "New tag"))
                                 .icon(Icon::new(Symbol::Plus))
                                 .on_click(cx.listener(|this, _, w, cx| this.edit_tag(None, w, cx))),
                         ),
                 )
                 .when(custom.is_empty(), |d| {
                     d.child(
-                        caption("暂无自定义标签", cx)
+                        caption(tr("暂无自定义标签", "No custom tags"), cx)
                             .py_2()
                             .text_size(px(BODY_SIZE)),
                     )
@@ -374,9 +388,10 @@ impl Manager {
                                     .child(
                                         Button::new(("rename-tag", i))
                                             .xsmall()
-                                            .sized_label("改名", 11.)
-                                            .accessibility_label(format!(
+                                            .sized_label(tr("改名", "Rename"), 11.)
+                                            .accessibility_label(tr_format!(
                                                 "修改「{}」名称",
+                                                "Rename “{}”",
                                                 tag.name
                                             ))
                                             .on_click(cx.listener(move |this, _, w, cx| {
@@ -388,8 +403,12 @@ impl Manager {
                                             .xsmall()
                                             .ghost()
                                             .text_color(cx.theme().danger)
-                                            .sized_label("删除", 11.)
-                                            .accessibility_label(format!("删除「{}」", tag.name))
+                                            .sized_label(tr("删除", "Delete"), 11.)
+                                            .accessibility_label(tr_format!(
+                                                "删除「{}」",
+                                                "Delete “{}”",
+                                                tag.name
+                                            ))
                                             .on_click(cx.listener(move |this, _, _, cx| {
                                                 this.library.manager = Some(Manager::Delete(i));
                                                 cx.notify();
@@ -400,7 +419,7 @@ impl Manager {
                 })
                 .child(
                     row().justify_end().child(
-                        action_button("close-manager", "完成")
+                        action_button("close-manager", tr("完成", "Done"))
                             .primary()
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.library.manager = None;

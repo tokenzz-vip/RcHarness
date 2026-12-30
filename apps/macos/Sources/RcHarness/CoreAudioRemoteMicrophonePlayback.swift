@@ -105,7 +105,7 @@ final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback {
         try engine.start()
         guard RCAudioTryPlay(player) else {
             engine.stop()
-            throw RemoteMicrophoneOutput.outputError("遥控器音频播放图启动失败，请刷新音频设备后重试。")
+            throw RemoteMicrophoneOutput.outputError(tr("遥控器音频播放图启动失败，请刷新音频设备后重试。", "Couldn’t start audio playback. Refresh devices and try again."))
         }
         guard !isStopRequested else {
             player.stop()
@@ -121,13 +121,13 @@ final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback {
         // must also fail before accessing the HAL output unit.
         try RemoteMicrophoneOutput.requireRecordingAuthorization()
         guard let device = AudioDeviceCatalog.shared.device(uid: outputUID), device.isLoopback else {
-            throw RemoteMicrophoneOutput.outputError("所选回环音频设备不可用，请在连接与语音中选择兼容麦克风。")
+            throw RemoteMicrophoneOutput.outputError(tr("所选回环音频设备不可用，请在连接与语音中选择兼容麦克风。", "The selected loopback device is unavailable. Choose a compatible microphone in Connection & voice."))
         }
-        guard let unit = engine.outputNode.audioUnit else { throw RemoteMicrophoneOutput.outputError("音频输出不可用") }
+        guard let unit = engine.outputNode.audioUnit else { throw RemoteMicrophoneOutput.outputError(tr("音频输出不可用", "Audio output unavailable")) }
         var deviceID = device.id
         let result = AudioUnitSetProperty(unit, kAudioOutputUnitProperty_CurrentDevice,
             kAudioUnitScope_Global, 0, &deviceID, UInt32(MemoryLayout<AudioDeviceID>.size))
-        guard result == noErr else { throw RemoteMicrophoneOutput.outputError("无法打开所选的回环音频设备（\(result)）") }
+        guard result == noErr else { throw RemoteMicrophoneOutput.outputError(tr("无法打开所选的回环音频设备（\(result)）", "Couldn’t open the loopback device (\(result))")) }
         selectedDevice = device.id
         usesOwnDriver = outputUID == RemoteMicrophoneOutput.deviceUID
     }
@@ -191,6 +191,6 @@ final class CoreAudioRemoteMicrophonePlayback: RemoteMicrophonePlayback {
             AudioObjectSetPropertyData(selectedDevice, &address, 0, nil,
                 UInt32(MemoryLayout<UnsafeMutableRawPointer>.size), &reference)
         }
-        guard result == noErr else { throw RemoteMicrophoneOutput.outputError("无法清空遥控器音频（\(result)）") }
+        guard result == noErr else { throw RemoteMicrophoneOutput.outputError(tr("无法清空遥控器音频（\(result)）", "Couldn’t clear remote audio (\(result))")) }
     }
 }

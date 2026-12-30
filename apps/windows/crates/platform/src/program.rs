@@ -1,5 +1,6 @@
 //! Launch targets are local, explicit choices. Imported profiles never supply
 //! paths or arguments and cannot cause a search of the current directory.
+use rcharness_core::{language::tr, tr_format};
 use std::path::{Path, PathBuf};
 
 #[cfg(windows)]
@@ -36,7 +37,9 @@ mod local {
         let key = w!("Software\\Tokenzz\\RcHarness\\Programs");
         let name = HSTRING::from(exe);
         let status = if let Some(path) = path {
-            let path = path.to_str().ok_or("无法保存程序路径")?;
+            let path = path
+                .to_str()
+                .ok_or(tr("无法保存程序路径", "Could not save app path"))?;
             let bytes = path.encode_utf16().chain(Some(0)).collect::<Vec<_>>();
             unsafe {
                 RegSetKeyValueW(
@@ -62,7 +65,7 @@ mod local {
         None
     }
     pub(super) fn set(_: &str, _: Option<&Path>) -> Result<(), String> {
-        Err("请选择 Windows 本机程序".into())
+        Err(tr("请选择 Windows 本机程序", "Choose a local Windows app").into())
     }
 }
 
@@ -83,20 +86,26 @@ pub fn set(exe: &str, path: Option<&Path>) -> Result<(), String> {
     if !rcharness_core::model::valid_exe(exe)
         || path.is_some_and(|p| !matches(exe, p) || !p.is_file())
     {
-        return Err(format!("请选择本机安装的 {exe}"));
+        return Err(tr_format!(
+            "请选择本机安装的 {exe}",
+            "Choose the installed copy of {exe}"
+        ));
     }
     local::set(exe, path)
 }
 
 #[cfg(windows)]
 pub fn launch(exe: &str) -> Result<(), String> {
-    let path = selected(exe)
-        .filter(|p| p.is_file())
-        .ok_or_else(|| format!("{exe} 未运行，请在应用绑定中选择启动文件"))?;
+    let path = selected(exe).filter(|p| p.is_file()).ok_or_else(|| {
+        tr_format!(
+            "{exe} 未运行，请在应用绑定中选择启动文件",
+            "{exe} is not running. Choose a launch file in Apps."
+        )
+    })?;
     std::process::Command::new(path)
         .spawn()
         .map(drop)
-        .map_err(|e| format!("无法打开 {exe} · {e}"))
+        .map_err(|e| tr_format!("无法打开 {exe} · {e}", "Could not open {exe} · {e}"))
 }
 
 #[cfg(test)]

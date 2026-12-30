@@ -158,6 +158,17 @@ final class ShortcutRecordingSession {
 }
 
 extension RecordedShortcut {
+    // Keep the saved shortcut and its identity stable when the interface language changes.
+    var localizedLabel: String { Self.localizedLabel(label) }
+
+    static func localizedLabel(_ label: String) -> String {
+        guard AppLanguage.isEnglish else { return label }
+        return label.replacingOccurrences(of: "左侧 ", with: "Left ")
+            .replacingOccurrences(of: "右侧 ", with: "Right ")
+            .replacingOccurrences(of: "Fn / 地球键", with: "Fn / Globe")
+            .replacingOccurrences(of: "数字键盘 ", with: "Keypad ")
+    }
+
     init(keyCode: UInt16, flags: CGEventFlags, keyLabel: String) {
         var label = ""
         if flags.contains(.maskControl) { label += "⌃" }

@@ -45,9 +45,9 @@ fn amount(value: u64, voice: bool) -> String {
     }
     let tenths = value.saturating_add(50) / 100;
     if tenths.is_multiple_of(10) {
-        format!("{}秒", tenths / 10)
+        tr_format!("{}秒", "{}s", tenths / 10)
     } else {
-        format!("{}.{}秒", tenths / 10, tenths % 10)
+        tr_format!("{}.{}秒", "{}.{}s", tenths / 10, tenths % 10)
     }
 }
 
@@ -109,14 +109,14 @@ fn annotations(bars: Vec<Rc<Bar>>, voice: bool) -> impl IntoElement {
 fn chart(summary: &UsageSummary, voice: bool, cx: &App) -> Div {
     let resolution = summary.resolution;
     let unit = match resolution {
-        Resolution::Day => "按天汇总",
-        Resolution::Month => "按月汇总",
-        Resolution::Year => "按年汇总",
+        Resolution::Day => tr("按天汇总", "Daily"),
+        Resolution::Month => tr("按月汇总", "Monthly"),
+        Resolution::Year => tr("按年汇总", "Yearly"),
     };
     let title = if voice {
-        "语音时长"
+        tr("语音时长", "Voice time")
     } else {
-        "按键次数"
+        tr("按键次数", "Button presses")
     };
     let panel = panel(cx).flex_1().min_w(px(0.)).child(
         row()
@@ -160,9 +160,15 @@ fn chart(summary: &UsageSummary, voice: bool, cx: &App) -> Div {
     if peak == 0 {
         return panel.child(plot.flex().items_center().justify_center().child(caption(
             if voice {
-                "此时间范围内还没有语音记录"
+                tr(
+                    "此时间范围内还没有语音记录",
+                    "No voice sessions in this period",
+                )
             } else {
-                "此时间范围内还没有按键记录"
+                tr(
+                    "此时间范围内还没有按键记录",
+                    "No button presses in this period",
+                )
             },
             cx,
         )));

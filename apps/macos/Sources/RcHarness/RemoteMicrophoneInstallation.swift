@@ -13,9 +13,9 @@ enum RemoteMicrophoneInstallation {
     }
 
     static var updateNotice: String {
-        let bundled = bundledDriverVersion ?? "新版本"
-        let installed = installedDriverVersion ?? "当前版本"
-        return "麦克风组件有新版本（\(installed) → \(bundled)），请在「连接与语音」中更新。"
+        let bundled = bundledDriverVersion ?? tr("新版本", "New version")
+        let installed = installedDriverVersion ?? tr("当前版本", "Current version")
+        return tr("麦克风组件有新版本（\(installed) → \(bundled)），请在「连接与语音」中更新。", "Microphone update available (\(installed) → \(bundled)). Update in Connection & voice.")
     }
 
     private static var bundledDriverVersion: String? {
@@ -51,7 +51,7 @@ enum RemoteMicrophoneInstallation {
     static func install() async throws {
         guard let driver = Bundle.main.builtInPlugInsURL?.appendingPathComponent("RcHarnessMicrophone.driver"),
               FileManager.default.fileExists(atPath: driver.path) else {
-            throw failure("当前应用缺少麦克风组件，请重新安装「\(AppInfo.displayName)」。")
+            throw failure(tr("当前应用缺少麦克风组件，请重新安装「\(AppInfo.displayName)」。", "The microphone component is missing. Reinstall \(AppInfo.displayName)."))
         }
         // Pin the staged copy to the exact signed code selected before authorization.
         let hash = try codeHash(at: driver)
@@ -79,7 +79,7 @@ enum RemoteMicrophoneInstallation {
     @MainActor private static var isAuthorizing = false
 
     @MainActor static func authorize(command: String) async throws {
-        guard !isAuthorizing else { throw failure("另一项组件操作尚未完成，请稍后重试。") }
+        guard !isAuthorizing else { throw failure(tr("另一项组件操作尚未完成，请稍后重试。", "Another operation is in progress. Try again shortly.")) }
         isAuthorizing = true
         defer { isAuthorizing = false }
         let script = authorizationScript(command: command)
@@ -159,7 +159,7 @@ enum RemoteMicrophoneInstallation {
     }
 
     private static func signatureFailure(_ status: OSStatus) -> NSError {
-        failure("麦克风组件签名校验失败，请重新安装「\(AppInfo.displayName)」。" + " (\(status))")
+        failure(tr("麦克风组件签名校验失败，请重新安装「\(AppInfo.displayName)」。", "The microphone signature is invalid. Reinstall \(AppInfo.displayName).") + " (\(status))")
     }
 
     private static func failure(_ message: String) -> NSError {

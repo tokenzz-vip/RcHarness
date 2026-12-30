@@ -187,14 +187,14 @@ impl Canvas {
             );
             self.label(
                 rect(right - self.px(60), y, right, bottom),
-                "鼠标模式",
+                tr("鼠标模式", "Mouse"),
                 self.normal,
                 c.accent,
                 DT_RIGHT,
             );
         }
         self.card(close, c.card, c.border, 7);
-        self.label(close, "关闭", self.small, c.text, DT_CENTER);
+        self.label(close, tr("关闭", "Close"), self.small, c.text, DT_CENTER);
         let top = header_h + pad;
         let bottom = h - self.px(40).min(h / 16);
         let dir_h = self.px(72).min((bottom - top) / 6);
@@ -295,7 +295,7 @@ impl Canvas {
                     start + self.px(62),
                     dir_label + gap * 2,
                 ),
-                "鼠标模式",
+                tr("鼠标模式", "Mouse"),
                 self.normal,
                 c.muted,
                 DT_LEFT,

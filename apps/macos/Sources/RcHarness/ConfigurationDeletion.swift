@@ -66,7 +66,7 @@ struct DeletionImpact: Equatable {
         }
         let affected = roots.isEmpty ? roots : MacroDependencies(backup.macros).includingCallers(of: roots)
         macros = backup.macros.filter { affected.contains($0.id) && $0.id != deletedMacroID }.map { macro in
-            MacroUse(id: macro.id, name: macro.name,
+            MacroUse(id: macro.id, name: macro.displayName,
                      directSteps: macro.steps.filter { directlyReferences($0.mapping) }.count)
         }
         func counts(_ mappings: [ButtonMapping]) -> (Int, Int) {
@@ -82,7 +82,7 @@ struct DeletionImpact: Equatable {
             for profile in configuration.profiles {
                 let (direct, indirect) = counts(Array(profile.mapping.buttons.values))
                 if direct + indirect > 0 {
-                    uses.append(MappingUse(remoteID: remoteID, profileID: profile.id, name: profile.name,
+                    uses.append(MappingUse(remoteID: remoteID, profileID: profile.id, name: profile.displayName,
                                            direct: direct, indirect: indirect))
                 }
             }
@@ -90,7 +90,7 @@ struct DeletionImpact: Equatable {
             let mappings = globals.buttons.flatMap { [$0.single, $0.double, $0.long] } + [globals.voice]
             let (direct, indirect) = counts(mappings)
             if direct + indirect > 0 {
-                uses.append(MappingUse(remoteID: remoteID, profileID: nil, name: "全局按键",
+                uses.append(MappingUse(remoteID: remoteID, profileID: nil, name: tr("全局按键", "Global buttons"),
                                        direct: direct, indirect: indirect))
             }
         }
@@ -141,8 +141,8 @@ struct DeletedConfigurationObject: Identifiable {
     var name: String {
         switch value {
         case .phrase(let phrase, _): phrase.displayTitle
-        case .macro(let macro): macro.name
-        case .profile(let profile, _, _): profile.name
+        case .macro(let macro): macro.displayName
+        case .profile(let profile, _, _): profile.displayName
         }
     }
 }
@@ -155,10 +155,10 @@ extension RemoteDashboardModel {
     private func deletionName(for target: DeletionTarget) -> String? {
         switch target {
         case .phrase(let id): return phrases.first { $0.id == id }?.displayTitle
-        case .macro(let id): return macros.first { $0.id == id }?.name
+        case .macro(let id): return macros.first { $0.id == id }?.displayName
         case .profile(let id, let remoteID):
             guard remoteID == remoteProfile.id, canDeleteProfile(id) else { return nil }
-            return profiles.first { $0.id == id }?.name
+            return profiles.first { $0.id == id }?.displayName
         }
     }
 
@@ -181,13 +181,13 @@ extension RemoteDashboardModel {
         guard let pending = pendingDeletion, pending.id == id else { return }
         guard let name = deletionName(for: pending.target) else {
             pendingDeletion = nil
-            postNotice("该项目已删除或当前遥控器已更换，请重新选择。", level: .error, source: .configurationDeletion)
+            postNotice(tr("该项目已删除或当前遥控器已更换，请重新选择。", "This item was deleted or the remote changed. Select it again."), level: .error, source: .configurationDeletion)
             return
         }
         let impact = deletionImpact(for: pending.target)
         guard impact == pending.impact, name == pending.name else {
             pendingDeletion = PendingDeletion(target: pending.target, name: name, impact: impact)
-            postNotice("引用或名称已变化，请核对最新删除影响后再确认。", level: .error, source: .configurationDeletion)
+            postNotice(tr("引用或名称已变化，请核对最新删除影响后再确认。", "A reference or name changed. Review the latest changes before deleting."), level: .error, source: .configurationDeletion)
             return
         }
         if deleteConfigurationObject(pending.target) { pendingDeletion = nil }
@@ -233,7 +233,7 @@ extension RemoteDashboardModel {
             resolveNotices(from: .configurationDeletion)
             return true
         } catch {
-            postNotice("删除未保存，当前配置未更改：" + error.localizedDescription, level: .error, source: .configurationDeletion)
+            postNotice(tr("删除未保存，当前配置未更改：", "Couldn’t save the deletion. Your settings are unchanged: ") + error.localizedDescription, level: .error, source: .configurationDeletion)
             return false
         }
     }
@@ -244,29 +244,29 @@ extension RemoteDashboardModel {
         switch deleted.value {
         case .phrase(let phrase, let assignments):
             guard !backup.phrases.contains(where: { $0.id == phrase.id }) else {
-                postNotice("无法撤销：已有相同 ID 的常用语。", level: .error, source: .configurationDeletion)
+                postNotice(tr("无法撤销：已有相同 ID 的常用语。", "Can’t undo because a phrase already uses this ID."), level: .error, source: .configurationDeletion)
                 return
             }
             guard assignments.allSatisfy({ backup.phraseAssignments?[$0] == nil || backup.phraseAssignments?[$0] == phrase.id }) else {
-                postNotice("无法撤销：原五向位置已重新分配，请先解除新分配后重试。", level: .error, source: .configurationDeletion)
+                postNotice(tr("无法撤销：原五向位置已重新分配，请先解除新分配后重试。", "Can’t undo because the button was reassigned. Clear its new assignment first."), level: .error, source: .configurationDeletion)
                 return
             }
             backup.phrases.insert(phrase, at: deleted.position.insertionIndex(in: backup.phrases.map(\.id)))
             for input in assignments { backup.phraseAssignments?[input] = phrase.id }
         case .macro(var macro):
             guard !backup.macros.contains(where: { $0.id == macro.id || $0.name.caseInsensitiveCompare(macro.name) == .orderedSame }) else {
-                postNotice("无法撤销：已有相同 ID 或名称的组合动作，请先处理冲突。", level: .error, source: .configurationDeletion)
+                postNotice(tr("无法撤销：已有相同 ID 或名称的组合动作，请先处理冲突。", "Can’t undo because a macro already uses this ID or name. Resolve the conflict first."), level: .error, source: .configurationDeletion)
                 return
             }
             macro.tagIDs.formIntersection(macroTags.map(\.id))
             backup.macros.insert(macro, at: deleted.position.insertionIndex(in: backup.macros.map(\.id)))
         case .profile(let profile, let remoteID, let fallbackSelectionID):
             guard var configuration = backup.remoteKeyConfigurations?[remoteID] else {
-                postNotice("无法撤销：原遥控器配置已不存在。", level: .error, source: .configurationDeletion)
+                postNotice(tr("无法撤销：原遥控器配置已不存在。", "Can’t undo because the remote configuration no longer exists."), level: .error, source: .configurationDeletion)
                 return
             }
             guard !configuration.profiles.contains(where: { $0.id == profile.id || $0.name.caseInsensitiveCompare(profile.name) == .orderedSame }) else {
-                postNotice("无法撤销：原遥控器已有相同 ID 或名称的方案，请先处理冲突。", level: .error, source: .configurationDeletion)
+                postNotice(tr("无法撤销：原遥控器已有相同 ID 或名称的方案，请先处理冲突。", "Can’t undo because this remote already has a profile with the same ID or name."), level: .error, source: .configurationDeletion)
                 return
             }
             configuration.profiles.insert(profile, at: deleted.position.insertionIndex(in: configuration.profiles.map(\.id)))
@@ -280,9 +280,9 @@ extension RemoteDashboardModel {
         do {
             try commitDeletionChange(backup)
             deletionUndoStack.removeLast()
-            postNotice("已撤销删除「\(deleted.name)」", level: .success, source: .configurationDeletion)
+            postNotice(tr("已撤销删除「\(deleted.name)」", "Restored “\(deleted.name)”"), level: .success, source: .configurationDeletion)
         } catch {
-            postNotice("撤销未保存，当前配置未更改：" + error.localizedDescription, level: .error, source: .configurationDeletion)
+            postNotice(tr("撤销未保存，当前配置未更改：", "Couldn’t save the undo. Your settings are unchanged: ") + error.localizedDescription, level: .error, source: .configurationDeletion)
         }
     }
 

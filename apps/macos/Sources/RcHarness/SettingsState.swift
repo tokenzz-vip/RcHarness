@@ -7,22 +7,22 @@ enum SettingsPage: String, CaseIterable, Identifiable {
     static let navigation: [Self] = [.mapping, .harness, .profiles, .macros, .phrases, .connection, .about]
     var title: String {
         switch self {
-        case .mapping: "按键映射"
-        case .harness: "应用绑定"
-        case .macros: "组合动作"
-        case .profiles: "键位方案"
-        case .connection: "连接与语音"
-        case .about: "设置"
-        case .statistics: "使用统计"
-        case .phrases: "常用语"
+        case .mapping: tr("按键映射", "Button mapping")
+        case .harness: tr("应用绑定", "App bindings")
+        case .macros: tr("组合动作", "Macros")
+        case .profiles: tr("键位方案", "Profiles")
+        case .connection: tr("连接与语音", "Connection & voice")
+        case .about: tr("设置", "Settings")
+        case .statistics: tr("使用统计", "Usage statistics")
+        case .phrases: tr("常用语", "Phrases")
         }
     }
     var shortTitle: String {
         switch self {
-        case .mapping: "按键"
-        case .connection: "连接"
-        case .about: "设置"
-        case .statistics: "统计"
+        case .mapping: tr("按键", "Buttons")
+        case .connection: tr("连接", "Connection")
+        case .about: tr("设置", "Settings")
+        case .statistics: tr("统计", "Statistics")
         default: title
         }
     }
@@ -44,7 +44,7 @@ enum ButtonTrigger: String, CaseIterable, Codable, Identifiable {
     case single, double, long
     var id: String { rawValue }
     var title: String {
-        switch self { case .single: "单击"; case .double: "双击"; case .long: "长按" }
+        switch self { case .single: tr("单击", "Single"); case .double: tr("双击", "Double"); case .long: tr("长按", "Hold") }
     }
 }
 
@@ -75,7 +75,7 @@ enum VoiceTriggerMode: String, Codable, CaseIterable {
 enum VoiceKeyTarget: String, Codable {
     case siri, dictation
 
-    var title: String { self == .siri ? "唤起 Siri" : "语音输入" }
+    var title: String { self == .siri ? tr("唤起 Siri", "Ask Siri") : tr("语音输入", "Dictation") }
 }
 
 /// One ordinary global-button binding. `input == nil` is used by additional
@@ -404,6 +404,13 @@ struct SavedKeyProfile: Codable, Identifiable, Equatable {
     var protectedBuiltInID: String? = nil
     static let defaultID = UUID(uuidString: "00000000-0000-0000-0000-000000000001")!
 
+    var displayName: String {
+        guard AppLanguage.isEnglish else { return name }
+        if id == Self.defaultID && name == "默认方案" { return "Default profile" }
+        if let app = builtInHarness, name == app.initialProfileName { return app.name + " profile" }
+        return name
+    }
+
     var builtInHarness: HarnessConfiguration? {
         HarnessConfiguration.builtIn(matchingProfileName: name)
             ?? HarnessConfiguration.defaults.first { $0.id == protectedBuiltInID }
@@ -496,9 +503,20 @@ struct SavedPhrase: Codable, Identifiable, Equatable {
     var englishTitle: String = ""
     var englishText: String = ""
 
+    // The English preset title is already in the shared catalog. Never
+    // substitute a custom phrase's second title or change its output order.
+    private var showEnglishPreset: Bool {
+        AppLanguage.isEnglish && !englishTitle.isEmpty && self == DefaultPhrases.byID[id]
+    }
+
+    var previewText: String {
+        showEnglishPreset || text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? englishText : text
+    }
+
     var displayTitle: String {
+        if showEnglishPreset { return englishTitle }
         if !title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return title }
-        return englishTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? "未命名常用语" : englishTitle
+        return englishTitle.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? tr("未命名常用语", "Untitled phrase") : englishTitle
     }
 
     private enum CodingKeys: String, CodingKey {

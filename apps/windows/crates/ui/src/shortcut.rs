@@ -11,12 +11,17 @@ use gpui_kit::{
 };
 use platform::keyboard_layout;
 mod keyboard;
+pub(super) use keyboard::title as key_title;
 use keyboard::*;
 mod recording;
 use recording::Capture;
 
-pub(super) const ACTION_NAME: &str = "录制的快捷键";
-pub(super) const EMPTY: &str = "尚未设置快捷键";
+pub(super) fn action_name() -> &'static str {
+    tr("录制的快捷键", "Recorded shortcut")
+}
+pub(super) fn empty() -> &'static str {
+    tr("尚未设置快捷键", "No shortcut set")
+}
 
 pub(super) fn display(shortcut: &str) -> String {
     preview(shortcut, &keyboard_layout::Keycaps::new())
@@ -69,7 +74,7 @@ impl Dashboard {
                                 .appearance(false)
                                 .font_family("Consolas")
                                 .text_size(px(BODY_SIZE))
-                                .aria_label("快捷键"),
+                                .aria_label(tr("快捷键", "Shortcut")),
                         ),
                     )
                     .child(self.shortcut_tools(field, id, cx)),
@@ -90,7 +95,7 @@ impl Dashboard {
             .child(
                 Button::new(("pick-keys", id))
                     .small()
-                    .body_label("键盘选键")
+                    .body_label(tr("键盘选键", "Pick keys"))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         let Some(field) = target.upgrade() else {
                             return;
@@ -111,9 +116,9 @@ impl Dashboard {
                 Button::new(("record", id))
                     .small()
                     .body_label(if recording {
-                        "取消录制"
+                        tr("取消录制", "Cancel recording")
                     } else {
-                        "录制快捷键"
+                        tr("录制快捷键", "Record shortcut")
                     })
                     .when(recording, |b| b.primary())
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -269,8 +274,11 @@ impl Dashboard {
             .px(px(PANEL_INSET))
             .py(px(8.))
             .gap(px(10.))
-            .child(section("修饰键", &["Ctrl Alt Shift Win Fn"]))
-            .child(section("主键区", MAIN))
+            .child(section(
+                tr("修饰键", "Modifiers"),
+                &["Ctrl Alt Shift Win Fn"],
+            ))
+            .child(section(tr("主键区", "Main keys"), MAIN))
             .child(
                 row()
                     .items_start()
@@ -281,12 +289,12 @@ impl Dashboard {
                             .flex()
                             .flex_col()
                             .gap(px(10.))
-                            .child(section("方向与导航键", NAVIGATION))
-                            .child(section("扩展功能键", EXTENDED)),
+                            .child(section(tr("方向与导航键", "Navigation"), NAVIGATION))
+                            .child(section(tr("扩展功能键", "Function keys"), EXTENDED)),
                     )
-                    .child(section("数字键盘", KEYPAD)),
+                    .child(section(tr("数字键盘", "Numpad"), KEYPAD)),
             )
-            .child(section("单独修饰键", &[SINGLE]));
+            .child(section(tr("单独修饰键", "Single modifier"), &[SINGLE]));
         let header = column()
             .gap(px(3.))
             .px(px(PANEL_INSET))
@@ -298,13 +306,12 @@ impl Dashboard {
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_size(px(18.))
                     .line_height(px(22.))
-                    .child("键盘选键"),
+                    .child(tr("键盘选键", "Pick keys")),
             )
-            .child(
-                div()
-                    .text_color(theme.muted_foreground)
-                    .child("选择一个主键，可搭配修饰键。也可单独使用一个修饰键。"),
-            );
+            .child(div().text_color(theme.muted_foreground).child(tr(
+                "选择一个主键，可搭配修饰键。也可单独使用一个修饰键。",
+                "Choose a main key with optional modifiers, or a single modifier on its own.",
+            )));
         let shortcut = picker.selection.shortcut();
         let preview = if let Some(value) = &shortcut {
             let text = preview(value, &picker.layout);
@@ -320,14 +327,14 @@ impl Dashboard {
                 .child(text.clone())
                 .id("shortcut-preview")
                 .role(Role::Label)
-                .aria_label("当前选择")
+                .aria_label(tr("当前选择", "Current selection"))
                 .aria_value(text.clone())
                 .tooltip(move |w, cx| Tooltip::new(text.clone()).build(w, cx))
                 .into_any_element()
         } else {
             div()
                 .text_color(theme.muted_foreground)
-                .child("尚未选择快捷键")
+                .child(tr("尚未选择快捷键", "No shortcut selected"))
                 .into_any_element()
         };
         let footer = row()
@@ -341,7 +348,7 @@ impl Dashboard {
             .child(
                 Button::new("cancel-keyboard")
                     .small()
-                    .body_label("取消")
+                    .body_label(tr("取消", "Cancel"))
                     .on_click(cx.listener(|this, _, w, cx| this.finish_picker(false, w, cx))),
             )
             .child(
@@ -354,7 +361,7 @@ impl Dashboard {
                     .bg(palette.action)
                     .text_color(rgb(0xffffff))
                     .when(shortcut.is_none(), |b| b.opacity(0.42))
-                    .action_label("使用快捷键")
+                    .action_label(tr("使用快捷键", "Use shortcut"))
                     .disabled(shortcut.is_none())
                     .on_click(cx.listener(|this, _, w, cx| this.finish_picker(true, w, cx))),
             );
@@ -374,7 +381,7 @@ impl Dashboard {
                     div()
                         .id("shortcut-keyboard")
                         .role(Role::Dialog)
-                        .aria_label("键盘选键")
+                        .aria_label(tr("键盘选键", "Pick keys"))
                         .track_focus(&picker.focus)
                         .tab_group()
                         .w(px(540.))

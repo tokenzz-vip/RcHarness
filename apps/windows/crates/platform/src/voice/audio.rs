@@ -1,6 +1,7 @@
 //! Shared-mode WASAPI, owned by the calling MTA. Only explicit endpoint IDs
 //! are activated. An unplug or a format change must never reroute voice.
 use super::endpoints;
+use rcharness_core::{language::tr, tr_format};
 use std::{
     collections::VecDeque,
     sync::{
@@ -28,11 +29,20 @@ static ACTIVE_OUTPUT: Mutex<()> = Mutex::new(());
 
 fn audio_error(error: Error) -> String {
     match error.code() {
-        AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED => {
-            "音频设备已断开或配置已更改，请重新检查设备".into()
-        }
-        AUDCLNT_E_DEVICE_IN_USE => "音频设备被独占，请关闭占用它的应用后重试".into(),
-        _ => format!("Windows 音频错误（WASAPI）· {error}"),
+        AUDCLNT_E_DEVICE_INVALIDATED | AUDCLNT_E_RESOURCES_INVALIDATED => tr(
+            "音频设备已断开或配置已更改，请重新检查设备",
+            "Audio device disconnected or reconfigured. Check the device.",
+        )
+        .into(),
+        AUDCLNT_E_DEVICE_IN_USE => tr(
+            "音频设备被独占，请关闭占用它的应用后重试",
+            "Audio device in exclusive use. Close the other app and retry.",
+        )
+        .into(),
+        _ => tr_format!(
+            "Windows 音频错误（WASAPI）· {error}",
+            "Windows audio error (WASAPI) · {error}"
+        ),
     }
 }
 
@@ -125,7 +135,11 @@ impl Timing {
         self.padding = padding + refill;
         let idle = now.duration_since(*self.progress.get_or_insert(now));
         if self.padding > 0 && idle >= Duration::from_millis(750) {
-            return Err("音频设备没有继续播放，请检查接收设备".into());
+            return Err(tr(
+                "音频设备没有继续播放，请检查接收设备",
+                "Audio playback stopped. Check the receiver.",
+            )
+            .into());
         }
         Ok(self.padding == 0 && idle >= self.tail)
     }
@@ -149,14 +163,18 @@ impl Output {
                 Ok(lease) => break lease,
                 Err(std::sync::TryLockError::Poisoned(e)) => break e.into_inner(),
                 Err(_) if Instant::now() >= deadline => {
-                    return Err("上一段音频仍在停止，请稍后重试".into());
+                    return Err(tr(
+                        "上一段音频仍在停止，请稍后重试",
+                        "Previous audio is still stopping. Try again shortly.",
+                    )
+                    .into());
                 }
                 Err(_) => std::thread::sleep(TICK),
             }
         };
         let capacity = unsafe { client.GetBufferSize() }.map_err(audio_error)? as usize;
         if capacity == 0 {
-            return Err("音频设备缓冲区不可用".into());
+            return Err(tr("音频设备缓冲区不可用", "Audio buffer unavailable").into());
         }
         Ok(Self {
             render: unsafe { client.GetService() }.map_err(audio_error)?,
@@ -194,7 +212,7 @@ impl Output {
         }
         let padding = unsafe { self.client.GetCurrentPadding() }.map_err(audio_error)? as usize;
         if padding > self.capacity {
-            return Err("音频设备报告的缓冲区长度无效".into());
+            return Err(tr("音频设备报告的缓冲区长度无效", "Invalid audio buffer size").into());
         }
         if !pcm.is_empty() {
             if !self.started && !self.buffered_speech {
@@ -214,7 +232,11 @@ impl Output {
                 let dest = self.render.GetBuffer(count as u32).map_err(audio_error)?;
                 if dest.is_null() {
                     let _ = self.render.ReleaseBuffer(0, 0);
-                    return Err("音频设备的写入缓冲区不可用".into());
+                    return Err(tr(
+                        "音频设备的写入缓冲区不可用",
+                        "Audio write buffer unavailable",
+                    )
+                    .into());
                 }
                 std::ptr::copy_nonoverlapping(
                     data.as_ptr().cast::<u8>(),
@@ -269,7 +291,11 @@ fn enqueue(
     limit: usize,
 ) -> Result<(), String> {
     if pcm.len() > limit.saturating_sub(padding).saturating_sub(pending.len()) {
-        return Err("音频输出积压，请检查接收设备".into());
+        return Err(tr(
+            "音频输出积压，请检查接收设备",
+            "Audio output backed up. Check the receiver.",
+        )
+        .into());
     }
     pending.extend(pcm);
     Ok(())
@@ -277,7 +303,7 @@ fn enqueue(
 
 fn cancelled(cancel: &AtomicBool) -> Result<(), String> {
     if cancel.load(Ordering::Acquire) {
-        Err("音频测试已停止".into())
+        Err(tr("音频测试已停止", "Audio test stopped").into())
     } else {
         Ok(())
     }
@@ -309,7 +335,11 @@ pub fn test_tone(key: &str, cancel: &AtomicBool) -> Result<(), String> {
             return Ok(());
         }
         if start.elapsed() >= Duration::from_secs(2) {
-            return Err("测试音播放超时，请检查接收设备".into());
+            return Err(tr(
+                "测试音播放超时，请检查接收设备",
+                "Test tone timed out. Check the receiver.",
+            )
+            .into());
         }
         std::thread::sleep(TICK);
     }

@@ -8,7 +8,7 @@ struct SettingsSelectionPopover<Label: View, Content: View>: View {
     let accessibilityLabel: String
     let identifier: String
     var accessibilityValue: String? = nil
-    var accessibilityHelp = "打开选择列表"
+    var accessibilityHelp = tr("打开选择列表", "Open list")
     @ViewBuilder var label: () -> Label
     @ViewBuilder var content: (CGFloat, @escaping () -> Void) -> Content
     @State private var isPresented = false
@@ -45,7 +45,7 @@ struct SettingsSelectionPopover<Label: View, Content: View>: View {
 
 extension SettingsSelectionPopover where Label == Text {
     init(title: String, accessibilityLabel: String, identifier: String,
-         accessibilityValue: String? = nil, accessibilityHelp: String = "打开选择列表",
+         accessibilityValue: String? = nil, accessibilityHelp: String = tr("打开选择列表", "Open list"),
          @ViewBuilder content: @escaping (CGFloat, @escaping () -> Void) -> Content) {
         self.title = title
         self.accessibilityLabel = accessibilityLabel
@@ -164,7 +164,7 @@ struct SettingsSelectionRow: View {
         }
         .buttonStyle(SettingsSelectionRowStyle())
         .accessibilityLabel(title)
-        .accessibilityValue(selected ? "已选" : "未选")
+        .accessibilityValue(selected ? tr("已选", "Selected") : tr("未选", "Unselected"))
         .accessibilityAddTraits(selected ? .isSelected : [])
         .help(title)
     }

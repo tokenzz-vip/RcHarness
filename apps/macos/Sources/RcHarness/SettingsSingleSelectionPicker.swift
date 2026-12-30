@@ -12,7 +12,7 @@ struct SettingsSingleSelectionPicker<Value: Hashable>: View {
     let options: [SettingsSelectionOption<Value>]
     let accessibilityLabel: String
     let identifier: String
-    var missingSelectionTitle = "未选择"
+    var missingSelectionTitle = tr("未选择", "None")
 
     var body: some View {
         let title = options.first { $0.value == selection }?.title ?? missingSelectionTitle

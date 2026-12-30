@@ -7,6 +7,7 @@ use super::{
     google::{SAMPLE_READY, STALE},
     xiaomi::RepeatFilter,
 };
+use rcharness_core::tr_format;
 use rcharness_core::{gestures::Input, model::Remote};
 use std::{
     collections::HashMap,
@@ -410,9 +411,10 @@ impl Listener {
                 match RepeatFilter::install(id, &self.readers.xiaomi_f5) {
                     Ok(filter) => self.f5_filter = Some(filter),
                     Err(e) => {
-                        let _ = self
-                            .send
-                            .send(Event::Error(format!("无法过滤小米语音键连发 · {e}")));
+                        let _ = self.send.send(Event::Error(tr_format!(
+                            "无法过滤小米语音键连发 · {e}",
+                            "Could not suppress repeated Xiaomi voice input · {e}"
+                        )));
                     }
                 }
             }

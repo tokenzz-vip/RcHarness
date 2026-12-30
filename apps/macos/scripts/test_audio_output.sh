@@ -20,6 +20,7 @@ xcrun swiftc "${ROOT}/Sources/RcHarness/RemoteMicrophoneOutput.swift" \
   "${ROOT}/Sources/RcHarness/CoreAudioRemoteMicrophonePlayback.swift" \
   "${ROOT}/Sources/RcHarness/AudioDeviceCatalog.swift" \
   "${ROOT}/Sources/RcHarness/PCMBacklog.swift" \
+  "${ROOT}/Sources/RcHarness/AppLanguage.swift" \
   "${ROOT}/Sources/RcHarness/SettingsKeys.swift" \
   "${ROOT}/Sources/RcHarness/SettingsStorage.swift" \
   "${ROOT}/Sources/RcHarness/Log.swift" \

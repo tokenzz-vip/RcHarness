@@ -2,8 +2,16 @@ import AppKit
 import SwiftUI
 
 enum ActionFilter: String, CaseIterable, Identifiable {
-    case all = "全部", basic = "基本按键", system = "系统与媒体", custom = "自定义"
+    case all, basic, system, custom
     var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .all: tr("全部", "All")
+        case .basic: tr("基本按键", "Basic")
+        case .system: tr("系统与媒体", "System & media")
+        case .custom: tr("自定义", "Custom")
+        }
+    }
 }
 
 struct MappingLayout {
@@ -76,28 +84,28 @@ struct MappingPage: View {
         let canRename = model.selectedProfileID.map { model.canRenameProfile($0) } ?? false
         VStack(spacing: SettingsStyle.Spacing.controls) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Picker("编辑方案", selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
+                Picker(tr("编辑方案", "Profile"), selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
                     ForEach(model.profiles) { profile in Text(model.profileDisplayName(profile)).tag(Optional(profile.id)) }
                 }
                 .font(SettingsStyle.Typography.body)
                 .tint(model.colorMode.actionTint)
                 .frame(minWidth: 195, idealWidth: 270, maxWidth: 300)
-                .help("仅显示「\(model.remoteProfile.shortName)」的按键方案")
+                .help(tr("仅显示「\(model.remoteProfile.localizedShortName)」的按键方案", "Profiles for \(model.remoteProfile.localizedShortName) only"))
                 Button(action: onRenameProfile) { Image(systemName: "pencil") }
-                    .accessibilityLabel("重命名当前按键方案")
-                    .help("重命名当前按键方案")
+                    .accessibilityLabel(tr("重命名当前按键方案", "Rename current profile"))
+                    .help(tr("重命名当前按键方案", "Rename current profile"))
                     .disabled(!canRename)
                 Divider().frame(height: 20)
                 let enabled = model.operationMode == .mapping
-                Label(enabled ? "当前生效" : "映射已暂停",
+                Label(enabled ? tr("当前生效", "Active") : tr("映射已暂停", "Paused"),
                       systemImage: enabled ? "checkmark.circle.fill" : "pause.circle")
                     .font(SettingsStyle.Typography.body.weight(.semibold))
-                    .help(enabled ? model.activeMappingName : "遥控器按原生方式工作")
+                    .help(enabled ? model.activeMappingName : tr("遥控器按原生方式工作", "The remote uses its default behavior"))
                     .foregroundStyle(enabled ? model.colorMode.tint : .secondary)
                     .fixedSize()
                 Spacer(minLength: 0)
                 ProfileBindingStatus(harnesses: model.selectedProfileID.map { model.boundHarnesses(for: $0) } ?? [])
-                Button("管理绑定") { model.page = .harness }
+                Button(tr("管理绑定", "Manage apps")) { model.page = .harness }
                     .fixedSize()
             }
             .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
@@ -210,11 +218,11 @@ struct MappingCanvas: View {
     private var directionSection: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.inline) {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Label("方向键", systemImage: "dpad")
+                Label(tr("方向键", "Direction buttons"), systemImage: "dpad")
                     .font(SettingsStyle.Typography.body.weight(.semibold))
                     .accessibilityAddTraits(.isHeader)
                 if model.mouseModeEnabled {
-                    Text(readOnly ? "鼠标模式" : "鼠标模式已开启")
+                    Text(readOnly ? tr("鼠标模式", "Mouse mode") : tr("鼠标模式已开启", "Mouse mode on"))
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(.secondary)
                 }
@@ -249,10 +257,10 @@ struct MappingCanvas: View {
             if input == .options {
                 let title = model.mappingTitle(model.effectiveMapping[.options])
                 summaryCard(input, title: model.remoteProfile.adapter == .siriRemote
-                            ? (model.voiceTarget == .siri ? "唤起 Siri" : "语音输入 · " + title) : title,
-                            badge: "全局", height: height)
+                            ? (model.voiceTarget == .siri ? tr("唤起 Siri", "Ask Siri") : tr("语音输入 · ", "Dictation · ") + title) : title,
+                            badge: tr("全局", "Global"), height: height)
             } else if !model.remoteProfile.hasDualLegends(input), let pointerAction = pointerAction(for: input) {
-                summaryCard(input, title: pointerAction.label, badge: "鼠标模式", height: height)
+                summaryCard(input, title: pointerAction.label, badge: tr("鼠标模式", "Mouse mode"), height: height)
             } else {
                 mappingButton(input, height: height)
             }
@@ -273,7 +281,7 @@ struct MappingCanvas: View {
     }
 
     private var globalButtonScopeLabel: some View {
-        Text("全局")
+        Text(tr("全局", "Global"))
             .font(SettingsStyle.Typography.small.weight(.medium))
             .foregroundStyle(Color.accentColor)
             .accessibilityHidden(true)
@@ -406,20 +414,27 @@ struct MappingCanvas: View {
                     .focusEffectDisabled()
             }
         }
-        .help("\(inputLabel) · \(triggerTitle)：\(title)")
+        .help(tr("\(inputLabel) · \(triggerTitle)：\(title)", "\(inputLabel) · \(triggerTitle): \(title)"))
         .accessibilityLabel("\(inputLabel) · \(triggerTitle)")
         .accessibilityValue(title)
     }
 
     private func cardTitle(_ mapping: ButtonMapping) -> String {
         switch mapping.action {
-        case .openHarnessSwitcher: "应用列表"
-        case .showDesktop: "显示桌面"
-        case .switchToNativeMode: "停止映射"
-        case .toggleMouseMode: "鼠标模式"
-        case .rapidDelete: "快速删除"
-        case .showAllWindows: "查看所有窗口"
-        case .switchApplications: "切换应用"
+        case .openHarnessSwitcher: tr("应用列表", "App list")
+        case .showShortcuts: tr(mapping.action.label, "Shortcuts")
+        case .openPhrases: tr(mapping.action.label, "Phrases")
+        case .volumeUp: tr(mapping.action.label, "Volume +")
+        case .volumeDown: tr(mapping.action.label, "Volume −")
+        case .mute: tr(mapping.action.label, "Mute")
+        case .phrase where model.phrase(for: mapping.referenceID) == nil:
+            tr(model.mappingTitle(mapping), "Set phrase")
+        case .showDesktop: tr("显示桌面", "Desktop")
+        case .switchToNativeMode: tr("停止映射", "Pause")
+        case .toggleMouseMode: tr("鼠标模式", "Mouse mode")
+        case .rapidDelete: tr("快速删除", "Delete")
+        case .showAllWindows: tr("查看所有窗口", "Windows")
+        case .switchApplications: tr("切换应用", "Switch apps")
         case .macro:
             if let macro = model.macro(for: mapping.referenceID) {
                 DefaultMacros.cardTitle(for: macro, compact: true)
@@ -432,7 +447,7 @@ struct MappingCanvas: View {
 
     private func cardDetail(_ action: RemoteAction) -> String? {
         switch action {
-        case .rapidDelete: "按住连续退格"
+        case .rapidDelete: tr("按住连续退格", "Hold to repeat")
         case .showAllWindows: "⌃ ↑"
         case .switchApplications: "⌘ Tab"
         default: nil
@@ -473,14 +488,14 @@ private struct ProfileBindingStatus: View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             if harnesses.isEmpty {
                 bindingIcon(for: nil)
-                Text("未绑定应用").foregroundStyle(.secondary)
+                Text(tr("未绑定应用", "No apps linked")).foregroundStyle(.secondary)
             } else {
                 ViewThatFits(in: .horizontal) {
                     boundIcons.fixedSize(horizontal: true, vertical: false)
                     ScrollView(.horizontal) { boundIcons }
                         .frame(height: 26)
                 }
-                Text("已绑定")
+                Text(tr("已绑定", "Linked"))
                     .foregroundStyle(.secondary)
                     .fixedSize()
             }
@@ -493,7 +508,9 @@ private struct ProfileBindingStatus: View {
     }
 
     private var statusDescription: String {
-        harnesses.isEmpty ? "未绑定应用" : "已绑定 \(harnesses.count) 个应用：\(harnesses.map(\.name).joined(separator: "、"))"
+        guard !harnesses.isEmpty else { return tr("未绑定应用", "No apps linked") }
+        let names = harnesses.map(\.name).joined(separator: tr("、", ", "))
+        return tr("已绑定 \(harnesses.count) 个应用：\(names)", "Linked apps: \(names)")
     }
 
     private var boundIcons: some View {
@@ -527,12 +544,12 @@ struct MappingFooter: View {
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.controls) {
             if !model.accessibilityGranted {
-                Button("授权辅助功能") { model.openPermissions() }
+                Button(tr("授权辅助功能", "Allow Accessibility")) { model.openPermissions() }
             }
             Spacer(minLength: SettingsStyle.Spacing.inline)
-            Button("设置全局按键", action: onGlobalButtons)
-            Button("恢复默认", role: .destructive) { SettingsDialogs.resetMapping(model) }
-                .help("恢复当前方案的默认映射")
+            Button(tr("设置全局按键", "Global buttons"), action: onGlobalButtons)
+            Button(tr("恢复默认", "Reset"), role: .destructive) { SettingsDialogs.resetMapping(model) }
+                .help(tr("恢复当前方案的默认映射", "Restore default mappings for this profile"))
         }
         .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
         .frame(maxWidth: MappingLayout.maximumWidth)
@@ -600,14 +617,16 @@ struct MappingEditorSheet: View {
                     .frame(width: 44, height: 44)
                     .background(Color.accentColor.opacity(0.1), in: RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 VStack(alignment: .leading, spacing: 5) {
-                    let triggerTitle = draft.input == .options ? "语音模式"
+                    let triggerTitle = draft.input == .options ? tr("语音模式", "Activation")
                         : model.remoteProfile.triggerTitle(for: draft.selection)
                     let key = model.remoteProfile.mappingLabel(for: draft.input)
                     Text(model.remoteProfile.hasDualLegends(draft.input) ? key : "\(key) · \(triggerTitle)")
                         .font(SettingsStyle.Typography.dialogTitle)
-                    Text(hardwareAction != nil ? "遥控器内置功能" :
-                         draft.input == .options ? "固定语音触发 · 对当前遥控器的所有方案和应用生效" :
-                         draft.isGlobal ? "全局按键 · 对当前遥控器的所有方案和应用生效" : "按键方案：\(draft.mappingName)")
+                    Text(hardwareAction != nil ? tr("遥控器内置功能", "Built into the remote") :
+                         draft.input == .options ? tr("固定语音触发 · 对当前遥控器的所有方案和应用生效", "Voice input for all profiles and apps on this remote") :
+                         draft.isGlobal ? tr("全局按键 · 对当前遥控器的所有方案和应用生效",
+                             "Global button for all profiles and apps on this remote") : tr("按键方案：\(draft.mappingName)",
+                             "Profile: \(draft.mappingName)"))
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
@@ -626,21 +645,21 @@ struct MappingEditorSheet: View {
             Divider()
             HStack {
                 if draft.input != .options && hardwareAction == nil {
-                    Button("清除动作") {
+                    Button(tr("清除动作", "Clear action")) {
                         editedMapping.wrappedValue = ButtonMapping(action: .disabled)
                     }
                     .accessibilityIdentifier("mapping-editor-clear")
                 }
                 if draft.hasIncompleteShortcut {
-                    Text("请为所选触发方式设置快捷键。")
+                    Text(tr("请为所选触发方式设置快捷键。", "Choose a shortcut for this trigger."))
                         .font(.caption)
                         .foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("取消", role: .cancel) { model.editorVisible = false }
+                Button(tr("取消", "Cancel"), role: .cancel) { model.editorVisible = false }
                     .keyboardShortcut(.cancelAction)
                     .accessibilityIdentifier("mapping-editor-cancel")
-                Button(hardwareAction != nil && draft.changedTargets.isEmpty ? "完成" : "保存") {
+                Button(hardwareAction != nil && draft.changedTargets.isEmpty ? tr("完成", "Done") : tr("保存", "Save")) {
                     if model.saveMappingEditor(draft) { model.editorVisible = false }
                 }
                     .accessibilityIdentifier("mapping-editor-save")
@@ -661,28 +680,31 @@ struct MappingEditorSheet: View {
                         if draft.voiceTarget == .siri {
                             Text(VoiceSetupGuidance.siriHold)
                                 .fixedSize(horizontal: false, vertical: true)
-                            Text("在「连接与语音」启用遥控器麦克风，再把系统声音输入设为同一接收设备。收到音频后会唤起 Mac 上的 Siri。")
+                            Text(tr("在「连接与语音」启用遥控器麦克风，再把系统声音输入设为同一接收设备。收到音频后会唤起 Mac 上的 Siri。",
+                                "Enable the remote microphone in Connection and select the same receiver as the system input. Siri opens when your Mac receives audio."))
                                 .foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
-                            Text("请在输入法或听写工具中设置相同的“按住说话”快捷键。")
+                            Text(tr("请在输入法或听写工具中设置相同的“按住说话”快捷键。", "Use the same hold-to-talk shortcut in your dictation app."))
                                 .foregroundStyle(.secondary)
-                            voiceModeCard(.hold, title: "长按模式", detail: VoiceSetupGuidance.siriHold, shortcut: $draft.voiceHoldShortcut)
-                            voiceModeCard(.tap, title: "点按模式", detail: "Siri Remote 系列仅支持长按模式。", shortcut: $draft.voiceTapShortcut)
+                            voiceModeCard(.hold, title: tr("长按模式", "Hold"), detail: VoiceSetupGuidance.siriHold, shortcut: $draft.voiceHoldShortcut)
+                            voiceModeCard(.tap, title: tr("点按模式", "Tap"), detail: tr("Siri Remote 系列仅支持长按模式。",
+                                "Siri Remote supports only hold mode."), shortcut: $draft.voiceTapShortcut)
                         }
                     } else if draft.input == .options {
-                        Text("两种模式分别绑定快捷键，请与语音工具的设置保持一致。")
+                        Text(tr("两种模式分别绑定快捷键，请与语音工具的设置保持一致。", "Set a shortcut for each mode to match your voice app."))
                             .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                         if model.remoteProfile.supportsBLEVoice { remoteMicrophoneToggle }
-                        voiceModeCard(.hold, title: "长按模式", detail: holdDetail, shortcut: $draft.voiceHoldShortcut)
-                        voiceModeCard(.tap, title: "点按模式", detail: "按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。", shortcut: $draft.voiceTapShortcut)
+                        voiceModeCard(.hold, title: tr("长按模式", "Hold"), detail: holdDetail, shortcut: $draft.voiceHoldShortcut)
+                        voiceModeCard(.tap, title: tr("点按模式", "Tap"), detail: tr("按一次开始说话，再按语音键结束，也可按其他遥控器按键结束。",
+                            "Tap to speak. Tap again or press another button to stop."), shortcut: $draft.voiceTapShortcut)
                         Text(voiceModeHint)
                             .font(.caption).foregroundStyle(.secondary)
                     } else {
                         let targets = model.remoteProfile.displayedTargets(for: draft.input)
                         if targets.count > 1 {
-                            MappingEditorField("触发方式") {
-                                Picker("触发方式", selection: $draft.selection) {
+                            MappingEditorField(tr("触发方式", "Trigger")) {
+                                Picker(tr("触发方式", "Trigger"), selection: $draft.selection) {
                                     ForEach(targets, id: \.self) { target in
                                         Text(model.remoteProfile.triggerTitle(for: target)).tag(target)
                                     }
@@ -691,17 +713,18 @@ struct MappingEditorSheet: View {
                             }
                         }
                         if let hardwareAction {
-                            MappingEditorField("执行动作") {
+                            MappingEditorField(tr("执行动作", "Action")) {
                                 Label(hardwareAction, systemImage: "lock")
                                     .frame(maxWidth: .infinity, alignment: .leading)
                             }
-                            Text("长按可开关遥控器的按键背光。Mac 收不到长按信号，无法自定义此动作。")
+                            Text(tr("长按可开关遥控器的按键背光。Mac 收不到长按信号，无法自定义此动作。",
+                                "Hold to toggle the backlight. Your Mac receives no signal for this gesture, so its action is fixed."))
                                 .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         } else {
-                            MappingEditorField("动作分类") {
-                                Picker("动作分类", selection: $actionFilter) {
-                                    ForEach(ActionFilter.allCases) { Text($0.rawValue).tag($0) }
+                            MappingEditorField(tr("动作分类", "Filter")) {
+                                Picker(tr("动作分类", "Filter"), selection: $actionFilter) {
+                                    ForEach(ActionFilter.allCases) { Text($0.title).tag($0) }
                                 }
                                 .pickerStyle(.segmented)
                             }
@@ -718,11 +741,11 @@ struct MappingEditorSheet: View {
 
     private var remoteMicrophoneToggle: some View {
         HStack(alignment: .center, spacing: SettingsStyle.Spacing.controls) {
-            Toggle("使用遥控器麦克风", isOn: $draft.useRemoteMicrophone)
+            Toggle(tr("使用遥控器麦克风", "Use remote microphone"), isOn: $draft.useRemoteMicrophone)
                 .toggleStyle(.switch)
             Text(draft.useRemoteMicrophone
-                 ? "请在输入法或听写工具中选择与「连接」页相同的接收设备。"
-                 : "请在输入法或听写工具中选择 Mac 上的麦克风。")
+                 ? tr("请在输入法或听写工具中选择与「连接」页相同的接收设备。", "In your voice app, choose the receiver shown in Connection.")
+                 : tr("请在输入法或听写工具中选择 Mac 上的麦克风。", "Select your Mac’s microphone in your voice app."))
                 .font(.caption).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)
@@ -738,18 +761,21 @@ struct MappingEditorSheet: View {
     }
 
     private var holdDetail: String {
-        guard draft.useRemoteMicrophone else { return "按住说话，松手结束。" }
-        return "按住说话，松手结束。尾音排空后释放快捷键。"
+        guard draft.useRemoteMicrophone else { return tr("按住说话，松手结束。", "Hold to talk. Release to stop.") }
+        return tr("按住说话，松手结束。尾音排空后释放快捷键。", "Hold to talk. The shortcut stays down until the last audio is sent.")
     }
 
     private var voiceModeHint: String {
         if !model.remoteProfile.supportsVoiceHold {
-            return "\(model.remoteProfile.shortName) 无法可靠报告松手，语音键仅支持点按模式。"
+            return tr("\(model.remoteProfile.localizedShortName) 无法可靠报告松手，语音键仅支持点按模式。",
+                "\(model.remoteProfile.localizedShortName) only supports taps because it can miss button releases.")
         }
         if !draft.voiceTapAvailable {
-            return "使用遥控器麦克风时，\(model.remoteProfile.shortName) 仅支持长按模式。关闭后可使用点按模式。"
+            return tr("使用遥控器麦克风时，\(model.remoteProfile.localizedShortName) 仅支持长按模式。关闭后可使用点按模式。",
+                "\(model.remoteProfile.localizedShortName) only supports hold mode with its microphone on. Turn it off to use tap mode.")
         }
-        return "点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。"
+        return tr("点按模式需与输入法的点按快捷键一致。首次使用请确认松手后仍能收音，不兼容时可切回长按模式。",
+            "Match the tap shortcut in your voice app. If recording stops when you release the button, switch to hold mode.")
     }
 
     private func voiceModeCard(_ mode: VoiceTriggerMode, title: String, detail: String, shortcut: Binding<RecordedShortcut>) -> some View {
@@ -763,12 +789,12 @@ struct MappingEditorSheet: View {
                 .buttonStyle(.plain)
                 .disabled(unavailable)
                 Spacer()
-                if unavailable { Text("此遥控器不可用").font(.caption).foregroundStyle(.secondary) }
+                if unavailable { Text(tr("此遥控器不可用", "Unavailable on this remote")).font(.caption).foregroundStyle(.secondary) }
             }
             Text(detail).font(.caption).foregroundStyle(.secondary)
             if !unavailable || model.remoteProfile.supportsBLEVoice {
                 VoiceShortcutPicker(mode: mode, shortcut: shortcut)
-                Text(mode == .hold ? "选择一个按键。" : "选择一个按键，或两个不同按键的组合。")
+                Text(mode == .hold ? tr("选择一个按键。", "Choose one key.") : tr("选择一个按键，或两个不同按键的组合。", "Choose one key or a pair of different keys."))
                     .font(.caption).foregroundStyle(.secondary)
             }
         }
@@ -850,7 +876,7 @@ struct MappingEditorField<Content: View>: View {
     var body: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             Text(title)
-                .frame(width: 52, alignment: .leading)
+                .frame(width: AppLanguage.isEnglish ? 64 : 52, alignment: .leading)
                 .accessibilityHidden(true)
             content
                 .labelsHidden()
@@ -891,42 +917,48 @@ struct ActionMappingEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: SettingsStyle.Spacing.controls) {
-            MappingEditorField("执行动作") {
+            MappingEditorField(tr("执行动作", "Action")) {
                 SettingsSingleSelectionPicker(selection: Binding(get: { value.action }, set: { value = ButtonMapping(action: $0) }),
                     options: actions.map {
                         SettingsSelectionOption(value: $0, title: $0.label)
-                    }, accessibilityLabel: "执行动作", identifier: "mapping-action-picker")
+                    }, accessibilityLabel: tr("执行动作", "Action"), identifier: "mapping-action-picker")
             }
             if value.action == .rapidDelete {
-                Text("按住连续退格，松开即停止。可绑定到长按手势，保留单击的原有动作；双击或组合动作中执行一次退格。")
+                Text(tr("按住连续退格，松开即停止。可绑定到长按手势，保留单击的原有动作；双击或组合动作中执行一次退格。",
+                    "Hold to repeat Backspace. Assign this to Hold to keep the single press action. A double press or macro deletes once."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .switchToNativeMode {
-                Text("关闭遥控器映射，恢复原生按键。返回映射模式时，请打开主面板的「遥控器映射」开关，或点击菜单栏的模式项。")
+                Text(tr("关闭遥控器映射，恢复原生按键。返回映射模式时，请打开主面板的「遥控器映射」开关，或点击菜单栏的模式项。",
+                    "Pause mapping to restore the remote’s original buttons. Resume mapping in the main window or menu bar."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .toggleMouseMode {
-                Text("触发同一手势可进入或退出鼠标模式。绑定了切换手势的按键在两种模式中都执行其按键映射。")
+                Text(tr("触发同一手势可进入或退出鼠标模式。绑定了切换手势的按键在两种模式中都执行其按键映射。",
+                    "Use the same gesture to enter or exit mouse mode. This button keeps its mappings in both modes."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .showDesktop && SystemDesktopController.shared.isSupported {
-                Text("通过 Dock 系统通知在显示桌面和恢复窗口之间切换。")
+                Text(tr("通过 Dock 系统通知在显示桌面和恢复窗口之间切换。", "Use the Dock to show the desktop or restore your windows."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .switchApplications {
-                Text("打开 macOS 应用切换器。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入，返回或主页取消。")
+                Text(tr("打开 macOS 应用切换器。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入，返回或主页取消。",
+                    "Open the macOS app switcher. Press again to advance or hold to cycle. The selected app opens after 2 seconds. Press Back or Home to cancel."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .openHarnessSwitcher {
-                Text("仅显示在「\(SettingsPage.harness.title)」中已启用且正在运行的应用。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。")
+                Text(tr("仅显示在「\(SettingsPage.harness.title)」中已启用且正在运行的应用。同一按键每按一次切换一项，按住连续切换；停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。",
+                    "Show running apps enabled in \(SettingsPage.harness.title). Press again to advance, hold to cycle, or use Left and Right. Wait 2 seconds or press OK to open the app. Press Back or Home to cancel."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .openPhrases {
-                Text("唤出独立常用语浮层。上下左右和确认键各对应一条常用语，单击输入内容1，双击输入内容2；返回或主页关闭。")
+                Text(tr("唤出独立常用语浮层。上下左右和确认键各对应一条常用语，单击输入内容1，双击输入内容2；返回或主页关闭。",
+                    "Open Phrases. Each direction and OK has a phrase. Press once for text 1 or twice for text 2. Press Back or Home to close."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .showShortcuts {
-                Text("浮层显示当前生效方案的按键配置。再次触发同一手势即可关闭。")
+                Text(tr("浮层显示当前生效方案的按键配置。再次触发同一手势即可关闭。", "Show the active profile’s button mappings. Repeat the gesture to close."))
                     .font(.caption).foregroundStyle(.secondary)
             }
             if value.action == .recordedShortcut {
@@ -936,26 +968,27 @@ struct ActionMappingEditor: View {
             }
             if value.action == .openApplication {
                 HStack {
-                    Text(value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "尚未选择 App")
+                    Text(value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? tr("尚未选择 App",
+                        "No app selected"))
                         .font(SettingsStyle.Typography.body).foregroundStyle(.secondary)
                     Spacer()
-                    Button("选择 App") { if let url = FilePanels.chooseApplication() { value.applicationPath = url.path } }
+                    Button(tr("选择 App", "Choose app")) { if let url = FilePanels.chooseApplication() { value.applicationPath = url.path } }
                 }
             }
             if value.action == .phrase {
-                MappingEditorField("常用语") {
+                MappingEditorField(tr("常用语", "Phrases")) {
                     SettingsSingleSelectionPicker(selection: Binding(get: { value.referenceID ?? "" }, set: { value.referenceID = $0 }),
-                        options: [SettingsSelectionOption(value: "", title: "选择常用语")] + model.phrases.map {
-                            SettingsSelectionOption(value: $0.id.uuidString, title: $0.title)
-                        }, accessibilityLabel: "常用语", identifier: "mapping-phrase-picker",
-                        missingSelectionTitle: "已删除的常用语")
+                        options: [SettingsSelectionOption(value: "", title: tr("选择常用语", "Choose a phrase"))] + model.phrases.map {
+                            SettingsSelectionOption(value: $0.id.uuidString, title: $0.displayTitle)
+                        }, accessibilityLabel: tr("常用语", "Phrases"), identifier: "mapping-phrase-picker",
+                        missingSelectionTitle: tr("已删除的常用语", "Deleted phrase"))
                 }
                 if let referenceID = value.referenceID, !referenceID.isEmpty,
                    model.phrase(for: referenceID) == nil {
-                    Text("引用的常用语已删除，请重新选择。")
+                    Text(tr("引用的常用语已删除，请重新选择。", "This phrase was deleted. Choose another one."))
                         .font(.caption).foregroundStyle(SettingsStyle.errorColor)
                 }
-                Button("管理常用语") { model.page = .phrases }.buttonStyle(.link).font(.caption)
+                Button(tr("管理常用语", "Manage phrases")) { model.page = .phrases }.buttonStyle(.link).font(.caption)
             }
             if value.action == .macro {
                 MacroReferencePicker(referenceID: $value.referenceID, tagIDs: $selectedMacroTagIDs,

@@ -49,18 +49,18 @@ struct PhrasePickerView: View {
     var body: some View {
         VStack(spacing: 8) {
             HStack {
-                Text("常用语").font(.system(size: 14, weight: .medium))
+                Text(tr("常用语", "Phrases")).font(.system(size: 14, weight: .medium))
                 Spacer()
                 Button { model.dismiss() } label: {
                     Image(systemName: "xmark").font(.system(size: 12, weight: .medium))
                         .frame(width: 24, height: 24).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain).foregroundStyle(.secondary)
-                .help("关闭常用语（返回 / 主页 / 菜单 / Esc）")
-                .accessibilityLabel("关闭常用语")
+                .help(tr("关闭常用语（返回 / 主页 / 菜单 / Esc）", "Close phrases (Back / Home / Menu / Esc)"))
+                .accessibilityLabel(tr("关闭常用语", "Close phrases"))
             }
             .frame(height: 24)
-            PhrasePadView(title: { model.phrases[$0]?.displayTitle ?? "未分配" },
+            PhrasePadView(title: { model.phrases[$0]?.displayTitle ?? tr("未分配", "Unassigned") },
                           isAssigned: { model.phrases[$0] != nil }, showsAssignmentMarks: false,
                           diameter: 244) { input in
                 _ = model.handle(input, pressed: true)
@@ -68,15 +68,15 @@ struct PhrasePickerView: View {
             }
             .frame(maxWidth: .infinity)
             VStack(spacing: 2) {
-                Text(model.phrases.isEmpty ? "先在按键页分配常用语" : model.message)
+                Text(model.phrases.isEmpty ? tr("先在按键页分配常用语", "Assign phrases on the Phrases page") : model.message)
                     .foregroundStyle(.secondary)
                 HStack(spacing: 4) {
-                    Text("返回 / 主页 /")
+                    Text(tr("返回 / 主页 /", "Back / Home /"))
                     Text("esc")
                         .font(.system(size: 11, design: .monospaced))
                         .padding(.horizontal, 4).frame(height: 16)
                         .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 4))
-                    Text("关闭")
+                    Text(tr("关闭", "Close"))
                 }
                 .foregroundStyle(.secondary)
             }

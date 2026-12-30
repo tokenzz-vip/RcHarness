@@ -8,8 +8,8 @@ struct IssueFeedback: Encodable {
     let body: String
 
     var validationMessage: String? {
-        if title.utf8.count > Self.titleByteLimit { return "请缩短标题。" }
-        if body.utf8.count > Self.bodyByteLimit { return "请缩短问题描述或取消附上诊断信息。" }
+        if title.utf8.count > Self.titleByteLimit { return tr("请缩短标题。", "Shorten the title.") }
+        if body.utf8.count > Self.bodyByteLimit { return tr("请缩短问题描述或取消附上诊断信息。", "Shorten the description or omit diagnostics.") }
         return nil
     }
 

@@ -9,11 +9,11 @@ enum SettingsBackupError: LocalizedError, Equatable {
 
     var errorDescription: String? {
         switch self {
-        case .unreadable: "无法读取该文件，请检查文件权限后重试。"
-        case .invalidFormat: "配置文件无效，请选择「\(AppInfo.displayName)」导出的 JSON 文件。"
-        case .unsupportedVersion(let version): "不支持的配置版本 \(version)，请使用当前版本的「\(AppInfo.displayName)」重新导出。"
-        case .noRecovery: "没有可恢复的替换前配置。"
-        case .stalePreview: "导入预览已关闭或更新，请重新选择配置。"
+        case .unreadable: tr("无法读取该文件，请检查文件权限后重试。", "Can’t read this file. Check file permissions and try again.")
+        case .invalidFormat: tr("配置文件无效，请选择「\(AppInfo.displayName)」导出的 JSON 文件。", "Invalid settings file. Choose a JSON file exported from \(AppInfo.displayName).")
+        case .unsupportedVersion(let version): tr("不支持的配置版本 \(version)，请使用当前版本的「\(AppInfo.displayName)」重新导出。", "Version \(version) isn’t supported. Export again with this version of \(AppInfo.displayName).")
+        case .noRecovery: tr("没有可恢复的替换前配置。", "There are no previous settings to restore.")
+        case .stalePreview: tr("导入预览已关闭或更新，请重新选择配置。", "The preview has closed or changed. Select the file again.")
         }
     }
 }
@@ -54,9 +54,9 @@ extension RemoteDashboardModel {
             encoder.outputFormatting = [.prettyPrinted, .sortedKeys]
             try encoder.encode(configurationBackup()).write(to: url, options: .atomic)
             resolveNotices(from: .configurationExport)
-            postNotice("配置已导出", level: .success)
+            postNotice(tr("配置已导出", "Settings exported"), level: .success)
         } catch {
-            postNotice("导出失败：" + error.localizedDescription, level: .error,
+            postNotice(tr("导出失败：", "Export failed: ") + error.localizedDescription, level: .error,
                        recoveryAction: .configuration, source: .configurationExport)
         }
     }
@@ -74,7 +74,7 @@ extension RemoteDashboardModel {
             pendingConfigurationImport = ConfigurationImportPreview(source: url.lastPathComponent, isRecovery: false,
                 current: ConfigurationCounts(configurationBackup()), prepared: prepared)
         } catch {
-            postNotice("导入失败：" + error.localizedDescription, level: .error,
+            postNotice(tr("导入失败：", "Import failed: ") + error.localizedDescription, level: .error,
                        recoveryAction: .configuration, source: .configurationImport)
         }
     }
@@ -85,10 +85,10 @@ extension RemoteDashboardModel {
             guard let recovery = SettingsStorage.configurationRecovery(defaults: defaults) else { throw SettingsBackupError.noRecovery }
             let prepared = try PreparedConfiguration(recovery.backup, remoteProfile: remoteProfile, preservingSelection: true)
             pendingConfigurationImport = ConfigurationImportPreview(
-                source: recovery.date.formatted(date: .abbreviated, time: .shortened) + " 的替换前备份", isRecovery: true,
+                source: recovery.date.formatted(AppLanguage.dateTime) + tr(" 的替换前备份", " · Previous settings"), isRecovery: true,
                 current: ConfigurationCounts(configurationBackup()), prepared: prepared)
         } catch {
-            postNotice("恢复失败：" + error.localizedDescription, level: .error,
+            postNotice(tr("恢复失败：", "Restore failed: ") + error.localizedDescription, level: .error,
                        recoveryAction: .configuration, source: .configurationRecovery)
         }
     }
@@ -100,9 +100,9 @@ extension RemoteDashboardModel {
               preview.prepared.remoteProfileID == remoteProfile.id else { throw SettingsBackupError.stalePreview }
         try commitConfiguration(preview.prepared)
         pendingConfigurationImport = nil
-        let title = preview.isRecovery ? "配置已恢复" : "配置已导入"
+        let title = preview.isRecovery ? tr("配置已恢复", "Settings restored") : tr("配置已导入", "Settings imported")
         resolveNotices(from: preview.isRecovery ? .configurationRecovery : .configurationImport)
-        postNotice(([title, "已自动保存替换前配置，可在设置中恢复。"] + preview.prepared.notices).joined(separator: "；"),
+        postNotice(([title, tr("已自动保存替换前配置，可在设置中恢复。", "You can restore the previous settings from the automatic backup in Settings.")] + preview.prepared.notices).joined(separator: tr("；", ". ")),
                    level: preview.prepared.notices.isEmpty ? .success : .warning, recoveryAction: .configuration)
     }
 }

@@ -65,7 +65,8 @@ final class SiriSessionOwner {
             guard client == id, phase == .active, press == nil,
                   let profile = Self.profile(product) else { return false }
             guard transport.canResumeLive else {
-                sessionEvent(.failure("无法确认后台实时诊断状态，会话已结束。请检查语音服务并重新启用。"))
+                sessionEvent(.failure(tr("无法确认后台实时诊断状态，会话已结束。请检查语音服务并重新启用。",
+                    "The session ended because live diagnostics could not be verified. Check the voice service, then enable the microphone again.")))
                 return true
             }
             let button = SiriRemoteSource(productID: product, physicalID: physicalID, address: address)
@@ -214,6 +215,8 @@ final class SiriSessionHost {
             xpc_connection_cancel(candidate)
             return
         }
+        // The session owner runs without the dashboard and can outlive a GUI launch.
+        AppLanguage(preference: UserDefaults.standard.string(forKey: SettingsKeys.appLanguage)).apply()
         let id = UUID()
         clients[id] = candidate
         xpc_connection_set_target_queue(candidate, .main)

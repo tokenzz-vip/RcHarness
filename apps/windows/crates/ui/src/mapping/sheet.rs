@@ -13,7 +13,7 @@ pub(crate) fn profile_name_field(
     let prefix = settings.profile_prefix();
     let field = Input::new(value)
         .text_size(px(BODY_SIZE))
-        .aria_label("方案名称")
+        .aria_label(tr("方案名称", "Profile name"))
         .when(!prefix.is_empty(), |input| {
             input.prefix(
                 div()
@@ -21,10 +21,16 @@ pub(crate) fn profile_name_field(
                     .font_family("Consolas")
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(cx.theme().muted_foreground)
-                    .aria_label(format!("固定前缀 {prefix}，不可修改或删除"))
+                    .aria_label(tr_format!(
+                        "固定前缀 {prefix}，不可修改或删除",
+                        "Fixed prefix {prefix} cannot be changed or removed"
+                    ))
                     .tooltip(|w, cx| {
-                        gpui_kit::component::tooltip::Tooltip::new("遥控器固定前缀，不可修改或删除")
-                            .build(w, cx)
+                        gpui_kit::component::tooltip::Tooltip::new(tr(
+                            "遥控器固定前缀，不可修改或删除",
+                            "This remote’s prefix cannot be changed or removed",
+                        ))
+                        .build(w, cx)
                     })
                     .child(prefix),
             )
@@ -40,7 +46,7 @@ pub(crate) fn profile_name_field(
 fn editor_field(label: &'static str) -> Div {
     row().gap(px(INLINE_GAP)).child(
         div()
-            .w(px(52.))
+            .w(px(if english() { 68. } else { 52. }))
             .flex_shrink_0()
             .whitespace_nowrap()
             .child(label),
@@ -106,10 +112,10 @@ pub(crate) fn action_menu(
     selected: &Action,
     filter: usize,
 ) -> Vec<(String, Action)> {
-    let mut menu = vec![("未设置".to_string(), Action::Disabled)];
+    let mut menu = vec![(tr("未设置", "None").to_string(), Action::Disabled)];
     if filter == 0 || filter == 3 || custom_shortcut(selected) {
         menu.push((
-            shortcut::ACTION_NAME.into(),
+            shortcut::action_name().into(),
             Action::Shortcut(String::new()),
         ));
     }
@@ -129,7 +135,10 @@ pub(crate) fn action_menu(
         }
     }
     if filter == 0 || filter == 3 || matches!(selected, Action::Text(_)) {
-        menu.push(("自定义文字…".into(), Action::Text(String::new())));
+        menu.push((
+            tr("自定义文字…", "Custom text…").into(),
+            Action::Text(String::new()),
+        ));
     }
     menu.extend(
         basic_actions()
@@ -142,51 +151,63 @@ pub(crate) fn action_menu(
 pub(crate) fn action_title(action: &Action) -> String {
     match action {
         Action::Shortcut(key) => match key.as_str() {
-            "" => shortcut::ACTION_NAME.into(),
+            "" => shortcut::action_name().into(),
             "Esc" => "Escape".into(),
-            "Up" => "方向键 ↑".into(),
-            "Down" => "方向键 ↓".into(),
-            "Left" => "方向键 ←".into(),
-            "Right" => "方向键 →".into(),
-            "Ctrl+C" => "复制 (Ctrl+C)".into(),
-            "Ctrl+V" => "粘贴 (Ctrl+V)".into(),
-            "BrowserBack" => "浏览器后退".into(),
-            "BrowserForward" => "浏览器前进".into(),
+            "Up" => tr("方向键 ↑", "Up ↑").into(),
+            "Down" => tr("方向键 ↓", "Down ↓").into(),
+            "Left" => tr("方向键 ←", "Left ←").into(),
+            "Right" => tr("方向键 →", "Right →").into(),
+            "Ctrl+C" => tr("复制 (Ctrl+C)", "Copy (Ctrl+C)").into(),
+            "Ctrl+V" => tr("粘贴 (Ctrl+V)", "Paste (Ctrl+V)").into(),
+            "BrowserBack" => tr("浏览器后退", "Browser back").into(),
+            "BrowserForward" => tr("浏览器前进", "Browser forward").into(),
             "PageUp" => "Page Up".into(),
             "PageDown" => "Page Down".into(),
             "Enter" | "Backspace" | "Delete" => key.clone(),
             _ => shortcut::display(key),
         },
-        Action::Text(_) => "自定义文字…".into(),
-        Action::Macro(_) => "执行组合动作".into(),
-        Action::Phrase(_) | Action::PhraseEnglish(_) => "输入常用语".into(),
-        Action::OpenApp(_) => "打开应用".into(),
+        Action::Text(_) => tr("自定义文字…", "Custom text…").into(),
+        Action::Macro(_) => tr("执行组合动作", "Run macro").into(),
+        Action::Phrase(_) | Action::PhraseEnglish(_) => tr("输入常用语", "Insert phrase").into(),
+        Action::OpenApp(_) => tr("打开应用", "Open app").into(),
         _ => action.label(),
     }
 }
 
 pub(crate) fn action_note(action: &Action) -> Option<&'static str> {
     Some(match action {
-        Action::RapidDelete => {
-            "按住连续退格，松开即停止。可绑定到长按手势，保留单击的原有动作。双击或组合动作中执行一次退格。"
-        }
-        Action::StopMapping => {
-            "关闭遥控器映射，恢复原生按键。返回映射模式时，请打开主面板的「遥控器映射」开关，或点击托盘菜单的模式项。"
-        }
-        Action::MouseMode => {
-            "触发同一手势可进入或退出鼠标模式。绑定了切换手势的按键在两种模式中都执行其按键映射。"
-        }
-        Action::PhrasePad => {
-            "唤出独立常用语浮层。上下左右和确认键各对应一条常用语，单击输入内容1，双击输入内容2。返回或主页关闭。"
-        }
-        Action::Overview => "浮层显示当前生效方案的按键配置。按遥控器上的任意键即可关闭。",
-        Action::ShowDesktop => "通过 Win+D 在显示桌面和恢复窗口之间切换。",
-        Action::SwitchApp => {
-            "打开 Windows 应用切换器。同一按键每按一次切换一项，按住连续切换。停止操作 2 秒后自动进入，返回或主页取消。"
-        }
-        Action::Switcher => {
-            "仅显示在「应用绑定」中已启用且正在运行的应用。同一按键每按一次切换一项，按住连续切换。停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。"
-        }
+        Action::RapidDelete => tr(
+            "按住连续退格，松开即停止。可绑定到长按手势，保留单击的原有动作。双击或组合动作中执行一次退格。",
+            "Repeat Backspace while held. Assign to Hold to keep the single tap action. A double tap or macro sends one Backspace.",
+        ),
+        Action::StopMapping => tr(
+            "关闭遥控器映射，恢复原生按键。返回映射模式时，请打开主面板的「遥控器映射」开关，或点击托盘菜单的模式项。",
+            "Restore native remote controls. To resume mapping, use the mapping switch in the main window or the tray menu.",
+        ),
+        Action::MouseMode => tr(
+            "触发同一手势可进入或退出鼠标模式。绑定了切换手势的按键在两种模式中都执行其按键映射。",
+            "Use the same gesture to enter or exit mouse mode. The assigned button keeps its mapping in both modes.",
+        ),
+        Action::PhrasePad => tr(
+            "唤出独立常用语浮层。上下左右和确认键各对应一条常用语，单击输入内容1，双击输入内容2。返回或主页关闭。",
+            "Open the phrase pad. Each direction and OK has a phrase. Tap for text 1 or double-tap for text 2. Press Back or Home to close.",
+        ),
+        Action::Overview => tr(
+            "浮层显示当前生效方案的按键配置。按遥控器上的任意键即可关闭。",
+            "Show mappings for the active profile. Press any remote button to close.",
+        ),
+        Action::ShowDesktop => tr(
+            "通过 Win+D 在显示桌面和恢复窗口之间切换。",
+            "Use Win+D to show the desktop or restore your windows.",
+        ),
+        Action::SwitchApp => tr(
+            "打开 Windows 应用切换器。同一按键每按一次切换一项，按住连续切换。停止操作 2 秒后自动进入，返回或主页取消。",
+            "Open the Windows app switcher. Press again to cycle, or hold to keep cycling. Wait 2 seconds to switch. Back or Home cancels.",
+        ),
+        Action::Switcher => tr(
+            "仅显示在「应用绑定」中已启用且正在运行的应用。同一按键每按一次切换一项，按住连续切换。停止操作 2 秒后自动进入。左右键也可选择，确认 OK 立即进入，返回或主页取消。",
+            "Show running apps enabled in Apps. Press again to cycle, hold to keep cycling or use Left and Right. Wait 2 seconds or press OK to switch. Back or Home cancels.",
+        ),
         _ => return None,
     })
 }
@@ -197,12 +218,23 @@ fn action_error(actions: &[Action; 3], slot: usize, current: &str) -> Option<&'s
             Action::Shortcut(keys)
                 if !valid_shortcut(if slot == i { current.trim() } else { keys }) =>
             {
-                return Some("请为所选触发方式设置快捷键。");
+                return Some(tr(
+                    "请为所选触发方式设置快捷键。",
+                    "Set a shortcut for this trigger.",
+                ));
             }
             Action::Text(text) if (if slot == i { current } else { text }).is_empty() => {
-                return Some("请为所选触发方式输入文字。");
+                return Some(tr(
+                    "请为所选触发方式输入文字。",
+                    "Enter text for this trigger.",
+                ));
             }
-            _ if needs_reference(action) => return Some("请选择要绑定的组合动作、常用语或应用。"),
+            _ if needs_reference(action) => {
+                return Some(tr(
+                    "请选择要绑定的组合动作、常用语或应用。",
+                    "Choose a macro, phrase or app.",
+                ));
+            }
             _ => {}
         }
     }
@@ -212,9 +244,10 @@ fn action_error(actions: &[Action; 3], slot: usize, current: &str) -> Option<&'s
 impl Edit {
     fn error(&self, settings: &Settings, cx: &App) -> Option<&'static str> {
         match &self.mode {
-            Mode::Voice(draft) => draft
-                .incomplete(cx)
-                .then_some("请为所选触发方式设置快捷键。"),
+            Mode::Voice(draft) => draft.incomplete(cx).then_some(tr(
+                "请为所选触发方式设置快捷键。",
+                "Set a shortcut for this trigger.",
+            )),
             Mode::Actions(actions, _) => {
                 action_error(actions, self.slot, &self.value.read(cx).value())
             }
@@ -258,9 +291,9 @@ impl Dashboard {
         let value = cx.new(|cx| {
             InputState::new(w, cx)
                 .placeholder(if matches!(actions[slot], Action::Text(_)) {
-                    "输入文字"
+                    tr("输入文字", "Text")
                 } else {
-                    shortcut::EMPTY
+                    shortcut::empty()
                 })
                 .default_value(initial)
         });
@@ -295,8 +328,12 @@ impl Dashboard {
         self.diagram = None;
         let value = cx.new(|cx| {
             InputState::new(w, cx)
-                .placeholder("方案名称")
-                .default_value(self.settings.profile().name.clone())
+                .placeholder(tr("方案名称", "Profile name"))
+                .default_value(
+                    self.settings
+                        .profile_name(self.settings.profile())
+                        .to_owned(),
+                )
         });
         value.update(cx, |input, cx| {
             input.focus(w, cx);
@@ -346,9 +383,9 @@ impl Dashboard {
         edit.value.update(cx, |field, cx| {
             field.set_placeholder(
                 if matches!(actions[slot], Action::Text(_)) {
-                    "输入文字"
+                    tr("输入文字", "Text")
                 } else {
-                    shortcut::EMPTY
+                    shortcut::empty()
                 },
                 w,
                 cx,
@@ -381,9 +418,9 @@ impl Dashboard {
         } else if let Some(edit) = &mut self.edit {
             edit.store_input(cx);
             match &edit.mode {
-                Mode::Rename => {
-                    next.profile_mut().name = edit.value.read(cx).value().trim().to_owned()
-                }
+                Mode::Rename => next
+                    .profile_mut()
+                    .rename(edit.value.read(cx).value().trim()),
                 Mode::Actions(actions, _) => {
                     let b = self.settings.effective_binding(&edit.key);
                     for (i, (a, original)) in
@@ -407,8 +444,13 @@ impl Dashboard {
         }
         if voice && next.current().remote_mic && !self.settings.current().remote_mic {
             let Some(device) = self.selected_output() else {
-                self.notices
-                    .fault(NoticeSource::Receiver, "请先选择可用的接收设备。");
+                self.notices.fault(
+                    NoticeSource::Receiver,
+                    tr(
+                        "请先选择可用的接收设备。",
+                        "Choose an available receiver first.",
+                    ),
+                );
                 cx.notify();
                 return;
             };
@@ -417,8 +459,10 @@ impl Dashboard {
         // Save validates the entire draft. Keep the editor and the live bindings
         // intact on failure, including the current audio connection.
         if let Err(e) = next.save(&self.path) {
-            self.notices
-                .fault(NoticeSource::MappingSave, format!("保存失败 · {e}"));
+            self.notices.fault(
+                NoticeSource::MappingSave,
+                tr_format!("保存失败 · {e}", "Save failed · {e}"),
+            );
             cx.notify();
             return;
         }
@@ -470,33 +514,38 @@ impl Dashboard {
         if backlight(self.settings.remote(), &edit.key, slot) {
             return column()
                 .gap(px(16.))
-                .child(editor_field("触发方式").child(gestures))
-                .child(editor_field("执行动作").child(backlight_label()))
+                .child(editor_field(tr("触发方式", "Trigger")).child(gestures))
+                .child(editor_field(tr("执行动作", "Action")).child(backlight_label()))
                 .child(caption(
-                    "长按可开关遥控器的按键背光。Windows 收不到长按信号，无法自定义此动作。",
+                    tr("长按可开关遥控器的按键背光。Windows 收不到长按信号，无法自定义此动作。", "Hold to toggle the remote’s backlight. Windows receives no hold event, so this action is fixed."),
                     cx,
                 ));
         }
         let categories = segments(cx).flex_1().children(
-            ["全部", "基本按键", "系统与媒体", "自定义"]
-                .into_iter()
-                .enumerate()
-                .map(|(i, g)| {
-                    segment("category", i, g, filter == i, cx)
-                        .role(Role::Button)
-                        .aria_label(g)
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            if let Some(Edit {
-                                mode: Mode::Actions(_, f),
-                                ..
-                            }) = &mut this.edit
-                            {
-                                *f = i;
-                            }
-                            cx.notify();
-                        }))
-                        .test_support()
-                }),
+            [
+                tr("全部", "All"),
+                tr("基本按键", "Basic"),
+                tr("系统与媒体", "System & media"),
+                tr("自定义", "Custom"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, g)| {
+                segment("category", i, g, filter == i, cx)
+                    .role(Role::Button)
+                    .aria_label(g)
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        if let Some(Edit {
+                            mode: Mode::Actions(_, f),
+                            ..
+                        }) = &mut this.edit
+                        {
+                            *f = i;
+                        }
+                        cx.notify();
+                    }))
+                    .test_support()
+            }),
         );
         let picker = |id: &'static str, title: String, options: Vec<(String, Action)>| {
             library::shared_picker(
@@ -509,20 +558,27 @@ impl Dashboard {
         };
         let mut panel = column()
             .gap(px(CONTROLS_GAP))
-            .child(editor_field("执行动作").child(picker("choose-action", title, choices)))
+            .child(editor_field(tr("执行动作", "Action")).child(picker(
+                "choose-action",
+                title,
+                choices,
+            )))
             .when_some(action_note(selected), |p, note| {
                 p.child(caption(note, cx).line_height(px(16.)))
             });
         if let Some(kind) = reference(selected) {
             let tags = &self.library.tag_filter;
             let (field, placeholder) = match kind {
-                Reference::Macro => ("组合动作", "选择组合动作"),
-                Reference::Phrase => ("常用语", "选择常用语"),
-                Reference::App => ("应用", "选择应用"),
+                Reference::Macro => (
+                    tr("组合动作", "Macro"),
+                    tr("选择组合动作", "Choose a macro"),
+                ),
+                Reference::Phrase => (tr("常用语", "Phrase"), tr("选择常用语", "Choose a phrase")),
+                Reference::App => (tr("应用", "App"), tr("选择应用", "Choose an app")),
             };
             if kind == Reference::Macro {
                 panel = panel.child(
-                    editor_field("筛选标签").child(
+                    editor_field(tr("筛选标签", "Filter tags")).child(
                         row()
                             .flex_1()
                             .min_w(px(0.))
@@ -553,7 +609,13 @@ impl Dashboard {
             };
             let empty = options.is_empty();
             if outside {
-                options.insert(0, (format!("{title}（当前已选）"), selected.clone()));
+                options.insert(
+                    0,
+                    (
+                        tr_format!("{title}（当前已选）", "{title} (selected)"),
+                        selected.clone(),
+                    ),
+                );
             }
             if kind != Reference::App {
                 options.insert(
@@ -578,7 +640,7 @@ impl Dashboard {
                                 .xsmall()
                                 .px_0()
                                 .text_color(cx.theme().ring)
-                                .sized_label("管理常用语", CAPTION_SIZE)
+                                .sized_label(tr("管理常用语", "Manage phrases"), CAPTION_SIZE)
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     this.navigate(Page::Phrases, w, cx)
                                 })),
@@ -586,11 +648,11 @@ impl Dashboard {
                     )
                 })
                 .when(empty && kind == Reference::Macro, |p| {
-                    p.child(caption("这些标签下没有组合动作，请切换标签。", cx))
+                    p.child(caption(tr("这些标签下没有组合动作，请切换标签。", "No macros match. Try different tags."), cx))
                 })
                 .when(outside, |p| {
                     p.child(caption(
-                        "当前已选动作不在这些标签下，现有绑定保持不变。",
+                        tr("当前已选动作不在这些标签下，现有绑定保持不变。", "The selected macro is outside this filter. Its binding stays in place."),
                         cx,
                     ))
                 });
@@ -601,11 +663,11 @@ impl Dashboard {
             }
             Action::Text(_) => {
                 panel = panel.child(
-                    editor_field("输入文字").child(
+                    editor_field(tr("输入文字", "Text")).child(
                         div().flex_1().min_w(px(0.)).child(
                             Input::new(&edit.value)
                                 .text_size(px(BODY_SIZE))
-                                .aria_label("自定义操作"),
+                                .aria_label(tr("自定义操作", "Custom action")),
                         ),
                     ),
                 )
@@ -614,8 +676,8 @@ impl Dashboard {
         }
         column()
             .gap(px(16.))
-            .child(editor_field("触发方式").child(gestures))
-            .child(editor_field("动作分类").child(categories))
+            .child(editor_field(tr("触发方式", "Trigger")).child(gestures))
+            .child(editor_field(tr("动作分类", "Category")).child(categories))
             .child(panel)
     }
     pub(crate) fn mapping_sheet(&self, cx: &Context<Self>) -> Option<Div> {
@@ -642,12 +704,12 @@ impl Dashboard {
                     div()
                         .font_weight(FontWeight::SEMIBOLD)
                         .text_size(px(18.))
-                        .child(format!("恢复「{name}」的默认映射？")),
+                        .child(tr_format!("恢复「{name}」的默认映射？", "Reset “{name}” to default mappings?")),
                 )
-                .child("将覆盖此方案的自定义按键映射，且无法撤销。全局按键和语音快捷键保持不变。")
+                .child(tr("将覆盖此方案的自定义按键映射，且无法撤销。全局按键和语音快捷键保持不变。", "This permanently replaces custom mappings in this profile. Global buttons and voice shortcuts stay the same."))
                 .when(!apps.is_empty(), |d| {
-                    d.child(format!(
-                        "此方案已绑定：{}。恢复后对这些应用同时生效。",
+                    d.child(tr_format!(
+                        "此方案已绑定：{}。恢复后对这些应用同时生效。", "This also resets mappings for these apps · {}",
                         app_names(&apps)
                     ))
                 });
@@ -659,8 +721,8 @@ impl Dashboard {
                     height = Some(560.);
                     header = Some(editor_header(
                         "options",
-                        "语音键 · 语音模式".into(),
-                        "固定语音触发 · 对当前遥控器的所有方案和应用生效".to_owned(),
+                        tr("语音键 · 语音模式", "Voice · Trigger mode").into(),
+                        tr("固定语音触发 · 对当前遥控器的所有方案和应用生效", "Voice is reserved for dictation across all profiles and apps on this remote.").to_owned(),
                         cx,
                     ));
                     form = form.py(px(16.)).child(self.voice_cards(draft, cx));
@@ -676,7 +738,7 @@ impl Dashboard {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(17.))
                                 .child(Icon::new(Glyph::Pencil).size(px(18.)))
-                                .child("重命名按键方案"),
+                                .child(tr("重命名按键方案", "Rename profile")),
                         )
                         .child(profile_name_field(&self.settings, &edit.value, error, cx));
                 }
@@ -684,12 +746,17 @@ impl Dashboard {
                     let slot = edit.slot;
                     let fixed = backlight(self.settings.remote(), key, slot);
                     let help = if fixed {
-                        "遥控器内置功能".into()
+                        tr("遥控器内置功能", "Built into the remote").into()
                     } else if self.settings.current().globals.contains_key(key) {
-                        "全局按键 · 对当前遥控器的所有方案和应用生效".to_owned()
+                        tr(
+                            "全局按键 · 对当前遥控器的所有方案和应用生效",
+                            "Global button · Applies to every profile and app on this remote",
+                        )
+                        .to_owned()
                     } else {
-                        format!(
+                        tr_format!(
                             "按键方案：{}",
+                            "Profile · {}",
                             self.settings.profile_label(self.settings.profile())
                         )
                     };
@@ -697,8 +764,8 @@ impl Dashboard {
                     width = w;
                     let remote = self.settings.remote();
                     let name = mapping_name(remote, key);
-                    let title = if remote.gesture_titles(key) == GESTURES {
-                        format!("{name} · {}", GESTURES[slot])
+                    let title = if remote.gesture_titles(key) == gesture_titles() {
+                        format!("{name} · {}", gesture_titles()[slot])
                     } else {
                         name.to_owned()
                     };
@@ -712,7 +779,7 @@ impl Dashboard {
                         footer = footer.child(
                             Button::new("clear-action")
                                 .small()
-                                .body_label("清除动作")
+                                .body_label(tr("清除动作", "Clear action"))
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     this.choose_action(slot, Some(Action::Disabled), w, cx)
                                 })),
@@ -730,7 +797,7 @@ impl Dashboard {
             .child(
                 Button::new("dismiss-sheet")
                     .small()
-                    .body_label("取消")
+                    .body_label(tr("取消", "Cancel"))
                     .on_click(cx.listener(|this, _, _, cx| this.close_mapping(cx))),
             )
             .child(
@@ -745,11 +812,11 @@ impl Dashboard {
                         }
                     })
                     .body_label(if self.confirm_reset {
-                        "恢复当前方案"
+                        tr("恢复当前方案", "Reset profile")
                     } else if done {
-                        "完成"
+                        tr("完成", "Done")
                     } else {
-                        "保存"
+                        tr("保存", "Save")
                     })
                     .on_click(cx.listener(|this, _, _, cx| this.save_sheet(cx))),
             );
@@ -767,11 +834,11 @@ impl Dashboard {
                         .id("mapping-sheet")
                         .role(Role::Dialog)
                         .aria_label(if self.confirm_reset {
-                            "恢复当前方案"
+                            tr("恢复当前方案", "Reset profile")
                         } else if renaming {
-                            "重命名按键方案"
+                            tr("重命名按键方案", "Rename profile")
                         } else {
-                            "编辑按键映射"
+                            tr("编辑按键映射", "Edit button mapping")
                         })
                         .tab_group()
                         .w(px(width))
@@ -853,7 +920,7 @@ mod tests {
         assert!(custom_shortcut(&draft));
         assert!(custom_shortcut(&Action::Shortcut("Ctrl+F17".into())));
         let all = action_menu(&settings, &preset, 0);
-        assert_eq!(all[1], (shortcut::ACTION_NAME.to_owned(), draft.clone()));
+        assert_eq!(all[1], (shortcut::action_name().to_owned(), draft.clone()));
         assert_eq!(all.iter().filter(|(_, a)| a == &preset).count(), 1);
         assert_eq!(card_title(&settings, &preset), "复制 (Ctrl+C)");
         assert_eq!(card_title(&settings, &Action::SwitchApp), "切换应用");

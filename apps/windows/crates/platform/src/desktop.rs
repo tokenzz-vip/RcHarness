@@ -1,6 +1,7 @@
 //! Resolve logical actions to Windows input. Reference counts are per key, so
 //! ending a second shortcut cannot release a modifier held by the first.
 use rcharness_core::{engine::Effect, model::valid_shortcut};
+use rcharness_core::{language::tr, tr_format};
 use std::collections::BTreeMap;
 
 /// An executable can own multiple windows. For delayed text delivery, track
@@ -182,13 +183,18 @@ impl Sender {
         match effect {
             Effect::Shortcut(binding, down) => {
                 if !valid_shortcut(binding) {
-                    return Err(format!("不支持的快捷键 {binding}"));
+                    return Err(tr_format!(
+                        "不支持的快捷键 {binding}",
+                        "Unsupported shortcut {binding}"
+                    ));
                 }
                 let mut keys = binding
                     .split('+')
                     .map(Key::from_token)
                     .collect::<Option<Vec<_>>>()
-                    .ok_or_else(|| format!("不支持的快捷键 {binding}"))?;
+                    .ok_or_else(|| {
+                        tr_format!("不支持的快捷键 {binding}", "Unsupported shortcut {binding}")
+                    })?;
                 // Share the exact same chord even if aliases or modifier order
                 // differ. Ignore stale releases from earlier sessions.
                 let mut id = keys.clone();
@@ -222,7 +228,7 @@ impl Sender {
             Effect::Move(x, y) => out.push(Event::Move(*x, *y)),
             Effect::Scroll(delta) => out.push(Event::Scroll(*delta)),
             Effect::Click(right, down) => self.transition(Key::Mouse(*right), *down, &mut out),
-            _ => return Err("此动作需要窗口处理".into()),
+            _ => return Err(tr("此动作需要窗口处理", "This action requires a window").into()),
         }
         Ok(out)
     }
@@ -284,9 +290,17 @@ impl Sender {
             }
             self.release_with(receive);
             return Err(if cfg!(windows) {
-                "Windows 拒绝了部分输入，请检查前台应用权限。".into()
+                tr(
+                    "Windows 拒绝了部分输入，请检查前台应用权限。",
+                    "Windows blocked some input. Check the active app’s permissions.",
+                )
+                .into()
             } else {
-                "预览模式不发送系统事件".into()
+                tr(
+                    "预览模式不发送系统事件",
+                    "Preview mode does not send system events",
+                )
+                .into()
             });
         }
         Ok(())
@@ -296,7 +310,11 @@ impl Sender {
         if !self.pending_releases.is_empty() {
             if let Err(sent) = receive(&self.pending_releases) {
                 self.pending_releases.drain(..sent);
-                return Err("尚有按键未能释放，请切换到普通权限窗口后重试。".into());
+                return Err(tr(
+                    "尚有按键未能释放，请切换到普通权限窗口后重试。",
+                    "Some keys are still held. Switch to a non-elevated window and retry.",
+                )
+                .into());
             }
             self.pending_releases.clear();
         }

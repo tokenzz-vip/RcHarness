@@ -126,6 +126,7 @@ impl Dashboard {
                     .collect::<Vec<_>>();
                 let title = s.profile_label(p);
                 if !title.to_lowercase().contains(&query)
+                    && !p.name.to_lowercase().contains(&query)
                     && !names.iter().any(|a| a.name.to_lowercase().contains(&query))
                 {
                     return None;
@@ -175,12 +176,12 @@ impl Dashboard {
             let p = &config.profiles[i];
             let selected = target.is_some_and(|t| t.0 == i);
             let summary = if apps.is_empty() {
-                "未绑定应用".to_owned()
+                tr("未绑定应用", "No apps").to_owned()
             } else {
                 apps.iter()
                     .map(|a| a.name.as_str())
                     .collect::<Vec<_>>()
-                    .join("、")
+                    .join(tr("、", ", "))
             };
             let hint = format!("{title} · {summary}");
             list = list.child(
@@ -229,7 +230,7 @@ impl Dashboard {
                         )
                     })
                     .when(config.default_profile == p.id, |d| {
-                        d.child(caption("默认", cx).flex_shrink_0())
+                        d.child(caption(tr("默认", "Default"), cx).flex_shrink_0())
                     })
                     .on_click(cx.listener(move |this, _, w, cx| {
                         this.library.list_focus.focus(w, cx);
@@ -240,10 +241,10 @@ impl Dashboard {
             );
         }
         let side = sidebar(
-            "全部方案",
-            "搜索方案或应用",
+            tr("全部方案", "All profiles"),
+            tr("搜索方案或应用", "Search profiles or apps"),
             &self.library.search,
-            row().child(add("新建方案", cx)),
+            row().child(add(tr("新建方案", "New profile"), cx)),
             None,
             cx,
         )
@@ -254,8 +255,11 @@ impl Dashboard {
                 side,
                 div().size_full().flex().items_center().child(empty_state(
                     Icon::new(Symbol::Search),
-                    "没有匹配的方案",
-                    "试试其他方案名称或绑定应用名称。",
+                    tr("没有匹配的方案", "No matching profiles"),
+                    tr(
+                        "试试其他方案名称或绑定应用名称。",
+                        "Try another profile or linked app name.",
+                    ),
                     cx,
                 )),
                 cx,
@@ -302,23 +306,27 @@ impl Dashboard {
             )
             .when(default, |r| {
                 r.child(
-                    status("默认", cx.theme().muted_foreground)
+                    status(tr("默认", "Default"), cx.theme().muted_foreground)
                         .id("default-help")
                         .tooltip(|w, cx| {
-                            Tooltip::new("前台应用没有绑定可用方案时，使用此方案。").build(w, cx)
+                            Tooltip::new(tr(
+                                "前台应用没有绑定可用方案时，使用此方案。",
+                                "Used when the active app has no available profile.",
+                            ))
+                            .build(w, cx)
                         }),
                 )
             })
             .when(config.active_profile == p.id, |r| {
                 r.child(if s.mapping_enabled {
-                    status("当前生效", colors.ink)
+                    status(tr("当前生效", "Active"), colors.ink)
                 } else {
-                    status("映射已暂停", cx.theme().warning)
+                    status(tr("映射已暂停", "Paused"), cx.theme().warning)
                 })
             })
             .child(div().flex_1())
             .child(
-                action_button("edit-bindings", "编辑按键")
+                action_button("edit-bindings", tr("编辑按键", "Edit buttons"))
                     .primary()
                     .icon(Icon::new(Symbol::Pencil))
                     .on_click(cx.listener(move |this, _, w, cx| {
@@ -334,8 +342,8 @@ impl Dashboard {
             .flex_wrap()
             .when(!default, |r| {
                 r.child(
-                    action_button("default-profile", "设为默认").on_click(cx.listener(
-                        move |this, _, _, cx| {
+                    action_button("default-profile", tr("设为默认", "Set default")).on_click(
+                        cx.listener(move |this, _, _, cx| {
                             let remote = this.settings.current_mut();
                             let was_default = remote.active_profile == remote.default_profile;
                             remote.default_profile = remote.profiles[i].id.clone();
@@ -343,22 +351,23 @@ impl Dashboard {
                                 this.settings.activate_app(&this.runtime.front);
                             }
                             if this.save(cx) {
-                                this.notices.success(format!(
+                                this.notices.success(tr_format!(
                                     "已将「{}」设为当前型号的默认方案",
+                                    "Set “{}” as the default for this remote",
                                     this.settings
                                         .profile_label(&this.settings.current().profiles[i])
                                 ));
                             }
-                        },
-                    )),
+                        }),
+                    ),
                 )
             })
             .child(
-                action_button("copy-profile", "复制方案")
+                action_button("copy-profile", tr("复制方案", "Duplicate"))
                     .on_click(cx.listener(move |this, _, w, cx| this.duplicate_profile(i, w, cx))),
             )
             .when(!default || p.id != "default", |d| {
-                d.child(edit_button(i, "重命名", cx))
+                d.child(edit_button(i, tr("重命名", "Rename"), cx))
             });
         let actions = self
             .library_row(
@@ -368,7 +377,7 @@ impl Dashboard {
                 cx,
             )
             .child(
-                action_button("manage-bindings", "管理绑定")
+                action_button("manage-bindings", tr("管理绑定", "Manage links"))
                     .on_click(cx.listener(|this, _, w, cx| this.navigate(Page::Apps, w, cx))),
             );
         let info = card(cx)
@@ -384,15 +393,22 @@ impl Dashboard {
                         row()
                             .flex_wrap()
                             .child(Icon::new(Symbol::Link).size(px(14.)))
-                            .child(div().font_weight(FontWeight::SEMIBOLD).child("绑定应用"))
+                            .child(
+                                div()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(tr("绑定应用", "Linked apps")),
+                            )
                             .when(apps.is_empty(), |r| {
-                                r.child(caption("未绑定应用", cx).text_size(px(BODY_SIZE)))
+                                r.child(
+                                    caption(tr("未绑定应用", "No apps"), cx)
+                                        .text_size(px(BODY_SIZE)),
+                                )
                             })
                             .children(apps.iter().enumerate().map(|(index, app)| {
                                 let hint = if app.enabled {
                                     app.name.clone()
                                 } else {
-                                    format!("{}（已停用）", app.name)
+                                    tr_format!("{}（已停用）", "{} (disabled)", app.name)
                                 };
                                 div()
                                     .relative()
@@ -453,7 +469,9 @@ impl Dashboard {
             .iter()
             .enumerate()
             .filter(|(_, m)| {
-                m.matches_tags(&self.library.tag_filter) && m.name.to_lowercase().contains(&query)
+                m.matches_tags(&self.library.tag_filter)
+                    && (self.settings.macro_name(m).to_lowercase().contains(&query)
+                        || m.name.to_lowercase().contains(&query))
             })
             .map(|(i, _)| i)
             .collect::<Vec<_>>();
@@ -484,11 +502,11 @@ impl Dashboard {
                     .w(px(36.))
                     .h(px(28.))
                     .icon(Icon::new(Symbol::Tag))
-                    .accessibility_label("管理标签")
-                    .tooltip("管理标签")
+                    .accessibility_label(tr("管理标签", "Manage tags"))
+                    .tooltip(tr("管理标签", "Manage tags"))
                     .on_click(cx.listener(|this, _, w, cx| this.manage_tags(w, cx))),
             )
-            .child(add("新建组合动作", cx));
+            .child(add(tr("新建组合动作", "New macro"), cx));
         let mut list = div()
             .flex_1()
             .min_h(px(0.))
@@ -502,34 +520,40 @@ impl Dashboard {
             list = list
                 .child(empty_state(
                     Page::Macros.symbol(),
-                    "还没有组合动作",
-                    "把多个本机操作连成一次顺手的按键。",
+                    tr("还没有组合动作", "No macros yet"),
+                    tr(
+                        "把多个本机操作连成一次顺手的按键。",
+                        "Run several actions with one button.",
+                    ),
                     cx,
                 ))
                 .child(
-                    action_button("create-first", "创建第一个组合动作")
-                        .w_full()
-                        .primary()
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.library
-                                .search
-                                .update(cx, |f, cx| f.set_value("", w, cx));
-                            this.edit_item(None, w, cx);
-                        })),
+                    action_button(
+                        "create-first",
+                        tr("创建第一个组合动作", "Create your first macro"),
+                    )
+                    .w_full()
+                    .primary()
+                    .on_click(cx.listener(|this, _, w, cx| {
+                        this.library
+                            .search
+                            .update(cx, |f, cx| f.set_value("", w, cx));
+                        this.edit_item(None, w, cx);
+                    })),
                 );
         } else if visible.is_empty() {
             list = list
                 .child(empty_state(
                     Icon::new(Symbol::Search),
-                    "没有匹配的组合动作",
-                    "试试其他名称或标签。",
+                    tr("没有匹配的组合动作", "No matching macros"),
+                    tr("试试其他名称或标签。", "Try another name or tag."),
                     cx,
                 ))
                 .child(
                     Button::new("reset-filter")
                         .small()
                         .ghost()
-                        .body_label("显示全部动作")
+                        .body_label(tr("显示全部动作", "Show all macros"))
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.library
                                 .search
@@ -545,15 +569,20 @@ impl Dashboard {
                 .settings
                 .tags()
                 .filter(|t| item.tags.contains(&t.id))
-                .map(|t| t.name.as_str())
+                .map(MacroTag::display_name)
                 .collect::<Vec<_>>()
                 .join(" · ");
             let desc = if tags.is_empty() {
-                format!("{} 个步骤", item.steps.len())
+                tr_format!("{} 个步骤", "Steps · {}", item.steps.len())
             } else {
-                format!("{} 个步骤 · {tags}", item.steps.len())
+                tr_format!(
+                    "{} 个步骤 · {tags}",
+                    "Steps · {} · {tags}",
+                    item.steps.len()
+                )
             };
-            let name = item.name.clone();
+            let label = self.settings.macro_name(item);
+            let name = label.to_owned();
             list = list.child(
                 row()
                     .id(("macro", i))
@@ -567,7 +596,7 @@ impl Dashboard {
                         d.bg(colors.selection).text_color(colors.ink)
                     })
                     .when(selected != Some(i), |d| d.hover(|d| d.bg(cx.theme().muted)))
-                    .child(details(item.name.clone(), desc, cx))
+                    .child(details(label.to_owned(), desc, cx))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         if selected != Some(i) {
                             this.edit_item(Some(i), w, cx)
@@ -576,8 +605,8 @@ impl Dashboard {
             );
         }
         let side = sidebar(
-            "组合动作",
-            "搜索组合动作",
+            tr("组合动作", "Macros"),
+            tr("搜索组合动作", "Search macros"),
             &self.library.search,
             controls,
             Some(row().child(self.tag_popover(None, cx))),
@@ -590,8 +619,11 @@ impl Dashboard {
                 side,
                 div().size_full().flex().items_center().child(empty_state(
                     Page::Macros.symbol(),
-                    "选择一个组合动作",
-                    "选择后可编辑执行步骤和遥控器绑定。",
+                    tr("选择一个组合动作", "Select a macro"),
+                    tr(
+                        "选择后可编辑执行步骤和遥控器绑定。",
+                        "Edit its steps and button assignments here.",
+                    ),
                     cx,
                 )),
                 cx,
@@ -608,7 +640,7 @@ impl Dashboard {
                             .size(px(16.))
                             .text_color(cx.theme().muted_foreground),
                     )
-                    .child(heading("编辑组合动作")),
+                    .child(heading(tr("编辑组合动作", "Edit macro"))),
             )
             .child(editor.render(self, cx).flex_1().min_h(px(0.)));
         if let Some(i) = selected {
@@ -626,9 +658,12 @@ impl Dashboard {
                 binding::button(i, Action::Macro(self.settings.macros[i].id.clone()), cx)
                     .disabled(editor.error.is_some())
                     .tooltip(if editor.error.is_some() {
-                        "请先完成步骤配置"
+                        tr("请先完成步骤配置", "Finish setting up the steps first")
                     } else {
-                        "把此动作绑定到遥控器按键"
+                        tr(
+                            "把此动作绑定到遥控器按键",
+                            "Assign this macro to a remote button",
+                        )
                     })
                     .primary(),
             );

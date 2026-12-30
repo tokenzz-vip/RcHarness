@@ -1,5 +1,5 @@
 //! Keyboard geometry and selection are independent of the field being edited.
-use super::valid_shortcut;
+use super::{english, tr, tr_format, valid_shortcut};
 
 pub(super) const MODIFIERS: [&str; 4] = ["Ctrl", "Alt", "Shift", "Win"];
 // Keep the rows and key widths in sync with StandardShortcutKeyboard on macOS.
@@ -45,12 +45,13 @@ pub(super) fn width(token: &str) -> f32 {
         | "NumEnter" => 42.,
         "Num0" => 75.,
         _ if MODIFIERS.contains(&token) || token == "Fn" => 88.,
+        "LShift" | "RShift" if english() => 62.,
         _ if single(token) => 52.,
         _ => 30.,
     }
 }
 
-pub(super) fn title(token: &str) -> &str {
+pub(crate) fn title(token: &str) -> &str {
     match token {
         "Backspace" => "⌫",
         "CapsLock" => "Caps Lock",
@@ -71,14 +72,14 @@ pub(super) fn title(token: &str) -> &str {
         "NumEnter" => "Enter",
         "NumDecimal" => ".",
         "SingleFn" => "Fn",
-        "LWin" => "左 Win",
-        "RWin" => "右 Win",
-        "LAlt" => "左 Alt",
-        "RAlt" => "右 Alt",
-        "LShift" => "左 Shift",
-        "RShift" => "右 Shift",
-        "LCtrl" => "左 Ctrl",
-        "RCtrl" => "右 Ctrl",
+        "LWin" => tr("左 Win", "Left Win"),
+        "RWin" => tr("右 Win", "Right Win"),
+        "LAlt" => tr("左 Alt", "Left Alt"),
+        "RAlt" => tr("右 Alt", "Right Alt"),
+        "LShift" => tr("左 Shift", "Left Shift"),
+        "RShift" => tr("右 Shift", "Right Shift"),
+        "LCtrl" => tr("左 Ctrl", "Left Ctrl"),
+        "RCtrl" => tr("右 Ctrl", "Right Ctrl"),
         _ => token.strip_prefix("Num").unwrap_or(token),
     }
 }
@@ -88,13 +89,13 @@ pub(super) fn name(token: &str, label: &str) -> String {
         "Esc" => "Escape".into(),
         "Backspace" => "Backspace".into(),
         "Delete" => "Forward Delete".into(),
-        "Left" => "左方向键".into(),
-        "Up" => "上方向键".into(),
-        "Down" => "下方向键".into(),
-        "Right" => "右方向键".into(),
-        "Fn" | "SingleFn" => "Windows 不支持模拟 Fn 键".into(),
-        _ if token.starts_with("Num") => format!("数字键盘 {label}"),
-        _ if single(token) => label.replace(' ', "侧 "),
+        "Left" => tr("左方向键", "Left arrow").into(),
+        "Up" => tr("上方向键", "Up arrow").into(),
+        "Down" => tr("下方向键", "Down arrow").into(),
+        "Right" => tr("右方向键", "Right arrow").into(),
+        "Fn" | "SingleFn" => tr("Windows 不支持模拟 Fn 键", "Windows cannot simulate Fn").into(),
+        _ if token.starts_with("Num") => tr_format!("数字键盘 {label}", "Numpad {label}"),
+        _ if single(token) && !english() => label.replace(' ', "侧 "),
         _ => label.to_owned(),
     }
 }

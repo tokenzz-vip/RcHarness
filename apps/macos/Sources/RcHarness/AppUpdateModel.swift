@@ -47,7 +47,7 @@ final class AppUpdateModel: ObservableObject {
         guard driver == nil else { return }
         guard let feed = Self.configuredFeed(bundle.infoDictionary ?? [:]),
               bundle.bundleURL.pathExtension == "app" else {
-            errorMessage = "此构建尚未配置更新，请从版本历史下载正式版。"
+            errorMessage = tr("此构建尚未配置更新，请从版本历史下载正式版。", "Updates are unavailable in this build. Download a release from version history.")
             return
         }
         start(driver: SparkleUpdateDriver(stableFeed: feed))
@@ -83,7 +83,7 @@ final class AppUpdateModel: ObservableObject {
             driver.onChange = nil
             driver.onError = nil
             self.driver = nil
-            errorMessage = "更新服务无法启动：\(error.localizedDescription)"
+            errorMessage = tr("更新服务无法启动：\(error.localizedDescription)", "Couldn’t start the updater: \(error.localizedDescription)")
         }
     }
 
@@ -260,7 +260,7 @@ private final class SparkleUpdateDriver: NSObject, AppUpdateDriving, SPUUpdaterD
             Int(SUError.installationCanceledError.rawValue)].contains(error.code) {
             return
         }
-        onError?("检查更新失败：\(error.localizedDescription)")
+        onError?(tr("检查更新失败：\(error.localizedDescription)", "Update check failed: \(error.localizedDescription)"))
     }
 }
 

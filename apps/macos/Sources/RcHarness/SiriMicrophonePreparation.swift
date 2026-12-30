@@ -3,12 +3,12 @@ enum SiriMicrophoneAction {
 
     var title: String {
         switch self {
-        case .cancel: "取消授权"
-        case .disable: "停用麦克风"
-        case .install: "安装并启用"
-        case .approve: "打开登录项与扩展"
-        case .recheck: "重新检查配置"
-        case .live: "启用麦克风"
+        case .cancel: tr("取消授权", "Cancel authorization")
+        case .disable: tr("停用麦克风", "Disable microphone")
+        case .install: tr("安装并启用", "Install and enable")
+        case .approve: tr("打开登录项与扩展", "Open Login Items & Extensions")
+        case .recheck: tr("重新检查配置", "Check again")
+        case .live: tr("启用麦克风", "Enable microphone")
         }
     }
 
@@ -40,21 +40,21 @@ extension RemoteDashboardModel {
     }
 
     var siriCaptureRequirement: String? {
-        if anotherSiriRemoteIsConnected { return "请切换到已连接的 Siri Remote。" }
-        if !isConnected { return "请先连接 Siri Remote。" }
-        if operationMode != .mapping { return "请先开启遥控器映射。" }
+        if anotherSiriRemoteIsConnected { return tr("请切换到已连接的 Siri Remote。", "Switch to the connected Siri Remote.") }
+        if !isConnected { return tr("请先连接 Siri Remote。", "Connect your Siri Remote first.") }
+        if operationMode != .mapping { return tr("请先开启遥控器映射。", "Enable button mapping first.") }
         if !inputGranted || !accessibilityGranted || !microphoneGranted {
-            return "请先允许输入监控、辅助功能和麦克风访问。"
+            return tr("请先允许输入监控、辅助功能和麦克风访问。", "Allow Input Monitoring, Accessibility, and Microphone access first.")
         }
         return nil
     }
 
     var siriLiveHint: String {
         let detail = pausedSiriProfile == nil ? SiriMicrophoneStatus.liveReady.detail
-            : "实时诊断已启用。退出应用后仍会保留，可在此结束。"
+            : tr("实时诊断已启用。退出应用后仍会保留，可在此结束。", "Live diagnostics remain on after you quit. Turn them off here.")
         guard remoteProfile.adapter == .siriRemote, !anotherSiriRemoteIsConnected,
               let requirement = siriCaptureRequirement else { return detail }
-        return detail + "\n暂时无法收音。" + requirement
+        return detail + tr("\n暂时无法收音。", "\nAudio input is unavailable. ") + requirement
     }
 
     var canPrepareSiriMicrophone: Bool {

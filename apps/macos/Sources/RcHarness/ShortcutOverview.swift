@@ -61,17 +61,17 @@ private struct ShortcutOverview: View {
                     Text(RemoteAction.showShortcuts.label)
                         .font(SettingsStyle.Typography.dialogTitle)
                         .accessibilityAddTraits(.isHeader)
-                    Text("\(model.activeMappingName) · \(model.remoteProfile.shortName)")
+                    Text("\(model.activeMappingName) · \(model.remoteProfile.localizedShortName)")
                         .font(SettingsStyle.Typography.body)
                         .foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 0)
                 if model.mouseModeEnabled {
-                    Label("鼠标模式", systemImage: "cursorarrow")
+                    Label(tr("鼠标模式", "Mouse mode"), systemImage: "cursorarrow")
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(Color.accentColor)
                 }
-                Button("关闭", action: onClose)
+                Button(tr("关闭", "Close"), action: onClose)
                     .controlSize(.large)
             }
             .padding(.horizontal, 20)

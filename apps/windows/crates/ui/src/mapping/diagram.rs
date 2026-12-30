@@ -526,7 +526,7 @@ impl Dashboard {
                 .id(("remote-key", i))
                 .role(Role::Button)
                 .aria_label(mapping_name(self.settings.remote(), key))
-                .aria_description("编辑此按键的动作")
+                .aria_description(tr("编辑此按键的动作", "Edit actions for this button"))
                 .tab_index(0)
                 .focus_visible(|d| d.rounded_full().border_1().border_color(t.ring))
                 .absolute()
@@ -604,7 +604,11 @@ impl Dashboard {
                         .size_full(),
                     )
                     .when_some(self.diagram, |d, key| {
-                        let help = format!("点击编辑{}", mapping_name(self.settings.remote(), key));
+                        let help = tr_format!(
+                            "点击编辑{}",
+                            "Click to edit {}",
+                            mapping_name(self.settings.remote(), key)
+                        );
                         d.cursor_pointer().tooltip(move |w, cx| {
                             gpui_kit::component::tooltip::Tooltip::new(help.clone()).build(w, cx)
                         })
@@ -675,9 +679,12 @@ impl Dashboard {
             .text_size(px(BODY_SIZE))
             .font_weight(FontWeight::SEMIBOLD)
             .child(pad.size(px(16.)))
-            .child("方向键")
+            .child(tr("方向键", "Direction buttons"))
             .when(self.runtime.engine.mouse_mode(), |d| {
-                d.child(caption("鼠标模式已开启", cx).font_weight(FontWeight::NORMAL))
+                d.child(
+                    caption(tr("鼠标模式已开启", "Mouse mode on"), cx)
+                        .font_weight(FontWeight::NORMAL),
+                )
             })
             .child(
                 div().flex_1().h(px(16.)).child(

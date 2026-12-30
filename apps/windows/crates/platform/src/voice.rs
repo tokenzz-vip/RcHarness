@@ -2,6 +2,10 @@
 //! button edges, connection status and battery level, never samples.
 use std::sync::{atomic::AtomicBool, mpsc::Receiver};
 
+#[cfg(not(windows))]
+use rcharness_core::language::tr;
+#[cfg(windows)]
+use rcharness_core::tr_format;
 #[cfg(windows)]
 mod audio;
 #[cfg(any(windows, test))]
@@ -75,8 +79,12 @@ fn with_mta<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
             unsafe { RoUninitialize() }
         }
     }
-    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }
-        .map_err(|e| format!("无法初始化 Windows 音频服务 · {e}"))?;
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| {
+        tr_format!(
+            "无法初始化 Windows 音频服务 · {e}",
+            "Could not initialize Windows audio · {e}"
+        )
+    })?;
     let _apartment = Apartment;
     work()
 }
@@ -103,7 +111,7 @@ pub fn test_output(output: &Endpoint, cancel: &AtomicBool) -> Result<(), String>
     #[cfg(not(windows))]
     {
         let _ = (output, cancel);
-        Err("需要 Windows 音频设备".into())
+        Err(tr("需要 Windows 音频设备", "Windows audio device required").into())
     }
 }
 

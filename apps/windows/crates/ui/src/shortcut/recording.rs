@@ -37,11 +37,17 @@ impl Capture {
         self.single = None;
         self.down += 1;
         if self.down > 1 || self.candidate.is_some() {
-            self.error = Some("一次只能录制一个主键，请松开后重试。");
+            self.error = Some(tr(
+                "一次只能录制一个主键，请松开后重试。",
+                "Record one main key at a time. Release the keys and try again.",
+            ));
         } else if self.error.is_none() {
             self.candidate = chord(key, modifiers);
             if self.candidate.is_none() {
-                self.error = Some("暂不支持这个键，请重新录制或手动输入。");
+                self.error = Some(tr(
+                    "暂不支持这个键，请重新录制或手动输入。",
+                    "Unsupported key. Try again or type the shortcut manually.",
+                ));
             }
         }
     }
@@ -80,9 +86,23 @@ impl Capture {
         if let Some(error) = self.error {
             (error.to_owned(), true)
         } else if let Some(keys) = self.candidate.as_deref().or(self.single) {
-            (format!("已识别 {}，请松开按键。", display(keys)), true)
+            (
+                tr_format!(
+                    "已识别 {}，请松开按键。",
+                    "Detected {}. Release the keys.",
+                    display(keys)
+                ),
+                true,
+            )
         } else {
-            ("请按下并松开快捷键，离开窗口将取消录制。".into(), false)
+            (
+                tr(
+                    "请按下并松开快捷键，离开窗口将取消录制。",
+                    "Press and release the shortcut. Leaving this window cancels recording.",
+                )
+                .into(),
+                false,
+            )
         }
     }
 }
@@ -118,7 +138,7 @@ impl Dashboard {
                     r.child(
                         Button::new("retry-recording")
                             .small()
-                            .sized_label("重新录制", CAPTION_SIZE)
+                            .sized_label(tr("重新录制", "Try again"), CAPTION_SIZE)
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.tools.capture = Capture::default();
                                 this.focus.focus(w, cx);

@@ -423,7 +423,7 @@ final class XiaomiRemoteHIDManager {
                 if let device = siriButtons[id]?.device { removeDevice(device) }
             }
             if !release.isEmpty {
-                onSuppressionFailure?("部分同代遥控器无法打开，共享按键已恢复原生模式。请重新连接。")
+                onSuppressionFailure?(tr("部分同代遥控器无法打开，共享按键已恢复原生模式。请重新连接。", "Some remotes of this generation are unavailable. Shared buttons reverted to native mode. Reconnect the remotes."))
             }
         }
         // Adding or removing another remote of the same generation does not

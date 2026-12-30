@@ -10,6 +10,17 @@ enum StandardShortcutKeyboard {
         let width: CGFloat
         let name: String
 
+        var localizedName: String {
+            guard AppLanguage.isEnglish else { return name }
+            switch Int(id) {
+            case kVK_LeftArrow: return "Left Arrow"
+            case kVK_UpArrow: return "Up Arrow"
+            case kVK_DownArrow: return "Down Arrow"
+            case kVK_RightArrow: return "Right Arrow"
+            default: return name
+            }
+        }
+
         init(_ code: Int, _ title: String, width: CGFloat = 30, name: String? = nil) {
             id = UInt16(code)
             self.title = title
@@ -226,8 +237,9 @@ struct ShortcutKeyboardPicker: View {
     var body: some View {
         VStack(spacing: 0) {
             VStack(alignment: .leading, spacing: 3) {
-                Text("键盘选键").font(SettingsStyle.Typography.dialogTitle)
-                Text("选择一个主键，可搭配修饰键。也可单独使用一个修饰键。").foregroundStyle(.secondary)
+                Text(tr("键盘选键", "Choose a shortcut")).font(SettingsStyle.Typography.dialogTitle)
+                Text(tr("选择一个主键，可搭配修饰键。也可单独使用一个修饰键。",
+                    "Choose a key with optional modifiers, or one modifier on its own.")).foregroundStyle(.secondary)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, panelInset)
@@ -256,37 +268,38 @@ struct ShortcutKeyboardPicker: View {
     private var keyboard: some View {
         VStack(alignment: .leading, spacing: sectionGap) {
             VStack(alignment: .leading, spacing: keyGap) {
-                sectionTitle("修饰键")
+                sectionTitle(tr("修饰键", "Modifiers"))
                 HStack(spacing: keyGap) {
                     ForEach(StandardShortcutKeyboard.modifiers, id: \.name) { modifier in
-                        keyButton(modifier.title, name: modifier.name, width: 88,
+                        keyButton(modifier.title, name: RecordedShortcut.localizedLabel(modifier.name), width: 88,
                                   selected: selection.singleModifier == nil && selection.flags.contains(modifier.flags)) {
                             selection.toggle(modifier.flags)
                         }
                     }
                 }
             }
-            keyboardSection("主键区", StandardShortcutKeyboard.main)
+            keyboardSection(tr("主键区", "Main keyboard"), StandardShortcutKeyboard.main)
             HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
                 VStack(alignment: .leading, spacing: sectionGap) {
-                    keyboardSection("方向与导航键", StandardShortcutKeyboard.navigation)
-                    keyboardSection("扩展功能键", StandardShortcutKeyboard.extended)
+                    keyboardSection(tr("方向与导航键", "Navigation"), StandardShortcutKeyboard.navigation)
+                    keyboardSection(tr("扩展功能键", "Function keys"), StandardShortcutKeyboard.extended)
                 }
                 Spacer(minLength: 0)
-                keyboardSection("数字键盘", StandardShortcutKeyboard.keypad, numberPad: true)
+                keyboardSection(tr("数字键盘", "Keypad"), StandardShortcutKeyboard.keypad, numberPad: true)
             }
 
             VStack(alignment: .leading, spacing: keyGap) {
-                sectionTitle("单独修饰键")
+                sectionTitle(tr("单独修饰键", "Single modifier"))
                 HStack(spacing: keyGap) {
                     ForEach(ShortcutRecordingSession.modifierKeys, id: \.code) { key in
-                        let title = key.label.replacingOccurrences(of: "侧 ", with: " ")
+                        let name = RecordedShortcut.localizedLabel(key.label)
+                        let title = name.replacingOccurrences(of: "侧 ", with: " ")
                             .replacingOccurrences(of: "Command", with: "⌘")
                             .replacingOccurrences(of: "Option", with: "⌥")
                             .replacingOccurrences(of: "Shift", with: "⇧")
                             .replacingOccurrences(of: "Control", with: "⌃")
                         keyButton(key.code == VirtualKey.function ? "Fn" : title,
-                                  name: key.label, width: 52, selected: selection.keyCode == key.code) {
+                                  name: name, width: 52, selected: selection.keyCode == key.code) {
                             selection.select(key.code)
                         }
                     }
@@ -301,21 +314,21 @@ struct ShortcutKeyboardPicker: View {
     private var footer: some View {
         HStack(spacing: SettingsStyle.Spacing.inline) {
             if let shortcut = selection.shortcut {
-                Text(shortcut.label)
+                Text(shortcut.localizedLabel)
                     .font(.system(size: 13, weight: .semibold, design: .monospaced))
                     .lineLimit(1)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 4)
                     .background(colorMode.tint.opacity(0.12), in: RoundedRectangle(cornerRadius: 5))
-                    .accessibilityLabel("当前选择")
-                    .accessibilityValue(shortcut.label)
-                    .help(shortcut.label)
+                    .accessibilityLabel(tr("当前选择", "Current selection"))
+                    .accessibilityValue(shortcut.localizedLabel)
+                    .help(shortcut.localizedLabel)
             } else {
-                Text("尚未选择快捷键").foregroundStyle(.secondary)
+                Text(tr("尚未选择快捷键", "No shortcut selected")).foregroundStyle(.secondary)
             }
             Spacer()
-            Button("取消", action: onCancel).keyboardShortcut(.cancelAction)
-            Button("使用快捷键") { if let shortcut = selection.shortcut { onConfirm(shortcut) } }
+            Button(tr("取消", "Cancel"), action: onCancel).keyboardShortcut(.cancelAction)
+            Button(tr("使用快捷键", "Use shortcut")) { if let shortcut = selection.shortcut { onConfirm(shortcut) } }
                 .buttonStyle(SettingsActionButtonStyle(tint: colorMode.actionTint))
                 .keyboardShortcut(.defaultAction)
                 .disabled(selection.shortcut == nil)
@@ -332,8 +345,8 @@ struct ShortcutKeyboardPicker: View {
                 HStack(spacing: keyGap) {
                     ForEach(rows[index]) { key in
                         let title = selection.keyLabels[key.id] ?? key.title
-                        let name = selection.keyLabels[key.id] ?? key.name
-                        keyButton(title, name: numberPad ? "数字键盘 " + name : name,
+                        let name = selection.keyLabels[key.id] ?? key.localizedName
+                        keyButton(title, name: numberPad ? tr("数字键盘 ", "Keypad ") + name : name,
                                   width: key.width, selected: selection.keyCode == key.id) {
                             selection.select(key.id)
                         }

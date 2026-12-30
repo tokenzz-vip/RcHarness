@@ -55,23 +55,23 @@ struct ConnectionPage: View {
     private var siriKeyPanel: some View {
         SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.inline) {
-                Label("Siri 键", systemImage: "mic")
+                Label(tr("Siri 键", "Siri button"), systemImage: "mic")
                     .font(SettingsStyle.Typography.panelTitle)
                     .labelStyle(ConnectionPanelLabelStyle())
                     .accessibilityAddTraits(.isHeader)
                 SettingsStatus(title: model.voiceTarget.title)
                 if model.voiceTarget == .dictation {
-                    Text(model.voiceHoldShortcut.label)
+                    Text(model.voiceHoldShortcut.localizedLabel)
                         .font(SettingsStyle.Typography.caption)
                         .foregroundStyle(SettingsStyle.secondaryText)
                         .lineLimit(1)
-                        .help(model.voiceHoldShortcut.label)
+                        .help(model.voiceHoldShortcut.localizedLabel)
                 }
                 Spacer(minLength: SettingsStyle.Spacing.inline)
-                Button("按键设置") { model.openButtonEditor(.options) }
+                Button(tr("按键设置", "Edit button")) { model.openButtonEditor(.options) }
                     .controlSize(.small)
                     .fixedSize()
-                    .help("更改 Siri 键用途和听写快捷键")
+                    .help(tr("更改 Siri 键用途和听写快捷键", "Change the Siri button action and dictation shortcut"))
                     .accessibilityIdentifier("siri-key-settings")
             }
             SiriMicrophoneControls(model: model)
@@ -82,7 +82,7 @@ struct ConnectionPage: View {
         SettingsPanel {
             VStack(spacing: SettingsStyle.Spacing.groups) {
                 VStack(spacing: 6) {
-                    Text(model.remoteProfile.shortName)
+                    Text(model.remoteProfile.localizedShortName)
                         .font(.system(size: 14, weight: .semibold))
                         .multilineTextAlignment(.center)
                     if let subtitle = model.remoteProfile.modelSubtitle {
@@ -95,9 +95,10 @@ struct ConnectionPage: View {
                     .frame(height: 400)
                 RemoteProfileMenu(model: model) {
                     HStack(spacing: SettingsStyle.Spacing.inline) {
-                        Text(model.remoteProfile.shortName)
+                        Text(model.remoteProfile.localizedShortName)
                             .font(SettingsStyle.Typography.body.weight(.medium))
                             .lineLimit(1)
+                            .minimumScaleFactor(0.88)
                         Spacer(minLength: 0)
                         Circle().fill(model.isConnected ? successColor : .secondary)
                             .frame(width: 6, height: 6)
@@ -120,9 +121,9 @@ struct ConnectionPage: View {
                     .contentShape(RoundedRectangle(cornerRadius: SettingsStyle.controlRadius))
                 }
                 .onHover { remoteMenuHovered = $0 }
-                .help("更换遥控器")
-                .accessibilityLabel("更换遥控器，当前：\(model.remoteProfile.shortName)")
-                .accessibilityHint("选择要使用的遥控器型号")
+                .help(tr("更换遥控器", "Change remote"))
+                .accessibilityLabel(tr("更换遥控器，当前：\(model.remoteProfile.localizedShortName)", "Change remote, currently \(model.remoteProfile.localizedShortName)"))
+                .accessibilityHint(tr("选择要使用的遥控器型号", "Choose a remote model"))
             }
             .frame(maxWidth: .infinity)
         }
@@ -130,11 +131,11 @@ struct ConnectionPage: View {
 
     private var missingPermissionHint: String? {
         if !model.inputGranted || !model.accessibilityGranted {
-            return "按键映射需要输入监控和辅助功能权限。"
+            return tr("按键映射需要输入监控和辅助功能权限。", "Button mapping requires Input Monitoring and Accessibility.")
         }
         if model.remoteProfile.adapter == .g10sProBT, model.useRemoteMicrophone,
            !model.bluetoothGranted || !model.microphoneGranted {
-            return "使用 G10 麦克风需要蓝牙和麦克风权限。"
+            return tr("使用 G10 麦克风需要蓝牙和麦克风权限。", "The G10 microphone requires Bluetooth and Microphone access.")
         }
         return nil
     }
@@ -142,13 +143,13 @@ struct ConnectionPage: View {
     private var connectionInfoPanel: some View {
         SettingsPanel {
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Label("连接信息", systemImage: "antenna.radiowaves.left.and.right")
+                Label(tr("连接信息", "Connection status"), systemImage: "antenna.radiowaves.left.and.right")
                     .font(SettingsStyle.Typography.panelTitle)
                     .labelStyle(ConnectionPanelLabelStyle())
                 Spacer(minLength: 8)
-                Button("立即重新连接") { model.rescan() }
+                Button(tr("立即重新连接", "Reconnect")) { model.rescan() }
                     .buttonStyle(.bordered)
-                Button("打开蓝牙设置") {
+                Button(tr("打开蓝牙设置", "Bluetooth Settings")) {
                     openSystemSettings("x-apple.systempreferences:com.apple.BluetoothSettings")
                 }
                 .buttonStyle(.bordered)
@@ -159,36 +160,37 @@ struct ConnectionPage: View {
                     Text(missingPermissionHint)
                         .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                     Spacer(minLength: 8)
-                    Button("打开设置 → 权限") { model.openPermissions() }
+                    Button(tr("打开设置 → 权限", "Open Permissions")) { model.openPermissions() }
                         .controlSize(.small)
                 }
             }
             HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
                 ConnectionInfoItem(
-                    title: "按键连接",
-                    value: model.isConnected ? "已连接" : "等待连接",
+                    title: tr("按键连接", "Buttons"),
+                    value: model.isConnected ? tr("已连接", "Connected") : tr("等待连接", "Waiting"),
                     color: model.isConnected ? successColor : .secondary
                 )
                 if model.remoteProfile.adapter == .g10sProBT, !model.useRemoteMicrophone {
-                    ConnectionInfoItem(title: "遥控器麦克风", value: "已关闭", color: .secondary)
+                    ConnectionInfoItem(title: tr("遥控器麦克风", "Remote microphone"), value: tr("已关闭", "Off"), color: .secondary)
                 } else if model.remoteProfile.supportsBLEVoice {
                     ConnectionInfoItem(
-                        title: "语音连接",
-                        value: model.voiceReady ? "已连接" : "等待连接",
+                        title: tr("语音连接", "Voice"),
+                        value: model.voiceReady ? tr("已连接", "Connected") : tr("等待连接", "Waiting"),
                         color: model.voiceReady ? successColor : .secondary
                     )
                     .help(model.voiceStatus)
                 } else if model.remoteProfile.adapter == .siriRemote {
                     let status = model.pausedSiriProfile == nil ? model.siriMicrophoneStatus : .liveReady
                     let showStatus = model.isConnected || status == .liveReady
-                    ConnectionInfoItem(title: "遥控器麦克风",
-                                       value: showStatus ? status.title : "等待连接",
+                    ConnectionInfoItem(title: tr("遥控器麦克风", "Remote microphone"),
+                                       value: showStatus ? status.title : tr("等待连接", "Waiting"),
                                        color: siriMicrophoneColor(status))
-                        .help(status == .liveReady ? model.siriLiveHint : (model.isConnected ? status.detail : "请先连接遥控器"))
+                        .help(status == .liveReady ? model.siriLiveHint : (model.isConnected ? status.detail : tr("请先连接遥控器",
+                            "Connect the remote first")))
                 }
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("电量").font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
-                    Label(model.batteryLevel.map(batteryPercentageText(for:)) ?? "未知",
+                    Text(tr("电量", "Battery")).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
+                    Label(model.batteryLevel.map(batteryPercentageText(for:)) ?? tr("未知", "Unknown"),
                           systemImage: batterySymbol(for: model.batteryLevel ?? 0))
                         .font(SettingsStyle.Typography.body.weight(.medium))
                         .foregroundStyle(.secondary)
@@ -197,11 +199,12 @@ struct ConnectionPage: View {
                 .frame(minWidth: 62, alignment: .leading)
             }
             if model.remoteProfile.adapter == .g10sProBT, !model.isConnected {
-                Text(model.remoteProfile.pairingHint)
+                Text(model.remoteProfile.localizedPairingHint)
                     .font(SettingsStyle.Typography.body).fixedSize(horizontal: false, vertical: true)
             }
             if model.remoteProfile.adapter == .g10sProBT, !model.useRemoteMicrophone {
-                Text("当前使用听写工具选择的麦克风。可在「按键 → 语音键」中开启遥控器麦克风。")
+                Text(tr("当前使用听写工具选择的麦克风。可在「按键 → 语音键」中开启遥控器麦克风。",
+                    "Using the microphone selected in your dictation app. To use the remote microphone, go to Buttons → Voice."))
                     .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             }
         }
@@ -218,83 +221,83 @@ struct ConnectionPage: View {
     }
 
     private var microphonePanel: some View {
-        SettingsPanel("虚拟麦克风组件", symbol: "mic") {
+        SettingsPanel(tr("虚拟麦克风组件", "Virtual microphone"), symbol: "mic") {
             HStack {
-                Text("组件状态").font(SettingsStyle.Typography.body)
+                Text(tr("组件状态", "Status")).font(SettingsStyle.Typography.body)
                 Spacer()
                 SettingsStatus(title: microphoneStatusTitle, color: model.microphoneInstalled && !model.microphoneUpdateAvailable ? successColor : SettingsStyle.warningColor)
             }
             Text(model.remoteProfile.supportsRemoteMicrophone ? VoiceSetupGuidance.systemDefault
-                 : "此组件供其他支持语音输入的遥控器使用。卸载会影响这些遥控器。")
+                 : tr("此组件供其他支持语音输入的遥控器使用。卸载会影响这些遥控器。", "Other voice remotes use this microphone. Uninstalling it will affect them too."))
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             HStack {
-                Button(microphoneInstallTitle) { model.installMicrophone() }
+                Button(model.microphoneInstallTitle) { model.installMicrophone() }
                     .disabled(model.microphoneOperationInProgress)
                 if model.microphoneComponentPresent {
-                    Button("卸载") { uninstallMicrophoneVisible = true }
+                    Button(tr("卸载", "Uninstall")) { uninstallMicrophoneVisible = true }
                         .disabled(model.microphoneOperationInProgress)
                 }
-                Button("系统默认输入") { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
+                Button(tr("系统默认输入",
+                    "Sound Input Settings")) { openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input") }
             }.controlSize(.small)
-            .confirmationDialog("卸载虚拟麦克风组件？", isPresented: $uninstallMicrophoneVisible, titleVisibility: .visible) {
-                Button("卸载", role: .destructive) { model.uninstallMicrophone() }
-                Button("取消", role: .cancel) {}
+            .confirmationDialog(tr("卸载虚拟麦克风组件？",
+                "Uninstall the virtual microphone?"), isPresented: $uninstallMicrophoneVisible, titleVisibility: .visible) {
+                Button(tr("卸载", "Uninstall"), role: .destructive) { model.uninstallMicrophone() }
+                Button(tr("取消", "Cancel"), role: .cancel) {}
             } message: {
-                Text("需要管理员授权，并会短暂重启系统音频服务。")
+                Text(tr("需要管理员授权，并会短暂重启系统音频服务。", "This requires administrator approval and briefly restarts the macOS audio service."))
             }
         }
     }
 
     private var microphoneStatusTitle: String {
-        if model.microphoneOperationInProgress { return "正在处理" }
-        if model.microphoneUpdateAvailable { return "需要更新" }
-        return model.microphoneInstalled ? "已安装" : "未安装"
-    }
-
-    private var microphoneInstallTitle: String {
-        if model.microphoneUpdateAvailable { return "更新麦克风组件" }
-        return model.microphoneComponentPresent ? "重新安装麦克风组件" : "安装麦克风组件"
+        if model.microphoneOperationInProgress { return tr("正在处理", "Working…") }
+        if model.microphoneUpdateAvailable { return tr("需要更新", "Update required") }
+        return model.microphoneInstalled ? tr("已安装", "Installed") : tr("未安装", "Not installed")
     }
 
     private var audioPanel: some View {
-        SettingsPanel("遥控器语音", symbol: "waveform") {
-            Text("遥控器麦克风 → 接收设备 → 目标语音应用")
+        SettingsPanel(tr("遥控器语音", "Voice input"), symbol: "waveform") {
+            Text(tr("遥控器麦克风 → 接收设备 → 目标语音应用", "Remote microphone → Receiver → Voice app"))
                 .font(SettingsStyle.Typography.body).foregroundStyle(SettingsStyle.secondaryText)
-            Picker("接收设备", selection: $model.outputUID) {
+            Picker(tr("接收设备", "Receiver"), selection: $model.outputUID) {
                 if !model.selectedOutputAvailable {
-                    Text("所选设备不可用").tag(model.outputUID)
+                    Text(tr("所选设备不可用", "Selected device unavailable")).tag(model.outputUID)
                 }
                 ForEach(model.outputDevices) { device in Text(device.name).tag(device.id) }
             }.font(SettingsStyle.Typography.body)
             if model.voiceTarget == .siri {
-                Button("打开系统声音输入设置") {
+                Button(tr("打开系统声音输入设置", "Open Sound Input Settings")) {
                     openSystemSettings("x-apple.systempreferences:com.apple.Sound-Settings.extension?input")
                 }.controlSize(.small)
             }
-            Text(model.voiceTarget == .siri ? "请在 Mac 上开启 Siri，并将系统声音输入设为上方接收设备。" : VoiceSetupGuidance.selectReceiver)
+            Text(model.voiceTarget == .siri ? tr("请在 Mac 上开启 Siri，并将系统声音输入设为上方接收设备。",
+                "Enable Siri on your Mac and set the system audio input to this receiver.") : VoiceSetupGuidance.selectReceiver)
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
                 .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Text("增益").font(SettingsStyle.Typography.body)
+                Text(tr("增益", "Gain")).font(SettingsStyle.Typography.body)
                 Slider(value: $model.gain, in: 0...24, step: 1)
                     .frame(maxWidth: 400)
-                    .accessibilityLabel("语音增益")
+                    .accessibilityLabel(tr("语音增益", "Microphone gain"))
                 Text("\(Int(model.gain)) dB").font(.system(size: 12, design: .monospaced)).frame(width: 48, alignment: .trailing)
             }
-            Text("0 dB 不额外放大；音频仍会轻度降噪与限幅。增益会放大环境噪声，可从 6–12 dB 开始。")
+            Text(tr("0 dB 不额外放大；音频仍会轻度降噪与限幅。增益会放大环境噪声，可从 6–12 dB 开始。",
+                "At 0 dB, only noise reduction and limiting apply. Gain also amplifies background noise. Try 6–12 dB to start."))
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)
             if case .failed(let message) = model.audioOutputState {
                 Text(message).font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.errorColor)
                     .fixedSize(horizontal: false, vertical: true)
             }
             HStack {
-                Button("刷新音频设备") { model.refreshDevices(forceReload: true) }
-                Button("发送 1 秒测试音") { model.playTestTone() }
+                Button(tr("刷新音频设备", "Refresh devices")) { model.refreshDevices(forceReload: true) }
+                Button(tr("发送 1 秒测试音", "Play 1s test tone")) { model.playTestTone() }
                     .disabled(model.audioBusy || !model.selectedOutputAvailable)
                 Spacer(minLength: 8)
                 SettingsStatus(title: model.audioOutputDescription, color: audioStatusColor)
-                    .accessibilityLabel("音频状态：" + model.audioOutputDescription)
-                    .help("收音：\(model.voiceStatus)\n输出：\(model.audioOutputDescription)")
+                    .accessibilityLabel(tr("音频状态：", "Audio status: ") + model.audioOutputDescription)
+                    .help(tr("收音：\(model.voiceStatus)\n输出：\(model.audioOutputDescription)",
+                        "Input: \(model.voiceStatus)\nOutput: \(model.audioOutputDescription)"))
             }.controlSize(.small)
             Text(VoiceSetupGuidance.checkInputLevel)
                 .font(SettingsStyle.Typography.caption).foregroundStyle(SettingsStyle.secondaryText)

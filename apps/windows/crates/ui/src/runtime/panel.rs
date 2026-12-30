@@ -25,7 +25,7 @@ pub(super) enum Panel {
     Phrases {
         items: Map<Phrase>,
         gestures: Map<GestureRecognizer>,
-        hint: String,
+        empty_field: Option<Gesture>,
         target: Option<FocusTarget>,
     },
 }
@@ -92,15 +92,10 @@ impl Panel {
                     .map(|p| (key.clone(), p.clone()))
             })
             .collect();
-        let hint = if items.is_empty() {
-            "先在常用语页分配常用语"
-        } else {
-            "单击输入内容1 · 双击输入内容2"
-        };
         Self::Phrases {
             items,
             gestures: Map::new(),
-            hint: hint.into(),
+            empty_field: None,
             target: target(),
         }
     }
@@ -193,9 +188,11 @@ impl Panel {
                             }
                             let button = mouse_binding(s, key, binding)?;
                             let action = match button {
-                                MouseBinding::Move => format!("向{}移动指针", key_name(key)),
-                                MouseBinding::Left => "鼠标左键".into(),
-                                MouseBinding::Right => "鼠标右键".into(),
+                                MouseBinding::Move => {
+                                    tr_format!("向{}移动指针", "Move pointer {}", key_name(key))
+                                }
+                                MouseBinding::Left => tr("鼠标左键", "Left click").into(),
+                                MouseBinding::Right => tr("鼠标右键", "Right click").into(),
                             };
                             Some(action)
                         };
@@ -209,7 +206,7 @@ impl Panel {
                             }
                         };
                         let hold = if crate::mapping::backlight(s.remote(), key, 2) {
-                            "切换背光".into()
+                            tr("切换背光", "Toggle backlight").into()
                         } else if s.remote().is_g10() && key == "buttonB" {
                             pointer("home", &s.effective_binding("home"))
                                 .unwrap_or_else(|| label(&b.long))
@@ -241,8 +238,12 @@ impl Panel {
                         .collect()
                 });
                 PopupContent {
-                    title: "查看快捷键".into(),
-                    subtitle: format!("{} · {}", s.profile_label(s.profile()), remote.short_name),
+                    title: tr("查看快捷键", "Shortcuts").into(),
+                    subtitle: format!(
+                        "{} · {}",
+                        s.profile_label(s.profile()),
+                        remote.display_name()
+                    ),
                     hint: String::new(),
                     accent: s.accent,
                     body: PopupBody::Shortcuts {
@@ -257,19 +258,25 @@ impl Panel {
                             .physical_inputs()
                             .map(|key| {
                                 if key == "options" || s.current().globals.contains_key(key) {
-                                    "全局"
+                                    tr("全局", "Global")
                                 } else if *mouse
                                     && !(remote.is_g10()
                                         && matches!(key.as_str(), "buttonB" | "menu"))
                                     && mouse_binding(s, key, &s.effective_binding(key)).is_some()
                                 {
-                                    "鼠标模式"
+                                    tr("鼠标模式", "Mouse")
                                 } else {
                                     ""
                                 }
                             })
                             .collect(),
-                        header: ["方向键", "单击", "双击", "长按"].map(str::to_owned),
+                        header: [
+                            tr("方向键", "D-pad"),
+                            tr("单击", "Tap"),
+                            tr("双击", "Double"),
+                            tr("长按", "Hold"),
+                        ]
+                        .map(str::to_owned),
                         rows,
                     },
                 }
@@ -280,18 +287,34 @@ impl Panel {
                 navigation,
                 ..
             } => PopupContent {
-                title: "运行中的应用".into(),
+                title: tr("运行中的应用", "Running apps").into(),
                 subtitle: apps.len().to_string(),
                 hint: match navigation.trigger() {
-                    _ if apps.is_empty() => "Esc 关闭",
-                    "buttonA" => "← → 选择     停留 2 秒切换     返回 / 主页 关闭",
-                    "buttonB" | "home" if s.remote().is_g10() => {
-                        "← → 选择     确认 OK 切换     菜单 关闭"
-                    }
-                    "buttonB" => "← → 选择     确认 OK 切换     主页 关闭",
-                    "home" => "← → 选择     确认 OK 切换     返回 关闭",
-                    "dpadLeft" | "dpadRight" => "↑ ↓ 选择     确认 OK 切换     返回 / 主页 关闭",
-                    _ => "← → 选择     确认 OK 切换     返回 / 主页 关闭",
+                    _ if apps.is_empty() => tr("Esc 关闭", "Esc to close"),
+                    "buttonA" => tr(
+                        "← → 选择     停留 2 秒切换     返回 / 主页 关闭",
+                        "← → Select     Wait 2s to switch     Back / Home to close",
+                    ),
+                    "buttonB" | "home" if s.remote().is_g10() => tr(
+                        "← → 选择     确认 OK 切换     菜单 关闭",
+                        "← → Select     OK to switch     Menu to close",
+                    ),
+                    "buttonB" => tr(
+                        "← → 选择     确认 OK 切换     主页 关闭",
+                        "← → Select     OK to switch     Home to close",
+                    ),
+                    "home" => tr(
+                        "← → 选择     确认 OK 切换     返回 关闭",
+                        "← → Select     OK to switch     Back to close",
+                    ),
+                    "dpadLeft" | "dpadRight" => tr(
+                        "↑ ↓ 选择     确认 OK 切换     返回 / 主页 关闭",
+                        "↑ ↓ Select     OK to switch     Back / Home to close",
+                    ),
+                    _ => tr(
+                        "← → 选择     确认 OK 切换     返回 / 主页 关闭",
+                        "← → Select     OK to switch     Back / Home to close",
+                    ),
                 }
                 .into(),
                 accent: s.accent,
@@ -300,10 +323,24 @@ impl Panel {
                     selected: *selected,
                 },
             },
-            Self::Phrases { items, hint, .. } => PopupContent {
-                title: "常用语".into(),
-                subtitle: "返回 / 主页 / Esc 关闭".into(),
-                hint: hint.clone(),
+            Self::Phrases {
+                items, empty_field, ..
+            } => PopupContent {
+                title: tr("常用语", "Phrases").into(),
+                subtitle: tr("返回 / 主页 / Esc 关闭", "Back / Home / Esc to close").into(),
+                hint: match empty_field {
+                    Some(Gesture::Double) => tr("这条常用语的内容2为空。", "Text 2 is empty."),
+                    Some(_) => tr("这条常用语的内容1为空。", "Text 1 is empty."),
+                    None if items.is_empty() => tr(
+                        "先在常用语页分配常用语",
+                        "Assign phrases on the Phrases page first.",
+                    ),
+                    None => tr(
+                        "单击输入内容1 · 双击输入内容2",
+                        "Tap for text 1 · Double-tap for text 2",
+                    ),
+                }
+                .to_owned(),
                 accent: s.accent,
                 body: PopupBody::Phrases(Box::new(std::array::from_fn(|i| {
                     let label = ["↑", "↓", "←", "→", "OK"][i].to_owned();
@@ -313,10 +350,12 @@ impl Panel {
                                 .into_iter()
                                 .find(|s| !s.trim().is_empty())
                                 .cloned()
-                                .unwrap_or_else(|| "未命名常用语".to_owned());
+                                .unwrap_or_else(|| {
+                                    tr("未命名常用语", "Untitled phrase").to_owned()
+                                });
                             [label, title, phrase.english_title.clone()]
                         }
-                        None => [label, "未分配".into(), String::new()],
+                        None => [label, String::new(), String::new()],
                     }
                 }))),
             },
@@ -337,7 +376,7 @@ impl Panel {
     fn select(&mut self, key: &str, outputs: Vec<Output>) -> Response {
         let Self::Phrases {
             items,
-            hint,
+            empty_field,
             gestures,
             ..
         } = self
@@ -357,12 +396,7 @@ impl Panel {
         };
         if value.is_empty() {
             gestures.clear();
-            *hint = if event.gesture == Gesture::Double {
-                "这条常用语的内容2为空。"
-            } else {
-                "这条常用语的内容1为空。"
-            }
-            .into();
+            *empty_field = Some(event.gesture);
             return Response::Redraw;
         }
         Response::Execute(Action::Text(value.clone()))

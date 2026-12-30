@@ -70,7 +70,9 @@ pub(super) fn segment(
         .aria_selected(selected)
         .text_size(px(BODY_SIZE))
         .rounded(px(5.))
-        .hover(|d| d.bg(cx.theme().foreground.opacity(0.05)))
+        .when(!selected, |d| {
+            d.hover(|d| d.bg(cx.theme().foreground.opacity(0.05)))
+        })
         .when(selected, |d| {
             d.bg(if cx.theme().is_dark() {
                 rgb(0x585858)
@@ -89,6 +91,7 @@ pub(super) fn segments(cx: &App) -> Div {
         .gap(px(1.))
         .rounded(px(7.))
         .w(px(240.))
+        .flex_shrink_0()
         .bg(cx.theme().muted)
 }
 
@@ -116,51 +119,134 @@ pub(super) struct ImportPreview {
 
 fn import_counts(s: &Settings) -> [(&'static str, u64); 9] {
     [
-        ("遥控器配置（含全局按键）", s.remotes.len() as u64),
         (
-            "全局按键",
+            tr("遥控器配置（含全局按键）", "Remote settings"),
+            s.remotes.len() as u64,
+        ),
+        (
+            tr("全局按键", "Global buttons"),
             s.remotes.values().map(|r| r.globals.len() as u64).sum(),
         ),
         (
-            "按键方案",
+            tr("按键方案", "Profiles"),
             s.remotes.values().map(|r| r.profiles.len() as u64).sum(),
         ),
-        ("应用", s.apps.len() as u64),
+        (tr("应用", "Apps"), s.apps.len() as u64),
         (
-            "应用绑定",
+            tr("应用绑定", "App bindings"),
             s.apps.iter().map(|a| a.profiles.len() as u64).sum(),
         ),
-        ("组合动作", s.macros.len() as u64),
-        ("常用语", s.phrases.len() as u64),
-        ("五向分配", s.phrase_pad.len() as u64),
-        ("按键总次数", s.stats.presses),
+        (tr("组合动作", "Macros"), s.macros.len() as u64),
+        (tr("常用语", "Phrases"), s.phrases.len() as u64),
+        (tr("五向分配", "Phrase pad"), s.phrase_pad.len() as u64),
+        (tr("按键总次数", "Button presses"), s.stats.presses),
     ]
 }
 
-// Both fields can also contain driver or OS errors with machine-specific data.
-// Only known, static messages can be copied verbatim.
+// Runtime status can outlive a language change. Translate only recognized
+// static messages, keeping driver errors and paths out of diagnostic reports.
+fn known_status(status: &str) -> Option<&'static str> {
+    let translated = match status {
+        "未启用" => "Disabled",
+        "映射已关闭" => "Mapping off",
+        "等待设置" => "Waiting for setup",
+        "等待按键连接" => "Waiting for button input",
+        "按键已连接" => "Buttons connected",
+        "等待按键重连" => "Waiting for buttons to reconnect",
+        "无法枚举遥控器输入设备" => "Could not list remote input devices",
+        "未确认所选遥控器的蓝牙型号，请检查选项并重新连接" => {
+            "Bluetooth model unverified. Check the selected remote and reconnect."
+        }
+        "正在连接蓝牙语音…" => "Connecting Bluetooth voice…",
+        "语音连接不可用" => "Voice unavailable",
+        "蓝牙语音已连接" => "Bluetooth voice connected",
+        "蓝牙语音已断开" => "Bluetooth voice disconnected",
+        "未找到已配对且型号匹配的语音设备" => {
+            "No paired voice device matches this model."
+        }
+        "语音协议协商超时" => "Voice negotiation timed out",
+        "语音超时，已停止收音" => "Voice timed out. Capture stopped.",
+        "此遥控器的语音格式不受支持" => "Unsupported remote audio format",
+        "无效的语音同步帧" => "Invalid voice sync frame",
+        "设备重连中" => "Reconnecting",
+        "遥控器麦克风已关闭" => "Remote mic off",
+        "未知遥控器型号" => "Unknown remote model",
+        "此型号尚未适配 Windows 输入" => "Windows input is unavailable for this model.",
+        "遥控器输入仅在 Windows 上可用" => "Remote input requires Windows.",
+        "此遥控器固件未接受点按收音，请重新连接遥控器后重试" => {
+            "Tap recording was rejected. Reconnect the remote and try again."
+        }
+        "此遥控器未接受点按收音，请改用长按模式" => {
+            "Tap recording was rejected. Try hold mode."
+        }
+        "语音设备尚未完成协商" => "Voice negotiation in progress",
+        "语音按键响应超时" => "Voice button timed out",
+        "遥控器未进入点按收音，请改用长按模式" => {
+            "Tap recording did not start. Try hold mode."
+        }
+        "遥控器返回了不支持的音频格式" => "Unsupported audio format from the remote",
+        "遥控器无法开始点按收音，请改用长按模式" => {
+            "Tap recording is unavailable. Try hold mode."
+        }
+        "点按开麦后未收到完整音频，请改用长按模式" => {
+            "Incomplete audio in tap mode. Try hold mode."
+        }
+        "遥控器无法开启点按收音，请重新连接遥控器后重试" => {
+            "Could not start tap recording. Reconnect the remote and try again."
+        }
+        "点按开麦后未收到音频，请重新连接遥控器后重试" => {
+            "No audio after tap. Reconnect the remote and try again."
+        }
+        "遥控器语音数据超时，已结束收音，请重新点按语音键" => {
+            "Remote audio timed out. Tap the voice button again."
+        }
+        "单次语音已达 120 秒，已结束收音，请重新点按语音键" => {
+            "120-second limit reached. Tap the voice button again."
+        }
+        "已有遥控器输入监听器" => "Remote input is already being monitored.",
+        "当前进程已有窗口注册了相同的 Raw Input 设备类型" => {
+            "Another window has already registered this Raw Input device type."
+        }
+        "无法确定唯一的遥控器语音来源，请只连接一只 G10S PRO BT" => {
+            "Voice source unclear. Connect only one G10S PRO BT."
+        }
+        "等待已配对的遥控器连接" => "Waiting for the paired remote",
+        "正在等待遥控器按键连接" => "Waiting for button input",
+        "遥控器型号与当前选择不符" => {
+            "Connected remote differs from the selected model."
+        }
+        "检测到多只同型号遥控器，请断开其余设备" => {
+            "Several remotes match. Disconnect all but one."
+        }
+        "蓝牙设备拒绝通知订阅" => "Bluetooth notification subscription rejected",
+        "遥控器拒绝语音命令" => "Voice command rejected",
+        "语音控制已退出" => "Voice control stopped",
+        "蓝牙语音数据积压，已停止收音" => "Bluetooth audio backlog. Capture stopped.",
+        "遥控器按键来源已改变" => "Button input source changed",
+        "请只连接一只遥控器，等待按键连接" => {
+            "Connect only one remote and wait for button input."
+        }
+        "无法初始化 Windows 蓝牙服务" => "Could not start Windows Bluetooth services",
+        _ => return None,
+    };
+    Some(translated)
+}
+
 fn diagnostic_status(status: &str) -> &str {
-    match status {
-        "" => "未知",
-        "未启用"
-        | "映射已关闭"
-        | "等待设置"
-        | "等待按键连接"
-        | "按键已连接"
-        | "等待按键重连"
-        | "无法枚举遥控器输入设备"
-        | "未确认所选遥控器的蓝牙型号，请检查选项并重新连接"
-        | "正在连接蓝牙语音…"
-        | "语音连接不可用"
-        | "蓝牙语音已连接"
-        | "蓝牙语音已断开"
-        | "未找到已配对且型号匹配的语音设备"
-        | "语音协议协商超时"
-        | "语音超时，已停止收音"
-        | "此遥控器的语音格式不受支持"
-        | "无效的语音同步帧"
-        | "设备重连中" => status,
-        _ => "其他状态（已省略详情）",
+    if status.is_empty() {
+        tr("未知", "Unknown")
+    } else if let Some(label) = known_status(status) {
+        tr(status, label)
+    } else {
+        tr("其他状态（已省略详情）", "Other status (details omitted)")
+    }
+}
+
+pub(super) fn localize_status(status: &str) -> &str {
+    if english() {
+        known_status(status).unwrap_or(status)
+    } else {
+        status
     }
 }
 
@@ -173,10 +259,11 @@ pub(super) fn diagnostic(
     let remote = settings.current();
     let battery = battery
         .filter(|level| *level <= 100)
-        .map_or_else(|| "未知".into(), |level| format!("{level}%"));
+        .map_or_else(|| tr("未知", "Unknown").into(), |level| format!("{level}%"));
     // Never include free-form settings, application paths, or recorded content.
-    format!(
+    tr_format!(
         "{} {} · {} {}\n配置版本 {}\n遥控器 {} · 电量 {battery}\n按键输入 {}\n蓝牙语音 {}\n映射 {} · 遥控器麦克风 {} · 已选择接收设备 {}",
+        "{} {} · {} {}\nConfig version {}\nRemote {} · Battery {battery}\nButton input {}\nBluetooth voice {}\nMapping {} · Remote mic {} · Receiver selected {}",
         product_name(),
         version(),
         std::env::consts::OS,
@@ -211,7 +298,13 @@ impl Dashboard {
                 files: true,
                 directories: false,
                 multiple: false,
-                prompt: Some("选择 Windows 配置文件".into()),
+                prompt: Some(
+                    tr(
+                        "选择 Windows 配置文件",
+                        "Choose a Windows configuration file",
+                    )
+                    .into(),
+                ),
             })
         });
         let backup = self.path.with_extension("before-import.json");
@@ -227,7 +320,10 @@ impl Dashboard {
                     Ok(Ok(None)) => return,
                     _ => {
                         let _ = view.update(cx, |this, cx| {
-                            this.notices.fault(operation, "无法打开配置文件选择窗口");
+                            this.notices.fault(
+                                operation,
+                                tr("无法打开配置文件选择窗口", "Could not open the file picker"),
+                            );
                             cx.notify();
                         });
                         return;
@@ -251,9 +347,13 @@ impl Dashboard {
                             error: None,
                         });
                     }
-                    Err(message) => this
-                        .notices
-                        .fault(operation, format!("无法读取配置 · {message}")),
+                    Err(message) => this.notices.fault(
+                        operation,
+                        tr_format!(
+                            "无法读取配置 · {message}",
+                            "Could not read settings · {message}"
+                        ),
+                    ),
                 }
                 cx.notify();
             });
@@ -276,27 +376,34 @@ impl Dashboard {
                         let guide = current.with_extension("setup");
                         let archive = current.with_extension("before-g10s.json");
                         let voice = current.with_extension("before-voice.json");
-                        if [current, backup, recovery, updates, guide, archive, voice]
-                            .iter()
-                            .any(|protected| {
-                                path.as_os_str().eq_ignore_ascii_case(protected.as_os_str())
-                            })
-                        {
-                            return Err("请选择其他位置，避免覆盖当前配置或恢复副本".to_owned());
+                        let language = AppLanguage::path(&current);
+                        if [
+                            current, backup, recovery, updates, guide, archive, voice, language,
+                        ]
+                        .iter()
+                        .any(|protected| {
+                            path.as_os_str().eq_ignore_ascii_case(protected.as_os_str())
+                        }) {
+                            return Err(tr(
+                                "请选择其他位置，避免覆盖当前配置或恢复副本",
+                                "Choose a different location to protect your settings and backups.",
+                            )
+                            .to_owned());
                         }
-                        settings
-                            .save_export(&path)
-                            .map_err(|error| format!("导出失败 · {error}"))
+                        settings.save_export(&path).map_err(|error| {
+                            tr_format!("导出失败 · {error}", "Export failed · {error}")
+                        })
                     })
                     .await
                 }
-                _ => Err("无法打开保存窗口".to_owned()),
+                _ => Err(tr("无法打开保存窗口", "Could not open the save dialog").to_owned()),
             };
             let _ = view.update(cx, |this, cx| {
                 match status {
                     Ok(()) => {
                         this.notices.resolve(NoticeSource::Export);
-                        this.notices.success("已导出 Windows 配置");
+                        this.notices
+                            .success(tr("已导出 Windows 配置", "Windows settings exported"));
                     }
                     Err(error) => this.notices.fault(NoticeSource::Export, error),
                 }
@@ -309,9 +416,9 @@ impl Dashboard {
     pub(super) fn import_sheet(&self, cx: &Context<Self>) -> Option<Div> {
         let preview = self.pending.as_ref()?;
         let title = if preview.restore {
-            "恢复替换前配置"
+            tr("恢复替换前配置", "Restore backup")
         } else {
-            "导入配置"
+            tr("导入配置", "Import")
         };
         let source = preview.source.clone();
         let heading = column().gap(px(8.))
@@ -319,29 +426,29 @@ impl Dashboard {
             .child(caption(source.clone(), cx).id("import-source")
                 .text_size(px(BODY_SIZE)).truncate()
                 .tooltip(move |w, cx| Tooltip::new(source.clone()).build(w, cx)))
-            .child(caption("将替换各遥控器的全局按键、鼠标设置、键位方案及应用绑定，以及共用的组合动作、常用语和五向分配。", cx).text_size(px(BODY_SIZE)));
-        let comparison = |name: &'static str, before: String, after: String| {
+            .child(caption(tr("将替换各遥控器的全局按键、鼠标设置、键位方案及应用绑定，以及共用的组合动作、常用语和五向分配。", "This replaces global buttons, mouse settings, profiles and app bindings for every remote, plus all macros, phrases and phrase pad assignments."), cx).text_size(px(BODY_SIZE)));
+        let comparison = |id: usize, name: &'static str, before: String, after: String| {
             row()
                 .gap(px(24.))
                 .child(div().flex_1().child(name))
                 .child(
                     div()
-                        .w(px(126.))
+                        .w(px(if english() { 150. } else { 126. }))
                         .text_right()
                         .truncate()
                         .text_color(cx.theme().muted_foreground)
                         .child(before.clone())
-                        .id((ElementId::from("before"), name))
+                        .id(("before", id))
                         .tooltip(move |w, cx| Tooltip::new(before.clone()).build(w, cx)),
                 )
                 .child(
                     div()
-                        .w(px(126.))
+                        .w(px(if english() { 150. } else { 126. }))
                         .text_right()
                         .truncate()
                         .font_weight(FontWeight::MEDIUM)
                         .child(after.clone())
-                        .id((ElementId::from("after"), name))
+                        .id(("after", id))
                         .tooltip(move |w, cx| Tooltip::new(after.clone()).build(w, cx)),
                 )
         };
@@ -355,12 +462,13 @@ impl Dashboard {
             .rounded(px(10.))
             .child(
                 comparison(
-                    "替换范围",
-                    "当前".into(),
+                    0,
+                    tr("替换范围", "Settings"),
+                    tr("当前", "Current").into(),
                     if preview.restore {
-                        "恢复后"
+                        tr("恢复后", "Restored")
                     } else {
-                        "导入后"
+                        tr("导入后", "Imported")
                     }
                     .into(),
                 )
@@ -370,29 +478,35 @@ impl Dashboard {
             )
             .child(separator(cx))
             .child(comparison(
-                "当前型号",
-                self.settings.remote().short_name.clone(),
-                preview.settings.remote().short_name.clone(),
+                1,
+                tr("当前型号", "Remote"),
+                self.settings.remote().display_name().to_owned(),
+                preview.settings.remote().display_name().to_owned(),
             ))
-            .children(counts.map(|((name, before), (_, after))| {
-                comparison(name, before.to_string(), after.to_string())
+            .children(counts.enumerate().map(|(i, ((name, before), (_, after)))| {
+                comparison(i + 2, name, before.to_string(), after.to_string())
             }));
         let form = column().gap(px(24.)).line_height(px(17.))
             .child(heading)
             .child(table)
             .child(column().gap(px(6.))
-                .child(caption("仅导入你信任的配置。本机设置与统计也会被替换。映射和遥控器麦克风将关闭，请核对按键和音频设备后再开启。", cx)
+                .child(caption(tr("仅导入你信任的配置。本机设置与统计也会被替换。映射和遥控器麦克风将关闭，请核对按键和音频设备后再开启。", "Only import trusted files. Local settings and statistics will also be replaced. Mapping and the remote mic will turn off. Check buttons and audio before turning them back on."), cx)
                     .text_color(dashboard::warning(cx)))
-                .child(caption("替换前会自动保存当前配置，可从设置中的“恢复替换前配置”找回，重启后仍可恢复。每次替换保留最近一份备份。", cx)))
+                .child(caption(tr("替换前会自动保存当前配置，可从设置中的“恢复替换前配置”找回，重启后仍可恢复。每次替换保留最近一份备份。", "Your current settings will be backed up automatically. Use Restore backup in Settings, even after restarting. Only the latest backup is kept."), cx)))
             .when_some(preview.error.clone(), |d, e| d.child(div().text_color(cx.theme().danger).child(e)))
             .child(row().justify_end()
-                .child(Button::new("cancel-import").body_label("取消").on_click(cx.listener(|this, _, w, cx| {
+                .child(Button::new("cancel-import").body_label(tr("取消", "Cancel")).on_click(cx.listener(|this, _, w, cx| {
                     this.cancel_confirmation(w, cx);
                 })))
                 .child(Button::new("apply-import").primary()
-                    .body_label(if preview.restore { "恢复配置" } else { "替换配置" })
+                    .body_label(if preview.restore { tr("恢复配置", "Restore") } else { tr("替换配置", "Replace settings") })
                     .on_click(cx.listener(|this, _, w, cx| this.replace_settings(w, cx)))));
-        Some(sheet("import-preview", 528., form, cx))
+        Some(sheet(
+            "import-preview",
+            if english() { 580. } else { 528. },
+            form,
+            cx,
+        ))
     }
 
     pub(super) fn cancel_confirmation(&mut self, w: &mut Window, cx: &mut Context<Self>) {
@@ -406,29 +520,29 @@ impl Dashboard {
         let backup = self.path.with_extension("before-import.json");
         pref(
             Symbol::ArrowUpDown,
-            "配置导入与导出",
-            "备份全局按键、鼠标设置、键位方案、应用绑定、组合动作和常用语。",
+            tr("配置导入与导出", "Import & export"),
+            tr("备份全局按键、鼠标设置、键位方案、应用绑定、组合动作和常用语。", "Back up global buttons, mouse settings, profiles, app bindings, macros and phrases."),
             row()
                 .child(
                     Button::new("export")
                         .small()
-                        .body_label("导出配置")
+                        .body_label(tr("导出配置", "Export"))
                         .on_click(cx.listener(|this, _, _, cx| this.export_backup(cx))),
                 )
                 .child(
                     Button::new("import")
                         .small()
-                        .body_label("导入配置")
+                        .body_label(tr("导入配置", "Import"))
                         .on_click(cx.listener(|this, _, _, cx| this.preview_backup(false, cx))),
                 )
                 .child(
                     Button::new("restore")
                         .small()
-                        .body_label("恢复替换前配置")
+                        .body_label(tr("恢复替换前配置", "Restore backup"))
                         .tooltip(if backup.is_file() {
-                            "恢复最近一次替换前保存的配置"
+                            tr("恢复最近一次替换前保存的配置", "Restore the settings saved before the last replacement")
                         } else {
-                            "首次替换配置后可恢复，重启应用后仍保留"
+                            tr("首次替换配置后可恢复，重启应用后仍保留", "Available after replacing settings for the first time, even after restarting")
                         })
                         .disabled(!backup.is_file())
                         .on_click(cx.listener(|this, _, _, cx| this.preview_backup(true, cx))),
@@ -446,15 +560,17 @@ impl Dashboard {
                     .id("startup")
                     .tab_index(0)
                     .role(gpui_kit::Role::Switch)
-                    .aria_label("登录时启动")
+                    .aria_label(tr("登录时启动", "Launch at sign-in"))
                     .aria_toggled((startup).into())
                     .cursor_pointer()
-                    .child("登录时启动")
+                    .child(tr("登录时启动", "Launch at sign-in"))
                     .child(toggle(startup, cx))
                     .on_click(cx.listener(move |this, _, _, cx| {
                         if let Err(error) = platform::set_startup(!startup) {
-                            this.notices
-                                .error(format!("无法更改登录启动设置 · {error}"));
+                            this.notices.error(tr_format!(
+                                "无法更改登录启动设置 · {error}",
+                                "Could not change startup settings · {error}"
+                            ));
                         }
                         cx.notify();
                     })),
@@ -464,36 +580,70 @@ impl Dashboard {
                     .id("launch-panel")
                     .tab_index(0)
                     .role(gpui_kit::Role::Switch)
-                    .aria_label("启动时打开主面板")
+                    .aria_label(tr("启动时打开主面板", "Show dashboard on launch"))
                     .aria_toggled((!self.settings.start_hidden).into())
                     .cursor_pointer()
-                    .child("启动时打开主面板")
+                    .child(tr("启动时打开主面板", "Show dashboard on launch"))
                     .child(toggle(!self.settings.start_hidden, cx))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.settings.start_hidden = !this.settings.start_hidden;
                         this.save(cx);
                     })),
             );
-        let themes = segments(cx).children(
-            [("跟随系统", "system"), ("浅色", "light"), ("深色", "dark")]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (name, mode))| {
-                    segment("theme", i, name, self.settings.theme == mode, cx).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            if this.settings.theme != mode {
-                                this.settings.theme = mode.to_owned();
-                                this.save(cx);
+        let languages = segments(cx).children(
+            [
+                (tr("跟随系统", "System"), AppLanguage::System),
+                ("简体中文", AppLanguage::Chinese),
+                ("English", AppLanguage::English),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, language))| {
+                segment("language", i, name, self.language == language, cx).on_click(cx.listener(
+                    move |this, _, window, cx| {
+                        if this.language != language {
+                            match language.save(&this.path) {
+                                Ok(()) => {
+                                    this.language = language;
+                                    apply_language(language, window);
+                                    theme(&this.settings, cx);
+                                    this.runtime.refresh_panel(&this.settings);
+                                }
+                                Err(error) => this.notices.error(tr_format!(
+                                    "语言设置保存失败 · {error}",
+                                    "Could not save language · {error}"
+                                )),
                             }
-                        }),
-                    )
-                }),
+                            cx.notify();
+                        }
+                    },
+                ))
+            }),
+        );
+        let themes = segments(cx).children(
+            [
+                (tr("跟随系统", "System"), "system"),
+                (tr("浅色", "Light"), "light"),
+                (tr("深色", "Dark"), "dark"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, mode))| {
+                segment("theme", i, name, self.settings.theme == mode, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        if this.settings.theme != mode {
+                            this.settings.theme = mode.to_owned();
+                            this.save(cx);
+                        }
+                    },
+                ))
+            }),
         );
         let options = [
-            ("经典灰", Accent::Graphite),
-            ("钴蓝", Accent::Cobalt),
-            ("湖蓝绿", Accent::Teal),
-            ("鸢尾紫", Accent::Iris),
+            (tr("经典灰", "Graphite"), Accent::Graphite),
+            (tr("钴蓝", "Cobalt"), Accent::Cobalt),
+            (tr("湖蓝绿", "Teal"), Accent::Teal),
+            (tr("鸢尾紫", "Iris"), Accent::Iris),
         ];
         let current = self.settings.accent;
         let accents = row()
@@ -552,21 +702,21 @@ impl Dashboard {
                         }
                     }))
             }));
-        let general = section(Symbol::Settings, "通用", cx)
+        let general = section(Symbol::Settings, tr("通用", "General"), cx)
             .gap(px(12.))
             .child(self.backup_controls(cx))
             .child(separator(cx))
-            .child(pref(Symbol::Power, "启动行为", "", startup_controls, cx))
+            .child(pref(Symbol::Power, tr("启动行为", "Startup"), "", startup_controls, cx))
             .child(separator(cx))
             .child(pref(
                 Symbol::CaseSensitive,
-                "显示键位方案前缀",
-                "显示方案所属遥控器的固定前缀，隐藏不影响已保存的方案。",
+                tr("显示键位方案前缀", "Show profile prefixes"),
+                tr("显示方案所属遥控器的固定前缀，隐藏不影响已保存的方案。", "Show the remote prefix for each profile. Hiding it keeps saved profiles intact."),
                 toggle(self.settings.show_prefix, cx)
                     .id("prefix")
                     .tab_index(0)
                     .role(gpui_kit::Role::Switch)
-                    .aria_label("显示键位方案前缀")
+                    .aria_label(tr("显示键位方案前缀", "Show profile prefixes"))
                     .aria_toggled((self.settings.show_prefix).into())
                     .cursor_pointer()
                     .on_click(cx.listener(|this, _, _, cx| {
@@ -578,64 +728,64 @@ impl Dashboard {
             .child(separator(cx))
             .child(pref(
                 Symbol::Globe,
-                "应用语言",
+                tr("应用语言", "App language"),
                 "",
-                caption("简体中文", cx).text_size(px(13.)),
+                languages,
                 cx,
             ))
             .child(separator(cx))
             .child(pref(
                 Symbol::Contrast,
-                "主题模式",
-                "更改窗口与弹窗的明暗外观。",
+                tr("主题模式", "Theme"),
+                tr("更改窗口与弹窗的明暗外观。", "Set the appearance of windows and pop-ups."),
                 themes,
                 cx,
             ))
             .child(separator(cx))
             .child(pref(
                 Symbol::Palette,
-                "颜色模式",
-                "用于选中项、主要操作和按键反馈。",
+                tr("颜色模式", "Accent color"),
+                tr("用于选中项、主要操作和按键反馈。", "Used for selections, primary actions and button feedback."),
                 accents,
                 cx,
             ))
             .child(separator(cx))
             .child(pref(
                 Symbol::RotateCcw,
-                "首次使用",
-                "按所选型号逐步检查权限和遥控器功能，可随时继续未完成的设置。",
+                tr("首次使用", "Setup"),
+                tr("按所选型号逐步检查权限和遥控器功能，可随时继续未完成的设置。", "Check permissions and test your remote. Resume where you left off at any time."),
                 Button::new("guide")
                     .small()
                     .body_label(if self.settings.setup_done {
-                        "重新运行设置向导"
+                        tr("重新运行设置向导", "Run setup again")
                     } else {
-                        "继续设置向导"
+                        tr("继续设置向导", "Resume setup")
                     })
                     .on_click(cx.listener(|this, _, w, cx| this.open_guide(w, cx))),
                 cx,
             ));
-        let permissions = section(Symbol::ShieldCheck, "权限", cx)
+        let permissions = section(Symbol::ShieldCheck, tr("权限", "Permissions"), cx)
             .gap(px(12.))
             .child(pref(
                 Symbol::Bluetooth,
-                "蓝牙",
-                "配对遥控器并检查 Windows 蓝牙设置。",
+                tr("蓝牙", "Bluetooth"),
+                tr("配对遥控器并检查 Windows 蓝牙设置。", "Pair your remote and check Windows Bluetooth settings."),
                 Button::new("bluetooth-settings")
                     .small()
-                    .body_label("打开蓝牙设置")
+                    .body_label(tr("打开蓝牙设置", "Bluetooth settings"))
                     .on_click(|_, _, cx| cx.open_url("ms-settings:bluetooth")),
                 cx,
             ))
             .child(separator(cx))
             .child(pref(
                 Symbol::Keyboard,
-                "输入监控",
-                "Windows 通过 Raw Input 接收遥控器按键。权限更高的应用可能拒绝快捷键。",
+                tr("输入监控", "Input monitoring"),
+                tr("Windows 通过 Raw Input 接收遥控器按键。权限更高的应用可能拒绝快捷键。", "Windows receives button presses via Raw Input. Elevated apps may block shortcuts."),
                 caption(
                     if self.runtime.listening() {
-                        "已启用"
+                        tr("已启用", "Enabled")
                     } else {
-                        "未启用"
+                        tr("未启用", "Disabled")
                     },
                     cx,
                 ),
@@ -644,25 +794,36 @@ impl Dashboard {
             .child(separator(cx))
             .child(pref(
                 Symbol::Mic,
-                "麦克风",
+                tr("麦克风", "Microphone"),
                 self.permission_hint(),
                 Button::new("mic-settings")
                     .small()
-                    .body_label("打开系统设置")
+                    .body_label(tr("打开系统设置", "System settings"))
                     .on_click(|_, _, cx| cx.open_url("ms-settings:privacy-microphone")),
                 cx,
             ));
-        let support = section(Symbol::Stethoscope, "诊断与支持", cx).child(
+        let support = section(
+            Symbol::Stethoscope,
+            tr("诊断与支持", "Diagnostics & support"),
+            cx,
+        )
+        .child(
             row()
                 .child(
-                    caption("复制权限和连接状态，帮助排查问题。", cx)
-                        .text_size(px(13.))
-                        .flex_1(),
+                    caption(
+                        tr(
+                            "复制权限和连接状态，帮助排查问题。",
+                            "Copy permission and connection details for troubleshooting.",
+                        ),
+                        cx,
+                    )
+                    .text_size(px(13.))
+                    .flex_1(),
                 )
                 .child(
                     Button::new("copy-diagnostic")
                         .small()
-                        .body_label("复制诊断信息")
+                        .body_label(tr("复制诊断信息", "Copy diagnostics"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(diagnostic(
                                 &this.settings,
@@ -670,14 +831,15 @@ impl Dashboard {
                                 &this.runtime.voice_status,
                                 this.runtime.battery,
                             )));
-                            this.notices.success("诊断信息已复制");
+                            this.notices
+                                .success(tr("诊断信息已复制", "Diagnostics copied"));
                             cx.notify();
                         })),
                 )
                 .child(
                     Button::new("refresh-status")
                         .small()
-                        .body_label("刷新状态")
+                        .body_label(tr("刷新状态", "Refresh"))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.refresh_outputs(cx);
                             cx.notify();
@@ -686,7 +848,7 @@ impl Dashboard {
                 .child(
                     Button::new("feedback")
                         .small()
-                        .body_label("提交反馈")
+                        .body_label(tr("提交反馈", "Send feedback"))
                         .on_click(cx.listener(|this, _, w, cx| {
                             this.backup_task = None;
                             this.feedback = Some(feedback::Feedback::new(w, cx));
@@ -705,22 +867,26 @@ impl Dashboard {
 
     pub(super) fn statistics_controls(&self, cx: &Context<Self>) -> Div {
         let periods = segments(cx).w(px(230.)).children(
-            [("今天", Some(1)), ("最近 7 天", Some(7)), ("全部", None)]
-                .into_iter()
-                .enumerate()
-                .map(|(i, (name, period))| {
-                    segment("stats-period", i, name, self.period == period, cx).on_click(
-                        cx.listener(move |this, _, _, cx| {
-                            this.period = period;
-                            this.confirm_clear = false;
-                            cx.notify();
-                        }),
-                    )
-                }),
+            [
+                (tr("今天", "Today"), Some(1)),
+                (tr("最近 7 天", "Last 7 days"), Some(7)),
+                (tr("全部", "All time"), None),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, period))| {
+                segment("stats-period", i, name, self.period == period, cx).on_click(cx.listener(
+                    move |this, _, _, cx| {
+                        this.period = period;
+                        this.confirm_clear = false;
+                        cx.notify();
+                    },
+                ))
+            }),
         );
         let clear = Button::new("clear")
             .small()
-            .sized_label("清除统计", 11.)
+            .sized_label(tr("清除统计", "Clear statistics"), 11.)
             .on_click(cx.listener(|this, _, w, cx| {
                 this.confirm_clear = true;
                 this.focus.focus(w, cx);
@@ -733,7 +899,7 @@ impl Dashboard {
                         .size(px(14.))
                         .text_color(cx.theme().muted_foreground),
                 )
-                .child(caption("数据仅存本机", cx)),
+                .child(caption(tr("数据仅存本机", "Stored on this PC"), cx)),
         )
     }
 
@@ -741,21 +907,34 @@ impl Dashboard {
         self.confirm_clear.then(|| {
             let content = column()
                 .gap(px(16.))
-                .child(dialog_title("清除使用统计？"))
+                .child(dialog_title(tr(
+                    "清除使用统计？",
+                    "Clear usage statistics?",
+                )))
                 .child(
-                    caption("将删除所有按键次数和语音时长记录，且无法恢复。", cx)
-                        .text_size(px(BODY_SIZE)),
+                    caption(
+                        tr(
+                            "将删除所有按键次数和语音时长记录，且无法恢复。",
+                            "All button counts and voice history will be deleted permanently.",
+                        ),
+                        cx,
+                    )
+                    .text_size(px(BODY_SIZE)),
                 )
                 .child(
                     row()
                         .justify_end()
-                        .child(Button::new("cancel-clear").body_label("取消").on_click(
-                            cx.listener(|this, _, w, cx| this.cancel_confirmation(w, cx)),
-                        ))
+                        .child(
+                            Button::new("cancel-clear")
+                                .body_label(tr("取消", "Cancel"))
+                                .on_click(
+                                    cx.listener(|this, _, w, cx| this.cancel_confirmation(w, cx)),
+                                ),
+                        )
                         .child(
                             Button::new("confirm-clear")
                                 .danger()
-                                .body_label("清除统计")
+                                .body_label(tr("清除统计", "Clear statistics"))
                                 .on_click(cx.listener(|this, _, w, cx| {
                                     let mut next = this.settings.clone();
                                     next.stats = Stats::default();
@@ -764,7 +943,10 @@ impl Dashboard {
                                             this.settings = next;
                                             this.runtime.dirty = None;
                                         }
-                                        Err(e) => this.notices.error(format!("清除统计失败 · {e}")),
+                                        Err(e) => this.notices.error(tr_format!(
+                                            "清除统计失败 · {e}",
+                                            "Could not clear statistics · {e}"
+                                        )),
                                     }
                                     this.cancel_confirmation(w, cx);
                                 })),
@@ -804,11 +986,17 @@ impl Dashboard {
         };
         let totals = row().gap(px(12.)).children(
             [
-                ("按键总次数", stats.presses.to_string()),
-                ("语音时长", duration(stats.voice_ms)),
-                ("使用天数", summary.active_days.to_string()),
                 (
-                    "最长单次语音",
+                    tr("按键总次数", "Button presses"),
+                    stats.presses.to_string(),
+                ),
+                (tr("语音时长", "Voice time"), duration(stats.voice_ms)),
+                (
+                    tr("使用天数", "Active days"),
+                    summary.active_days.to_string(),
+                ),
+                (
+                    tr("最长单次语音", "Longest session"),
                     duration(stats.longest.first().copied().unwrap_or(0)),
                 ),
             ]
@@ -838,67 +1026,88 @@ impl Dashboard {
                     )
             }),
         );
-        let ranking = section(Symbol::ChartColumn, "按键使用排行 · 全部按键", cx)
-            .flex_1()
-            .min_w(px(0.))
-            .when(keys.is_empty(), |list| {
-                list.child(caption("此时间范围内还没有按键记录", cx))
-            })
-            .when(!keys.is_empty(), |panel| {
-                panel.child(
-                    column()
-                        .gap(px(8.))
-                        .children(keys.into_iter().enumerate().map(|(i, (key, value))| {
-                            row()
-                                .min_h(px(24.))
-                                .child(rank(i))
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.))
-                                        .truncate()
-                                        .child(key_name(key).to_owned()),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_family("Consolas")
-                                        .text_right()
-                                        .child(format!("{value} 次")),
-                                )
-                        })),
-                )
-            });
-        let sessions =
-            section(Symbol::AudioLines, "单次语音时长排行 · 前 15 次", cx)
-                .flex_1()
-                .min_w(px(0.))
-                .when(summary.sessions.is_empty(), |list| {
-                    list.child(caption("此时间范围内还没有语音记录", cx))
-                })
-                .when(!summary.sessions.is_empty(), |panel| {
-                    panel.child(column().gap(px(8.)).children(
-                        summary.sessions.iter().enumerate().map(|(i, session)| {
-                            row()
-                                .min_h(px(24.))
-                                .child(rank(i))
-                                .child(
-                                    div()
-                                        .text_size(px(12.))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(duration(session.duration_ms)),
-                                )
-                                .child(div().flex_1())
-                                .child(caption(charts::date(session.day), cx))
-                        }),
-                    ))
-                });
+        let ranking = section(
+            Symbol::ChartColumn,
+            tr("按键使用排行 · 全部按键", "Most used buttons"),
+            cx,
+        )
+        .flex_1()
+        .min_w(px(0.))
+        .when(keys.is_empty(), |list| {
+            list.child(caption(
+                tr(
+                    "此时间范围内还没有按键记录",
+                    "No button presses in this period",
+                ),
+                cx,
+            ))
+        })
+        .when(!keys.is_empty(), |panel| {
+            panel.child(
+                column()
+                    .gap(px(8.))
+                    .children(keys.into_iter().enumerate().map(|(i, (key, value))| {
+                        row()
+                            .min_h(px(24.))
+                            .child(rank(i))
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w(px(0.))
+                                    .truncate()
+                                    .child(key_name(key).to_owned()),
+                            )
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_family("Consolas")
+                                    .text_right()
+                                    .child(tr_format!("{value} 次", "{value}")),
+                            )
+                    })),
+            )
+        });
+        let sessions = section(
+            Symbol::AudioLines,
+            tr("单次语音时长排行 · 前 15 次", "15 longest voice sessions"),
+            cx,
+        )
+        .flex_1()
+        .min_w(px(0.))
+        .when(summary.sessions.is_empty(), |list| {
+            list.child(caption(
+                tr(
+                    "此时间范围内还没有语音记录",
+                    "No voice sessions in this period",
+                ),
+                cx,
+            ))
+        })
+        .when(!summary.sessions.is_empty(), |panel| {
+            panel.child(
+                column()
+                    .gap(px(8.))
+                    .children(summary.sessions.iter().enumerate().map(|(i, session)| {
+                        row()
+                            .min_h(px(24.))
+                            .child(rank(i))
+                            .child(
+                                div()
+                                    .text_size(px(12.))
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .child(duration(session.duration_ms)),
+                            )
+                            .child(div().flex_1())
+                            .child(caption(charts::date(session.day), cx))
+                    })),
+            )
+        });
         let empty =
             summary.active_days == 0 && !summary.has_undated_history && summary.sessions.is_empty();
         column()
             .gap(px(16.))
             .child(
-                caption("统计所选时段内所有遥控器的使用情况，同名按键合并计数。", cx)
+                caption(tr("统计所选时段内所有遥控器的使用情况，同名按键合并计数。", "Usage across all remotes in this period. Buttons with the same name are counted together."), cx)
                     .id("usage-summary").tooltip({
                         let range = charts::range(&summary);
                         move |w, cx| gpui_kit::component::tooltip::Tooltip::new(range.clone()).build(w, cx)
@@ -907,15 +1116,15 @@ impl Dashboard {
             .child(totals)
             .when(summary.has_undated_history, |page| {
                 page.child(caption(
-                    "总计包含未记录日期的旧数据。图表、使用天数和单次语音排行只统计有日期的记录。",
+                    tr("总计包含未记录日期的旧数据。图表、使用天数和单次语音排行只统计有日期的记录。", "Totals include older, undated data. Charts, active days and session rankings use only dated records."),
                     cx,
                 ))
             })
             .when(empty, |page| {
                 page.child(panel(cx).child(column().items_center().py(px(35.)).gap(px(8.))
                     .child(div().pb(px(5.)).child(Icon::new(Symbol::ChartColumn).size(px(32.)).text_color(cx.theme().muted_foreground.opacity(0.55))))
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child("此时间范围内还没有使用记录"))
-                    .child(caption("使用遥控器按键或语音后，这里会显示次数、时长和排行。统计仅保存在这台电脑。",cx).max_w(px(360.)).text_center())))
+                    .child(div().font_weight(FontWeight::SEMIBOLD).child(tr("此时间范围内还没有使用记录", "No activity in this period")))
+                    .child(caption(tr("使用遥控器按键或语音后，这里会显示次数、时长和排行。统计仅保存在这台电脑。", "Use buttons or voice to see counts, durations and rankings here. Statistics stay on this PC."),cx).max_w(px(360.)).text_center())))
             })
             .when(!empty, |page| {
                 page.child(charts::trends(&summary, cx))

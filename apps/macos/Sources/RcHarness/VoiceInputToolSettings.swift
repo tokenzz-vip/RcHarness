@@ -9,9 +9,9 @@ enum VoiceInputTool: String, CaseIterable, Identifiable {
     var id: String { rawValue }
     var title: String {
         switch self {
-        case .weChat: "微信输入法设置"
-        case .doubao: "豆包输入法设置"
-        case .chatterfly: "Chatterfly 设置"
+        case .weChat: tr("微信输入法设置", "WeType Settings")
+        case .doubao: tr("豆包输入法设置", "Doubao Settings")
+        case .chatterfly: tr("Chatterfly 设置", "Chatterfly Settings")
         }
     }
     var bundleIdentifier: String {
@@ -140,7 +140,7 @@ struct VoiceInputToolSettingsButtons: View {
     }
 
     @ViewBuilder private var buttons: some View {
-        Button("打开键盘设置") { openSystemSettings("x-apple.systempreferences:com.apple.Keyboard-Settings.extension") }
+        Button(tr("打开键盘设置", "Keyboard Settings")) { openSystemSettings("x-apple.systempreferences:com.apple.Keyboard-Settings.extension") }
         ForEach(installed) { inputTool in
             Button(inputTool.tool.title) {
                 opening.insert(inputTool.tool)
@@ -150,14 +150,15 @@ struct VoiceInputToolSettingsButtons: View {
                     do { try await VoiceInputToolSettings.open(inputTool) }
                     catch {
                         Log.settings.error("Could not open voice input settings: \(error.localizedDescription, privacy: .public)")
-                        failure = "无法打开\(inputTool.tool.title)，请从输入法菜单打开语音输入设置。"
+                        failure = tr("无法打开\(inputTool.tool.title)，请从输入法菜单打开语音输入设置。",
+                            "Couldn’t open \(inputTool.tool.title). Open voice input settings from your input method menu.")
                         refresh()
                     }
                 }
             }
             .disabled(opening.contains(inputTool.tool))
-            .help("打开语音输入设置中的快捷键区域")
-            .accessibilityHint("打开语音输入设置中的快捷键区域")
+            .help(tr("打开语音输入设置中的快捷键区域", "Open voice shortcut settings"))
+            .accessibilityHint(tr("打开语音输入设置中的快捷键区域", "Open voice shortcut settings"))
         }
     }
 

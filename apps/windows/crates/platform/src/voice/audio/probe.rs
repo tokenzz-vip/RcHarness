@@ -7,9 +7,13 @@ const WINDOW: usize = RATE; // Cap temporary PCM at one second.
 
 fn capture_error(error: Error) -> String {
     if error.code() == E_ACCESSDENIED {
-        "无法读取虚拟麦克风，请在 Windows 麦克风隐私设置中允许桌面应用访问".into()
+        tr("无法读取虚拟麦克风，请在 Windows 麦克风隐私设置中允许桌面应用访问", "Virtual microphone unavailable. Allow desktop apps in Windows microphone privacy settings.").into()
     } else {
-        format!("读取虚拟麦克风失败 · {}", audio_error(error))
+        tr_format!(
+            "读取虚拟麦克风失败 · {}",
+            "Could not read virtual microphone · {}",
+            audio_error(error)
+        )
     }
 }
 
@@ -138,7 +142,11 @@ pub fn test_cable(render: &str, capture: &str, cancel: &AtomicBool) -> Result<()
             break;
         }
         if start.elapsed() >= Duration::from_secs(2) {
-            return Err("虚拟麦克风测试超时，请检查播放和录音设备".into());
+            return Err(tr(
+                "虚拟麦克风测试超时，请检查播放和录音设备",
+                "Virtual microphone test timed out. Check playback and recording devices.",
+            )
+            .into());
         }
         std::thread::sleep(TICK);
     }
@@ -148,7 +156,7 @@ pub fn test_cable(render: &str, capture: &str, cancel: &AtomicBool) -> Result<()
     if contains_sweep(&samples, &reference, cancel)? {
         Ok(())
     } else {
-        Err("虚拟麦克风未收到匹配的测试音，请检查 VB-CABLE 两端是否启用、静音或被占用".into())
+        Err(tr("虚拟麦克风未收到匹配的测试音，请检查 VB-CABLE 两端是否启用、静音或被占用", "No matching test tone received. Make sure both VB-CABLE endpoints are enabled, unmuted and available.").into())
     }
 }
 

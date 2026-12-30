@@ -153,8 +153,8 @@ struct PreparedConfiguration {
 
     var notices: [String] {
         var messages: [String] = []
-        if danglingReferences > 0 { messages.append("\(danglingReferences) 处常用语或组合动作引用已失效，请重新选择。") }
-        if repairedNames > 0 { messages.append("已修复 \(repairedNames) 个方案名称，映射与绑定已保留。") }
+        if danglingReferences > 0 { messages.append(tr("\(danglingReferences) 处常用语或组合动作引用已失效，请重新选择。", "Missing phrase or macro references: \(danglingReferences). Choose replacements.")) }
+        if repairedNames > 0 { messages.append(tr("已修复 \(repairedNames) 个方案名称，映射与绑定已保留。", "Profile names repaired: \(repairedNames). Mappings and bindings are unchanged.")) }
         return messages
     }
 }

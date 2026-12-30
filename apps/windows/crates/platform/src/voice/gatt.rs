@@ -8,6 +8,7 @@ use super::{
     receiver::Gate,
 };
 use rcharness_core::model::Remote;
+use rcharness_core::tr_format;
 use std::{
     sync::{
         Arc,
@@ -293,8 +294,12 @@ fn session(
             subscribe(c, Packet::Battery, &tx, &overflow).ok()
         });
     let channel = |n| {
-        characteristic(&peripheral, atvv(1), atvv(n))
-            .map_err(|e| format!("ATVV 通道 {n} 不可用 · {e}"))
+        characteristic(&peripheral, atvv(1), atvv(n)).map_err(|e| {
+            tr_format!(
+                "ATVV 通道 {n} 不可用 · {e}",
+                "ATVV channel {n} unavailable · {e}"
+            )
+        })
     };
     let mut stream = Stream {
         command: channel(2)?,

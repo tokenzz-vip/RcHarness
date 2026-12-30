@@ -361,9 +361,9 @@ struct RemoteArtworkView: View {
                         .focused(focusedInput ?? $localFocusedInput, equals: input)
                         .frame(width: buttonBounds.width, height: buttonBounds.height)
                         .position(x: buttonBounds.midX, y: buttonBounds.midY)
-                        .help("点击编辑\(profile.mappingLabel(for: input))")
+                        .help(tr("点击编辑\(profile.mappingLabel(for: input))", "Edit \(profile.mappingLabel(for: input))"))
                         .accessibilityLabel(profile.mappingLabel(for: input))
-                        .accessibilityHint("编辑此按键的动作")
+                        .accessibilityHint(tr("编辑此按键的动作", "Edit actions for this button"))
                     }
                 }
             }

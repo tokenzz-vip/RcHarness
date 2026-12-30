@@ -18,19 +18,19 @@ struct RemoteProfileMenu<Label: View>: View {
 @MainActor
 enum RemoteProfileMenuContent {
     static func make(model: RemoteDashboardModel, target: AnyObject?, action: Selector?) -> NSMenu {
-        let menu = NSMenu(title: "更换遥控器")
+        let menu = NSMenu(title: tr("更换遥控器", "Change remote"))
         menu.autoenablesItems = false
         let font = NSFont.menuFont(ofSize: 0)
         let connectedColor = SettingsStyle.successColor(increasedContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast)
         let titleWidth = model.availableRemoteProfiles.map {
-            ($0.shortName as NSString).size(withAttributes: [.font: font]).width
+            ($0.localizedShortName as NSString).size(withAttributes: [.font: font]).width
         }.max() ?? 0
         let paragraph = NSMutableParagraphStyle()
         paragraph.tabStops = [NSTextTab(textAlignment: .right, location: ceil(titleWidth) + 26)]
         for profile in model.availableRemoteProfiles {
             let connected = model.isRemoteConnected(profile)
-            let item = NSMenuItem(title: profile.shortName, action: action, keyEquivalent: "")
-            let title = NSMutableAttributedString(string: profile.shortName + "\t●",
+            let item = NSMenuItem(title: profile.localizedShortName, action: action, keyEquivalent: "")
+            let title = NSMutableAttributedString(string: profile.localizedShortName + "\t●",
                                                  attributes: [.font: font, .paragraphStyle: paragraph])
             title.addAttributes([.foregroundColor: connected ? connectedColor : NSColor.systemGray,
                                  .font: NSFont.systemFont(ofSize: 9), .baselineOffset: 1],
@@ -40,13 +40,14 @@ enum RemoteProfileMenuContent {
             item.isEnabled = profile.id != model.remoteProfile.id
             item.target = target
             item.representedObject = profile.id
-            item.toolTip = connected ? "已连接" : "未连接"
-            item.setAccessibilityLabel(profile.shortName + "，" + (connected ? "已连接" : "未连接"))
+            let status = connected ? tr("已连接", "Connected") : tr("未连接", "Disconnected")
+            item.toolTip = status
+            item.setAccessibilityLabel(profile.localizedShortName + tr("，", ", ") + status)
             menu.addItem(item)
         }
         if model.availableRemoteProfiles.count == 1 {
             menu.addItem(.separator())
-            let hint = NSMenuItem(title: "当前仅支持此型号", action: nil, keyEquivalent: "")
+            let hint = NSMenuItem(title: tr("当前仅支持此型号", "Only this model is supported"), action: nil, keyEquivalent: "")
             hint.isEnabled = false
             menu.addItem(hint)
         }
@@ -65,13 +66,13 @@ private struct RemoteProfileMenuAnchor: NSViewRepresentable {
         button.isBordered = false
         button.isTransparent = true
         button.setAccessibilityRole(.popUpButton)
-        button.setAccessibilityHelp("选择要使用的遥控器型号")
         return button
     }
 
     func updateNSView(_ button: NSButton, context: Context) {
         context.coordinator.model = model
-        button.setAccessibilityLabel("更换遥控器，当前：\(model.remoteProfile.shortName)")
+        button.setAccessibilityHelp(tr("选择要使用的遥控器型号", "Choose a remote model"))
+        button.setAccessibilityLabel(tr("更换遥控器，当前：\(model.remoteProfile.localizedShortName)", "Change remote, currently \(model.remoteProfile.localizedShortName)"))
     }
 
     func sizeThatFits(_ proposal: ProposedViewSize, nsView: NSButton, context: Context) -> CGSize? {

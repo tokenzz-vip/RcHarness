@@ -36,7 +36,7 @@ impl Dashboard {
         let s = &self.settings;
         let colors = dashboard::palette(s.accent, cx.theme().is_dark());
         let profiles = &s.current().profiles;
-        let choices: Rc<[_]> = std::iter::once(("未绑定方案".to_owned(), None))
+        let choices: Rc<[_]> = std::iter::once((tr("未绑定方案", "No profile").to_owned(), None))
             .chain(
                 profiles
                     .iter()
@@ -45,11 +45,11 @@ impl Dashboard {
             .collect();
         let mut body = card(cx).w_full().px(px(15.)).pt(px(15.)).flex_shrink_0()
             .child(row().child(Page::Apps.symbol().size(px(15.)).text_color(cx.theme().muted_foreground))
-                .child(heading("应用列表")).child(div().flex_1())
-                .child(action_button("library-add", "添加应用").primary().w(px(94.)).icon(Icon::new(Symbol::Plus))
+                .child(heading(tr("应用列表", "Apps"))).child(div().flex_1())
+                .child(action_button("library-add", tr("添加应用", "Add app")).primary().w(px(94.)).icon(Icon::new(Symbol::Plus))
                     .on_click(cx.listener(|this, _, w, cx| this.edit_item(None,w,cx)))))
-            .child(div().py_4().line_height(px(16.)).text_color(cx.theme().muted_foreground).child(format!(
-                "当前遥控器：{}。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。", s.remote().short_name)));
+            .child(div().py_4().line_height(px(16.)).text_color(cx.theme().muted_foreground).child(tr_format!(
+                "当前遥控器：{}。切换到下列应用时，自动启用对应方案。多个应用可共用同一方案。", "{} · Switching to a listed app activates its assigned profile. Apps can share a profile.", s.remote().display_name())));
         if s.apps.is_empty() {
             body = body.child(
                 column()
@@ -57,13 +57,16 @@ impl Dashboard {
                     .py_4()
                     .child(empty_state(
                         Page::Apps.symbol(),
-                        "尚未添加应用",
-                        "选择应用，为当前遥控器绑定专用按键方案。",
+                        tr("尚未添加应用", "No apps yet"),
+                        tr(
+                            "选择应用，为当前遥控器绑定专用按键方案。",
+                            "Choose an app to assign a profile for this remote.",
+                        ),
                         cx,
                     ))
                     .child(
                         Button::new("first-app")
-                            .body_label("选择一个应用")
+                            .body_label(tr("选择一个应用", "Choose an app"))
                             .on_click(cx.listener(|this, _, w, cx| this.edit_item(None, w, cx))),
                     ),
             );
@@ -76,18 +79,18 @@ impl Dashboard {
                 .any(|e| e.eq_ignore_ascii_case(&app.exe));
             let builtin = is_builtin_app(&app.exe);
             let status = if !app.enabled {
-                "已停用"
+                tr("已停用", "Disabled")
             } else if running {
-                "运行中"
+                tr("运行中", "Running")
             } else {
-                "未运行"
+                tr("未运行", "Not running")
             };
             let binding = app.profiles.get(&s.selected_remote);
             let label = profiles
                 .iter()
                 .find(|p| Some(&p.id) == binding)
                 .map(|p| s.profile_label(p))
-                .unwrap_or_else(|| "未绑定方案".to_owned());
+                .unwrap_or_else(|| tr("未绑定方案", "No profile").to_owned());
             let selected = app.enabled
                 && binding == Some(&s.current().active_profile)
                 && self
@@ -96,8 +99,16 @@ impl Dashboard {
                     .as_ref()
                     .unwrap_or(&self.runtime.front)
                     .eq_ignore_ascii_case(&app.exe);
-            let help = format!("切换到{}绑定的按键方案", app.name);
-            let toggle_help = format!("启用「{}」的应用绑定", app.name);
+            let help = tr_format!(
+                "切换到{}绑定的按键方案",
+                "Switch to the profile linked to {}",
+                app.name
+            );
+            let toggle_help = tr_format!(
+                "启用「{}」的应用绑定",
+                "Enable profile switching for “{}”",
+                app.name
+            );
             let name = row()
                 .gap_3()
                 .id(("app-name", i))
@@ -144,7 +155,7 @@ impl Dashboard {
                                         .child(app.name.clone()),
                                 )
                                 .child(
-                                    caption("当前", cx)
+                                    caption(tr("当前", "Active"), cx)
                                         .font_weight(FontWeight::MEDIUM)
                                         .px(px(6.))
                                         .py(px(2.))
@@ -168,7 +179,9 @@ impl Dashboard {
                                     },
                                 ))
                                 .child(caption(status, cx))
-                                .when(builtin, |r| r.child(caption("· 内置", cx))),
+                                .when(builtin, |r| {
+                                    r.child(caption(tr("· 内置", "· Built-in"), cx))
+                                }),
                         ),
                 );
             let toggle = dashboard::toggle(app.enabled, cx)
@@ -212,8 +225,8 @@ impl Dashboard {
                     Button::new(("edit-app-keys", i))
                         .xsmall()
                         .h(px(18.))
-                        .w(px(57.))
-                        .sized_label("编辑方案", 11.)
+                        .min_w(px(57.))
+                        .sized_label(tr("编辑方案", "Edit profile"), 11.)
                         .disabled(binding.is_none())
                         .on_click(cx.listener(move |this, _, w, cx| {
                             if let Some(id) = this.settings.apps[i]
@@ -235,8 +248,12 @@ impl Dashboard {
                         .small()
                         .size(px(22.))
                         .icon(Icon::new(Symbol::Ellipsis))
-                        .accessibility_label(format!("{} 的更多操作", app.name))
-                        .tooltip(format!("{} 的更多操作", app.name));
+                        .accessibility_label(tr_format!(
+                            "{} 的更多操作",
+                            "More actions for {}",
+                            app.name
+                        ))
+                        .tooltip(tr_format!("{} 的更多操作", "More actions for {}", app.name));
                     let open = self.library.more == Some(i);
                     Popover::new(("app-menu", i))
                         .trigger(trigger)
@@ -261,7 +278,7 @@ impl Dashboard {
                                         .small()
                                         .w_full()
                                         .ghost()
-                                        .body_label("打开应用")
+                                        .body_label(tr("打开应用", "Open app"))
                                         .disabled(
                                             !running && platform::program::selected(&exe).is_none(),
                                         )
@@ -289,7 +306,10 @@ impl Dashboard {
                             .text_color(cx.theme().muted_foreground),
                     )
                     .child(caption(
-                        "停用应用会保留绑定。移除应用绑定后，按键方案仍会保留。",
+                        tr(
+                            "停用应用会保留绑定。移除应用绑定后，按键方案仍会保留。",
+                            "Disabling an app keeps its link. Unlinking an app keeps its profile.",
+                        ),
                         cx,
                     )),
             ),

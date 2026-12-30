@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 use std::{cell::Cell, rc::Rc};
 
-const LABELS: [&str; 6] = ["左 Win", "右 Win", "左 Alt", "右 Alt", "左 Ctrl", "右 Ctrl"];
 const GLYPHS: [&str; 6] = ["Win", "Win", "Alt", "Alt", "Ctrl", "Ctrl"];
 
 #[derive(Default, Clone, Copy)]
@@ -131,7 +130,7 @@ impl Dashboard {
             .child(
                 div()
                     .text_color(cx.theme().muted_foreground)
-                    .child("快捷键"),
+                    .child(tr("快捷键", "Shortcut")),
             )
             .child(div().flex_1().min_w(px(0.)).child(Picker {
                 tap,
@@ -168,16 +167,18 @@ impl RenderOnce for Picker {
         let opening = state.clone();
         let t = cx.theme();
         let title = if tap {
-            "点按快捷键"
+            tr("点按快捷键", "Tap shortcut")
         } else {
-            "长按快捷键"
+            tr("长按快捷键", "Hold shortcut")
         };
         let mut caps = row().gap(px(6.)).flex_1().min_w(px(0.)).overflow_hidden();
         for (i, token) in value.split('+').enumerate() {
             let label = VOICE_MODIFIER_KEYS
                 .iter()
                 .position(|k| k.eq_ignore_ascii_case(token.trim()))
-                .map_or(token, |index| LABELS[index]);
+                .map_or(token, |index| {
+                    shortcut::key_title(VOICE_MODIFIER_KEYS[index])
+                });
             if i > 0 {
                 caps = caps.child(div().text_color(t.muted_foreground).child("+"));
             }
@@ -201,8 +202,12 @@ impl RenderOnce for Picker {
             } else {
                 t.foreground.opacity(0.12)
             })
-            .tooltip("打开按键选择面板")
-            .accessibility_label(format!("{title}，当前：{}", shortcut::display(&value)))
+            .tooltip(tr("打开按键选择面板", "Open key picker"))
+            .accessibility_label(tr_format!(
+                "{title}，当前：{}",
+                "{title} · {}",
+                shortcut::display(&value)
+            ))
             .child(
                 row()
                     .relative()
@@ -262,11 +267,20 @@ fn panel(
     let chosen = data.selected;
     let count = chosen.count();
     let hint = if !tap {
-        "选择一个按键，点击其他按键即可更换"
+        tr(
+            "选择一个按键，点击其他按键即可更换",
+            "Choose a key. Click another to change it.",
+        )
     } else if count == 2 {
-        "已选满两个按键，先取消一个即可更换"
+        tr(
+            "已选满两个按键，先取消一个即可更换",
+            "Two keys selected. Deselect one to change it.",
+        )
     } else {
-        "选择一个或两个按键，再次点击可取消"
+        tr(
+            "选择一个或两个按键，再次点击可取消",
+            "Choose up to two keys. Click again to deselect.",
+        )
     };
     let choose = |i: usize| {
         let active = chosen.has(i);
@@ -292,13 +306,22 @@ fn panel(
             .toggled(active)
             .selected(active)
             .disabled(disabled)
-            .accessibility_label(format!(
+            .accessibility_label(tr_format!(
                 "{}，{}",
+                "{}, {}",
                 shortcut::display(VOICE_MODIFIER_KEYS[i]),
-                if active { "已选择" } else { "未选择" }
+                if active {
+                    tr("已选择", "Selected")
+                } else {
+                    tr("未选择", "Not selected")
+                }
             ))
             .tooltip(if disabled {
-                "最多选择两个按键，先取消一个已选按键即可更换".to_owned()
+                tr(
+                    "最多选择两个按键，先取消一个已选按键即可更换",
+                    "You can select up to two keys. Deselect one first.",
+                )
+                .to_owned()
             } else {
                 shortcut::display(VOICE_MODIFIER_KEYS[i])
             })
@@ -314,7 +337,14 @@ fn panel(
                             .rounded(px(4.))
                             .bg(t.foreground.opacity(0.045)),
                     )
-                    .child(control_label(LABELS[i].into(), BODY_SIZE, FontWeight::NORMAL).flex_1())
+                    .child(
+                        control_label(
+                            shortcut::key_title(VOICE_MODIFIER_KEYS[i]).into(),
+                            BODY_SIZE,
+                            FontWeight::NORMAL,
+                        )
+                        .flex_1(),
+                    )
                     .when(active, |d| {
                         d.child(Icon::new(IconName::Check).size(px(12.)).text_color(t.ring))
                     }),
@@ -339,7 +369,10 @@ fn panel(
                 .rounded(px(10.))
                 .border_1()
                 .border_color(t.foreground.opacity(0.10))
-                .accessibility_label("Fn / 地球键（Windows 不支持）")
+                .accessibility_label(tr(
+                    "Fn / 地球键（Windows 不支持）",
+                    "Fn / Globe (unsupported on Windows)",
+                ))
                 .child(
                     row()
                         .gap(px(6.))
@@ -353,7 +386,7 @@ fn panel(
                                 .bg(t.foreground.opacity(0.045)),
                         )
                         .child(control_label(
-                            "地球键（Windows 不支持）".into(),
+                            tr("地球键（Windows 不支持）", "Globe (unsupported on Windows)").into(),
                             BODY_SIZE,
                             FontWeight::NORMAL,
                         )),
@@ -415,7 +448,7 @@ fn panel(
                 .border_color(t.border)
                 .child(
                     control_label(
-                        format!("已选 {count} / {}", limit(tap)).into(),
+                        tr_format!("已选 {count} / {}", "{count} / {} selected", limit(tap)).into(),
                         BODY_SIZE,
                         FontWeight::MEDIUM,
                     )
@@ -425,7 +458,7 @@ fn panel(
                 .child(
                     Button::new("voice-cancel")
                         .small()
-                        .body_label("取消")
+                        .body_label(tr("取消", "Cancel"))
                         .on_click(cx.listener(|popover, _, w, cx| popover.dismiss(w, cx))),
                 )
                 .child(
@@ -433,7 +466,7 @@ fn panel(
                         .small()
                         .primary()
                         .disabled(count == 0)
-                        .action_label("使用快捷键")
+                        .action_label(tr("使用快捷键", "Use shortcut"))
                         .on_click(cx.listener(move |popover, _, w, cx| {
                             if let Some(value) = chosen.value() {
                                 confirm(value, w, cx);

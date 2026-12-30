@@ -4,11 +4,14 @@ impl Dashboard {
     pub(super) fn global_keys(&self, cx: &Context<Self>) -> Div {
         let s = &self.settings;
         let defaults = if s.remote().is_g10() {
-            "电源键、返回 / 主页、菜单 / 背光"
+            tr(
+                "电源键、返回 / 主页、菜单 / 背光",
+                "Power, Back / Home and Menu / Backlight",
+            )
         } else if s.remote().supports("inputSource") {
-            "电源键、主页键、输入源键"
+            tr("电源键、主页键、输入源键", "Power, Home and Input")
         } else {
-            "电源键、主页键、TV 键"
+            tr("电源键、主页键、TV 键", "Power, Home and TV")
         };
         let key_label = |key: &str| mapping::mapping_name(s.remote(), key).to_owned();
         let mut group = column().gap(px(8.));
@@ -16,7 +19,7 @@ impl Dashboard {
         for (index, &source) in slots.iter().enumerate() {
             let mut choices = Vec::new();
             if index > 0 {
-                choices.push(("未设置".into(), String::new()));
+                choices.push((tr("未设置", "None").into(), String::new()));
             }
             for name in s.remote().physical_inputs() {
                 if name != "options"
@@ -26,13 +29,20 @@ impl Dashboard {
                 }
             }
             let symbol = source.map_or_else(|| Symbol::Unknown.icon(cx), mapping::symbol);
-            let selected = source.map_or_else(|| "未设置".into(), key_label);
+            let selected = source.map_or_else(|| tr("未设置", "None").into(), key_label);
             let old = source.map(str::to_owned);
             let remote = s.selected_remote.clone();
             let choice = select_button(("global-target", index), selected.clone(), cx)
                 .w(px(180.))
-                .accessibility_label(format!("全局按键 {}，{selected}", index + 1))
-                .tooltip("选择全局按键，在「按键」页配置动作")
+                .accessibility_label(tr_format!(
+                    "全局按键 {}，{selected}",
+                    "Global button {} · {selected}",
+                    index + 1
+                ))
+                .tooltip(tr(
+                    "选择全局按键，在「按键」页配置动作",
+                    "Choose a global button, then assign its action in Button Mapping",
+                ))
                 .disabled(index > 0 && slots[0].is_none());
             let owner = cx.weak_entity();
             let choice = choice.dropdown_menu(move |mut menu, _, _| {
@@ -66,8 +76,12 @@ impl Dashboard {
                     Button::new(("remove-global", index))
                         .ghost()
                         .size(px(24.))
-                        .accessibility_label(format!("删除全局按键 {}", index + 1))
-                        .tooltip("删除此全局按键")
+                        .accessibility_label(tr_format!(
+                            "删除全局按键 {}",
+                            "Remove global button {}",
+                            index + 1
+                        ))
+                        .tooltip(tr("删除此全局按键", "Remove this global button"))
                         .child(
                             Symbol::Remove
                                 .icon(cx)
@@ -81,23 +95,27 @@ impl Dashboard {
                         })),
                 )
             });
-            group = group.child(
-                row()
-                    .gap(px(8.))
-                    .child(
-                        row()
-                            .w(px(180.))
-                            .font_weight(FontWeight::MEDIUM)
-                            .when(source.is_none(), |d| {
-                                d.text_color(cx.theme().muted_foreground)
-                            })
-                            .child(symbol.size(px(15.)))
-                            .child(source.map_or_else(|| "未设置按键".into(), key_label)),
-                    )
-                    .child(div().flex_1().min_w(px(18.)))
-                    .child(choice)
-                    .child(remove),
-            );
+            group =
+                group.child(
+                    row()
+                        .gap(px(8.))
+                        .child(
+                            row()
+                                .w(px(180.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .when(source.is_none(), |d| {
+                                    d.text_color(cx.theme().muted_foreground)
+                                })
+                                .child(symbol.size(px(15.)))
+                                .child(source.map_or_else(
+                                    || tr("未设置按键", "No button").into(),
+                                    key_label,
+                                )),
+                        )
+                        .child(div().flex_1().min_w(px(18.)))
+                        .child(choice)
+                        .child(remove),
+                );
         }
         group = group.child(
             row().child(
@@ -106,7 +124,7 @@ impl Dashboard {
                     .small()
                     .h(px(16.))
                     .px(px(0.))
-                    .accessibility_label("增加全局按键")
+                    .accessibility_label(tr("增加全局按键", "Add global button"))
                     .disabled(s.current().globals.is_empty())
                     .child(
                         row()
@@ -120,7 +138,7 @@ impl Dashboard {
                                     .text_color(cx.theme().ring)
                                     .size(px(15.)),
                             )
-                            .child("增加全局按键"),
+                            .child(tr("增加全局按键", "Add global button")),
                     )
                     .on_click(cx.listener(|this, _, _, cx| {
                         if this.settings.add_global_slot() {
@@ -129,9 +147,9 @@ impl Dashboard {
                     })),
             ),
         );
-        card(Symbol::Global, "全局按键 · 当前遥控器", cx)
-            .child(div().text_color(cx.theme().muted_foreground).child(format!(
-                "仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为{defaults}。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置。语音键固定用于语音触发。")))
+        card(Symbol::Global, tr("全局按键 · 当前遥控器", "Global buttons for this remote"), cx)
+            .child(div().text_color(cx.theme().muted_foreground).child(tr_format!(
+                "仅对当前遥控器的所有方案和应用生效。前三项固定保留，默认为{defaults}。第一项必选，后两项可留空。可继续增加全局按键，各项按键不能重复。动作在「按键」页配置。语音键固定用于语音触发。", "Applies to all profiles and apps for this remote. The first three slots default to {defaults}. Only the first is required. Add more slots as needed, using each button once. Assign actions in Button Mapping. Voice is reserved for dictation.")))
             .child(group)
     }
 }

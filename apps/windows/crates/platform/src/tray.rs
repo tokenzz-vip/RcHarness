@@ -1,6 +1,7 @@
 //! The GPUI thread already pumps Win32 messages. Keep menu callbacks tiny and
 //! defer changes to the dashboard until after the native popup has returned.
-use super::{DISPLAY_NAME, TrayAction};
+use super::{TrayAction, display_name};
+use rcharness_core::language::{english, tr};
 use std::{
     cell::{Cell, RefCell},
     collections::VecDeque,
@@ -15,7 +16,7 @@ use windows::{
         },
         UI::{Shell::*, WindowsAndMessaging::*},
     },
-    core::{HSTRING, Owned, PCWSTR, w},
+    core::{HSTRING, Owned, w},
 };
 
 #[derive(Clone, Copy, Default, PartialEq, Eq)]
@@ -25,28 +26,29 @@ struct Status {
     mapping: bool,
     mouse: bool,
     dark: bool,
+    english: bool,
 }
 
 impl Status {
     fn description(self) -> String {
         let connection = if self.connected {
-            "遥控器已连接"
+            tr("遥控器已连接", "Remote connected")
         } else {
-            "遥控器未连接"
+            tr("遥控器未连接", "Remote disconnected")
         };
         let voice = if self.voice_ready {
-            " · 语音已就绪"
+            tr(" · 语音已就绪", " · Voice ready")
         } else {
             ""
         };
         let mode = if self.mouse {
-            "鼠标模式"
+            tr("鼠标模式", "Mouse mode")
         } else if self.mapping {
-            "映射模式"
+            tr("映射模式", "Mapping mode")
         } else {
-            "原生模式"
+            tr("原生模式", "Native mode")
         };
-        format!("{DISPLAY_NAME} · {connection}{voice} · {mode}")
+        format!("{} · {connection}{voice} · {mode}", display_name())
     }
 }
 
@@ -117,35 +119,37 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
         STATE.with_borrow(|state| {
-            let title = HSTRING::from(format!("{DISPLAY_NAME} · {}", state.model));
-            let open = HSTRING::from(format!("打开{DISPLAY_NAME}"));
-            let quit = HSTRING::from(format!("退出{DISPLAY_NAME}"));
+            let title = format!("{} · {}", display_name(), state.model);
             let items = [
-                (0, PCWSTR(title.as_ptr()), MF_GRAYED),
-                (1, PCWSTR(open.as_ptr()), MF_STRING),
-                (6, w!("设置向导"), MF_STRING),
-                (0, PCWSTR::null(), MF_SEPARATOR),
+                (0, title.as_str(), MF_GRAYED),
+                (1, tr("打开逍遥控", "Open RcHarness"), MF_STRING),
+                (6, tr("设置向导", "Setup wizard"), MF_STRING),
+                (0, "", MF_SEPARATOR),
                 (
                     2,
                     if state.mapping {
-                        w!("模式：映射")
+                        tr("模式：映射", "Mode: Mapping")
                     } else {
-                        w!("模式：原生")
+                        tr("模式：原生", "Mode: Native")
                     },
                     MF_STRING,
                 ),
                 (
                     5,
-                    w!("鼠标模式"),
+                    tr("鼠标模式", "Mouse mode"),
                     if state.mouse { MF_CHECKED } else { MF_STRING },
                 ),
-                (3, w!("查看快捷键"), MF_STRING),
-                (7, w!("恢复当前方案的默认映射"), MF_STRING),
-                (0, PCWSTR::null(), MF_SEPARATOR),
-                (8, w!("GitHub"), MF_STRING),
-                (9, w!("官网"), MF_STRING),
-                (0, PCWSTR::null(), MF_SEPARATOR),
-                (4, PCWSTR(quit.as_ptr()), MF_STRING),
+                (3, tr("查看快捷键", "Show shortcuts"), MF_STRING),
+                (
+                    7,
+                    tr("恢复当前方案的默认映射", "Reset current profile"),
+                    MF_STRING,
+                ),
+                (0, "", MF_SEPARATOR),
+                (8, "GitHub", MF_STRING),
+                (9, tr("官网", "Website"), MF_STRING),
+                (0, "", MF_SEPARATOR),
+                (4, tr("退出逍遥控", "Quit RcHarness"), MF_STRING),
             ];
             for (id, label, mut flags) in items {
                 if (state.guide && matches!(id, 2 | 3 | 5 | 7))
@@ -153,7 +157,7 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
                 {
                     flags |= MF_GRAYED;
                 }
-                let _ = AppendMenuW(menu, flags, id, label);
+                let _ = AppendMenuW(menu, flags, id, &HSTRING::from(label));
             }
         });
         let mut cursor = POINT::default();
@@ -270,12 +274,12 @@ impl Tray {
                 },
                 ..Default::default()
             };
-            for (dst, src) in info.szTip.iter_mut().zip(DISPLAY_NAME.encode_utf16()) {
+            for (dst, src) in info.szTip.iter_mut().zip(display_name().encode_utf16()) {
                 *dst = src;
             }
             if !Shell_NotifyIconW(NIM_ADD, &info).as_bool() {
                 let _ = DestroyWindow(hwnd);
-                return Err("无法添加系统托盘图标".into());
+                return Err(tr("无法添加系统托盘图标", "Could not add the tray icon").into());
             }
             Ok(Self {
                 info,
@@ -309,6 +313,7 @@ impl Tray {
             connected,
             voice_ready,
             dark: !mouse && DARK.get(),
+            english: english(),
         };
         let previous = self.status.replace(Some(status));
         if previous == Some(status) {

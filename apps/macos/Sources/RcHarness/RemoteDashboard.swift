@@ -33,7 +33,10 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var operationMode: ControllerOperationMode = .mapping
     @Published var mouseModeEnabled = false
     @Published private(set) var mouseSettings = RemoteMouseSettings()
-    @Published var voiceStatus = "遥控器麦克风未连接"
+    @Published private var voiceStatusMessage = "遥控器麦克风未连接"
+    var voiceStatus: String {
+        remoteProfile.adapter == .siriRemote ? siriMicrophoneStatus.detail : localizedVoiceStatus(voiceStatusMessage)
+    }
     @Published private(set) var siriMicrophoneStatus = SiriMicrophoneStatus.disabled
     @Published var pausedSiriProfile: RemoteProfile?
     private var siriAudio: SiriAudioSettings
@@ -255,6 +258,13 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var showDockIcon: Bool { didSet { defaults.set(showDockIcon, forKey: SettingsKeys.showDockIcon); NSApp.setActivationPolicy(showDockIcon ? .regular : .accessory) } }
     @Published var showKeyProfilePrefix: Bool { didSet { defaults.set(showKeyProfilePrefix, forKey: SettingsKeys.showKeyProfilePrefix) } }
     @Published var openAtLaunch: Bool { didSet { defaults.set(openAtLaunch, forKey: SettingsKeys.openAtLaunch) } }
+    @Published var appLanguage: AppLanguage {
+        didSet {
+            defaults.set(appLanguage.rawValue, forKey: SettingsKeys.appLanguage)
+            appLanguage.apply()
+            onLanguageChange?()
+        }
+    }
     @Published var themeMode: AppThemeMode {
         didSet {
             defaults.set(themeMode.rawValue, forKey: SettingsKeys.themeMode)
@@ -309,6 +319,7 @@ final class RemoteDashboardModel: ObservableObject {
     var onEndPausedSiriLive: (() -> Void)?
     var onVoiceTriggerChange: (() -> Void)?
     var onRemoteProfileChange: ((RemoteProfile) -> Void)?
+    var onLanguageChange: (() -> Void)?
     var onThemeModeChange: ((AppThemeMode) -> Void)?
 
     /// - Parameter mapping: used only on first launch, as the default profile's mapping.
@@ -348,11 +359,11 @@ final class RemoteDashboardModel: ObservableObject {
         showDockIcon = defaults.object(forKey: SettingsKeys.showDockIcon) as? Bool ?? true
         showKeyProfilePrefix = defaults.bool(forKey: SettingsKeys.showKeyProfilePrefix)
         openAtLaunch = defaults.object(forKey: SettingsKeys.openAtLaunch) as? Bool ?? true
+        appLanguage = AppLanguage(preference: defaults.string(forKey: SettingsKeys.appLanguage))
         themeMode = defaults.string(forKey: SettingsKeys.themeMode).flatMap(AppThemeMode.init(rawValue:)) ?? .system
         colorMode = AppColorMode.resolve(defaults.string(forKey: SettingsKeys.colorMode))
         selectedProfileID = defaults.string(forKey: SettingsKeys.selectedProfileID).flatMap(UUID.init(uuidString:))
         setup.configure(for: remoteProfile, useRemoteMicrophone: useRemoteMicrophone)
-        if remoteProfile.adapter == .siriRemote { voiceStatus = "遥控器麦克风未启用" }
         defaults.set(prefersRemoteMicrophone, forKey: SettingsKeys.useRemoteMicrophone)
         let legacyBindings = defaults.integer(forKey: SettingsKeys.profileBindingsVersion) < 2
         let hasSavedConfiguration = reader.contains(SettingsKeys.Stored.harnesses)
@@ -450,7 +461,7 @@ final class RemoteDashboardModel: ObservableObject {
         editorVisible = false
         setConnected(false)
         siriMicrophoneStatus = .disabled
-        setVoice(status: profile.adapter == .siriRemote ? "遥控器麦克风未启用" : "遥控器麦克风未连接", ready: false, battery: nil)
+        setVoice(status: "遥控器麦克风未连接", ready: false, battery: nil)
         voiceDiagnostics = ""
         settingsWrites.batch {
             persistRemoteKeyConfiguration()
@@ -533,7 +544,7 @@ final class RemoteDashboardModel: ObservableObject {
         default: break
         }
         siriMicrophoneStatus = status
-        setVoiceStatus(status.detail, ready: status == .liveReady)
+        setVoiceReady(status == .liveReady)
     }
 
     func setAccessoryBatteryLevel(_ level: Float?, for profile: RemoteProfile) {
@@ -543,13 +554,13 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func setVoice(status: String, ready: Bool, battery: Float?) {
-        setVoiceStatus(status, ready: ready)
+        if voiceStatusMessage != status { voiceStatusMessage = status }
+        setVoiceReady(ready)
         // A G10 voice status change must not overwrite the accessory battery.
         if !remoteProfile.usesAccessoryBattery, reportedBatteryLevel != battery { reportedBatteryLevel = battery }
     }
 
-    private func setVoiceStatus(_ status: String, ready: Bool) {
-        if voiceStatus != status { voiceStatus = status }
+    private func setVoiceReady(_ ready: Bool) {
         if voiceReady != ready { voiceReady = ready }
         if ready { resolveNotices(from: .voiceConnection) }
     }
@@ -575,11 +586,11 @@ final class RemoteDashboardModel: ObservableObject {
     }
     var audioOutputDescription: String {
         switch audioOutputState {
-        case .preparing: "正在准备音频设备"
-        case .streaming: "正在传输语音"
-        case .draining: "正在输出尾音"
-        case .failed: "输出失败"
-        case .idle: selectedOutputAvailable ? "设备可用" : "等待音频设备"
+        case .preparing: tr("正在准备音频设备", "Preparing audio device")
+        case .streaming: tr("正在传输语音", "Streaming audio")
+        case .draining: tr("正在输出尾音", "Finishing playback")
+        case .failed: tr("输出失败", "Output failed")
+        case .idle: selectedOutputAvailable ? tr("设备可用", "Device available") : tr("等待音频设备", "Waiting for audio device")
         }
     }
     var effectiveMapping: RemoteMapping { globalButtons.applying(to: mapping, profile: remoteProfile, voiceTapAvailable: voiceTapAvailable) }
@@ -685,11 +696,11 @@ final class RemoteDashboardModel: ObservableObject {
         guard draft.remoteProfile.id == remoteProfile.id,
               draft.isGlobal == isGlobalInput(draft.input),
               draft.input == .options || draft.isGlobal || draft.profileID == selectedProfileID else {
-            postNotice("当前遥控器或按键方案已切换，请取消后重新编辑。", level: .warning)
+            postNotice(tr("当前遥控器或按键方案已切换，请取消后重新编辑。", "The remote or profile changed. Cancel and edit again."), level: .warning)
             return false
         }
         if draft.hasIncompleteShortcut {
-            postNotice("请为选择了「录制的快捷键」的触发方式设置快捷键。", level: .warning)
+            postNotice(tr("请为选择了「录制的快捷键」的触发方式设置快捷键。", "Assign a shortcut to each trigger set to Recorded shortcut."), level: .warning)
             return false
         }
         settingsWrites.batch {
@@ -729,7 +740,7 @@ final class RemoteDashboardModel: ObservableObject {
             mapping = .defaults(for: remoteProfile, macros: macros)
         }
         persistMapping()
-        postNotice("已恢复当前按键方案的默认映射", level: .success)
+        postNotice(tr("已恢复当前按键方案的默认映射", "Restored default mappings for this profile."), level: .success)
     }
 
     // MARK: Key profiles
@@ -740,16 +751,19 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func profileDisplayName(_ profile: SavedKeyProfile) -> String {
-        profileDisplayPrefix + profile.name
+        profileDisplayPrefix + profile.displayName
     }
 
     /// Profile names must be non-empty and unique, ignoring surrounding
     /// whitespace and letter case.
     func profileNameError(_ name: String, excluding id: UUID? = nil) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "方案名称不能为空" }
-        if profiles.contains(where: { $0.id != id && $0.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return "已存在同名方案，请使用其他名称"
+        guard !trimmed.isEmpty else { return tr("方案名称不能为空", "Enter a profile name.") }
+        if profiles.contains(where: { profile in
+            profile.id != id && (profile.name.trimmingCharacters(in: .whitespacesAndNewlines).caseInsensitiveCompare(trimmed) == .orderedSame
+                || profile.displayName.caseInsensitiveCompare(trimmed) == .orderedSame)
+        }) {
+            return tr("已存在同名方案，请使用其他名称", "That profile name is already in use.")
         }
         return nil
     }
@@ -763,17 +777,19 @@ final class RemoteDashboardModel: ObservableObject {
         let profile = SavedKeyProfile(name: name, mapping: mapping)
         profiles.append(profile)
         activateProfile(profile.id)
-        postNotice("已创建按键方案「\(profileDisplayName(profile))」", level: .success)
+        postNotice(tr("已创建按键方案「\(profileDisplayName(profile))」", "Created profile “\(profileDisplayName(profile))”"), level: .success)
         return true
     }
     @discardableResult
     func duplicateProfile(_ id: UUID) -> UUID? {
         guard let source = profiles.first(where: { $0.id == id }) else { return nil }
-        let name = uniqueName(source.name + "的复制", existingNames: profiles.map(\.name), fallback: "新方案")
+        let name = uniqueName(source.displayName + tr("的复制", " copy"),
+                              existingNames: profiles.flatMap { [$0.name, $0.displayName] },
+                              fallback: tr("新方案", "New profile"))
         let copy = SavedKeyProfile(name: name, mapping: source.mapping)
         profiles.append(copy)
         activateProfile(copy.id)
-        postNotice("已复制按键方案「\(profileDisplayName(copy))」", level: .success)
+        postNotice(tr("已复制按键方案「\(profileDisplayName(copy))」", "Duplicated profile “\(profileDisplayName(copy))”"), level: .success)
         return copy.id
     }
     @discardableResult
@@ -784,6 +800,7 @@ final class RemoteDashboardModel: ObservableObject {
             return false
         }
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if profiles[index].displayName == trimmed { return true }
         if profiles[index].name != trimmed { profiles[index].protectedBuiltInID = nil }
         profiles[index].name = trimmed
         return true
@@ -800,7 +817,7 @@ final class RemoteDashboardModel: ObservableObject {
         } else {
             persistRemoteKeyConfiguration()
         }
-        postNotice("已将「\(profileDisplayName(profile))」设为当前型号的默认方案", level: .success)
+        postNotice(tr("已将「\(profileDisplayName(profile))」设为当前型号的默认方案", "“\(profileDisplayName(profile))” is now the default for this remote."), level: .success)
     }
     func activateProfile(_ id: UUID?) {
         let id = id ?? defaultProfileID
@@ -822,7 +839,7 @@ final class RemoteDashboardModel: ObservableObject {
         profileDisplayPrefix + activeProfileName
     }
     var activeProfileName: String {
-        profiles.first(where: { $0.id == selectedProfileID })?.name ?? "默认方案"
+        profiles.first(where: { $0.id == selectedProfileID })?.displayName ?? tr("默认方案", "Default profile")
     }
     func boundHarnesses(for profileID: UUID) -> [HarnessConfiguration] {
         harnesses.filter { $0.profileID == profileID }
@@ -838,7 +855,9 @@ final class RemoteDashboardModel: ObservableObject {
             if profileID != nil { activateHarness(harnessID) }
             else { activateProfile(nil) }
         }
-        postNotice(profileID == nil ? "已解除 \(harnesses[index].name) 的方案绑定" : "已更新 \(harnesses[index].name) 的按键方案", level: .success)
+        postNotice(profileID == nil
+                   ? tr("已解除 \(harnesses[index].name) 的方案绑定", "Unlinked the profile for \(harnesses[index].name)")
+                   : tr("已更新 \(harnesses[index].name) 的按键方案", "Updated the profile for \(harnesses[index].name)"), level: .success)
         return true
     }
     func activateHarness(_ id: String?) {
@@ -880,7 +899,7 @@ final class RemoteDashboardModel: ObservableObject {
         if let index = harnesses.firstIndex(where: { $0.matches(applicationPath: url.path, bundleIdentifier: identifier) }) {
             harnesses[index].applicationPath = url.path
             harnesses[index].isEnabled = true
-            postNotice("「\(harnesses[index].name)」已在应用列表中", level: .warning)
+            postNotice(tr("「\(harnesses[index].name)」已在应用列表中", "“\(harnesses[index].name)” is already in the app list."), level: .warning)
             return harnesses[index].id
         }
         let name = bundle?.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String
@@ -888,14 +907,14 @@ final class RemoteDashboardModel: ObservableObject {
             ?? url.deletingPathExtension().lastPathComponent
         let harness = HarnessConfiguration(id: UUID().uuidString, name: name, bundleIdentifier: identifier, applicationPath: url.path)
         harnesses.append(harness)
-        postNotice("已添加 \(name)，请选择要绑定的按键方案", level: .warning)
+        postNotice(tr("已添加 \(name)，请选择要绑定的按键方案", "Added \(name). Choose a profile for it."), level: .warning)
         return harness.id
     }
     func removeHarness(_ id: String) {
         guard let harness = harnesses.first(where: { $0.id == id }), !harness.isBuiltIn else { return }
         if selectedHarnessID == id { activateProfile(nil) }
         harnesses.removeAll { $0.id == id }
-        postNotice("已移除「\(harness.name)」的应用绑定", level: .success)
+        postNotice(tr("已移除「\(harness.name)」的应用绑定", "Removed the binding for “\(harness.name)”"), level: .success)
     }
     func canDeleteProfile(_ id: UUID) -> Bool {
         guard id != SavedKeyProfile.defaultID,
@@ -1072,6 +1091,9 @@ final class RemoteDashboardModel: ObservableObject {
 
     func saveCustomMacroTag(name: String, id: String? = nil) throws {
         let name = try MacroTag.validatedName(name, in: macroTags, excluding: id)
+        if MacroTag.general.displayName.compare(name, options: [.caseInsensitive, .widthInsensitive]) == .orderedSame {
+            throw MacroTagError.duplicateName
+        }
         var tags = customMacroTags
         if let id {
             let index = try customMacroTagIndex(id)
@@ -1120,7 +1142,7 @@ final class RemoteDashboardModel: ObservableObject {
 
     @discardableResult
     func addMacro(tagIDs: Set<String> = [MacroTag.general.id]) -> UUID {
-        let macro = SavedMacro(name: SavedMacro.uniqueName("新组合动作", existingNames: macros.map(\.name)),
+        let macro = SavedMacro(name: SavedMacro.uniqueName(tr("新组合动作", "New macro"), existingNames: macros.map(\.name)),
                                tagIDs: tagIDs.intersection(macroTags.map(\.id)))
         macros.append(macro)
         return macro.id
@@ -1134,9 +1156,12 @@ final class RemoteDashboardModel: ObservableObject {
 
     func macroNameError(_ name: String, excluding id: UUID) -> String? {
         let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return "组合动作名称不能为空" }
-        if macros.contains(where: { $0.id != id && $0.name.caseInsensitiveCompare(trimmed) == .orderedSame }) {
-            return "已存在同名组合动作，请使用其他名称"
+        guard !trimmed.isEmpty else { return tr("组合动作名称不能为空", "Enter a macro name.") }
+        if macros.contains(where: { macro in
+            macro.id != id && (macro.name.caseInsensitiveCompare(trimmed) == .orderedSame
+                || macro.displayName.caseInsensitiveCompare(trimmed) == .orderedSame)
+        }) {
+            return tr("已存在同名组合动作，请使用其他名称", "That macro name is already in use.")
         }
         return nil
     }
@@ -1148,7 +1173,8 @@ final class RemoteDashboardModel: ObservableObject {
             postNotice(error, level: .error)
             return false
         }
-        macros[index].name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmed = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        if macros[index].displayName != trimmed { macros[index].name = trimmed }
         return true
     }
 
@@ -1166,7 +1192,7 @@ final class RemoteDashboardModel: ObservableObject {
         guard let index = macros.firstIndex(where: { $0.id == id }) else { return false }
         for step in steps where step.mapping.action == .macro {
             if let childID = step.mapping.referenceID.flatMap(UUID.init(uuidString:)), !canNestMacro(childID, in: id) {
-                postNotice("组合动作不能引用自身或形成循环引用", level: .error)
+                postNotice(tr("组合动作不能引用自身或形成循环引用", "A macro can’t refer to itself or create a cycle."), level: .error)
                 return false
             }
         }
@@ -1179,10 +1205,10 @@ final class RemoteDashboardModel: ObservableObject {
     }
 
     func mappingTitle(_ value: ButtonMapping) -> String {
-        if value.action == .recordedShortcut { return value.shortcut?.label ?? "选择快捷键" }
-        if value.action == .openApplication { return value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? "选择应用" }
-        if value.action == .phrase { return phrase(for: value.referenceID)?.title ?? "选择常用语" }
-        if value.action == .macro { return macro(for: value.referenceID)?.name ?? "选择组合动作" }
+        if value.action == .recordedShortcut { return value.shortcut?.localizedLabel ?? tr("选择快捷键", "Choose shortcut") }
+        if value.action == .openApplication { return value.applicationPath.map { URL(fileURLWithPath: $0).deletingPathExtension().lastPathComponent } ?? tr("选择应用", "Choose app") }
+        if value.action == .phrase { return phrase(for: value.referenceID)?.displayTitle ?? tr("选择常用语", "Choose phrase") }
+        if value.action == .macro { return macro(for: value.referenceID)?.displayName ?? tr("选择组合动作", "Choose macro") }
         return value.action.label
     }
 
@@ -1286,7 +1312,7 @@ final class RemoteDashboardModel: ObservableObject {
 
     func installMicrophone() { onInstallMicrophone?() }
     func uninstallMicrophone() { onUninstallMicrophone?() }
-    func rescan() { postNotice("正在重新连接遥控器", level: .information); onRescan?() }
+    func rescan() { postNotice(tr("正在重新连接遥控器", "Reconnecting to remote"), level: .information); onRescan?() }
     func toggleMode() { onToggleMode?() }
     func toggleMouseMode() { onSetMouseMode?(!mouseModeEnabled) }
     func refreshDevices(forceReload: Bool = false) {
@@ -1322,9 +1348,9 @@ final class RemoteDashboardModel: ObservableObject {
     func setLoginEnabled(_ enabled: Bool) {
         do {
             if enabled { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
-            if SMAppService.mainApp.status == .requiresApproval { postNotice("请在系统设置 → 通用 → 登录项中允许「\(AppInfo.displayName)」。", level: .warning, recoveryAction: .loginItems) }
+            if SMAppService.mainApp.status == .requiresApproval { postNotice(tr("请在系统设置 → 通用 → 登录项中允许「\(AppInfo.displayName)」。", "Allow “\(AppInfo.displayName)” in System Settings → General → Login Items."), level: .warning, recoveryAction: .loginItems) }
         } catch {
-            postNotice("无法更改登录项：" + error.localizedDescription, level: .error, recoveryAction: .loginItems)
+            postNotice(tr("无法更改登录项：", "Couldn’t change login items: ") + error.localizedDescription, level: .error, recoveryAction: .loginItems)
         }
         loginEnabled = SMAppService.mainApp.status == .enabled
     }
@@ -1357,12 +1383,12 @@ final class RemoteDashboardModel: ObservableObject {
                 self.testOutput = nil
             case .idle:
                 self.resolveNotices(from: .testTone)
-                self.postNotice("测试音发送完成，请在目标语音应用中检查麦克风输入电平。", level: .success)
+                self.postNotice(tr("测试音发送完成，请在目标语音应用中检查麦克风输入电平。", "Test tone sent. Check the microphone level in your dictation app."), level: .success)
                 self.testOutput = nil
             default: break
             }
         }
-        postNotice("正在向接收设备发送 1 秒测试音，请在目标语音应用中观察麦克风输入电平。", level: .information, source: .testTone)
+        postNotice(tr("正在向接收设备发送 1 秒测试音，请在目标语音应用中观察麦克风输入电平。", "Sending a one-second test tone. Watch the microphone level in your dictation app."), level: .information, source: .testTone)
         output.begin()
         guard output.failure == nil else { return }
         // Less than the bounded live queue; four blocks deliver exactly one second.
@@ -1385,7 +1411,7 @@ final class RemoteDashboardModel: ObservableObject {
     }
     func copyDiagnostics() {
         copy(diagnosticsText)
-        postNotice("诊断信息已复制", level: .success)
+        postNotice(tr("诊断信息已复制", "Diagnostics copied"), level: .success)
     }
     var diagnosticsText: String {
         [

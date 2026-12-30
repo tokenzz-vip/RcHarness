@@ -15,9 +15,12 @@ use gpui_kit::{
 };
 use library::Library;
 use notice::NoticeSource;
+use preferences::localize_status;
+use rcharness_core::language::{AppLanguage, english, tr};
 use rcharness_core::model::Action;
 use rcharness_core::model::*;
-use rcharness_platform::{self as platform, DISPLAY_NAME};
+use rcharness_core::tr_format;
+use rcharness_platform as platform;
 use runtime::Runtime;
 use std::{
     path::PathBuf,
@@ -50,7 +53,7 @@ const BODY_SIZE: f32 = 13.;
 const CAPTION_SIZE: f32 = 12.;
 
 fn product_name() -> String {
-    format!("{DISPLAY_NAME} · RcHarness")
+    tr("逍遥控 · RcHarness", "RcHarness").to_owned()
 }
 
 // GPUI sets its own font size inside Button and PopupMenu. Style the visible
@@ -116,6 +119,7 @@ enum Page {
 }
 
 pub struct Dashboard {
+    language: AppLanguage,
     settings: Settings,
     path: PathBuf,
     page: Page,
@@ -176,10 +180,19 @@ fn session_settings(path: &std::path::Path) -> (Settings, String) {
         match Settings::load(path) {
             Ok(s) => (s, String::new()),
             Err(e) => match Settings::restore(path) {
-                Ok(s) => (s, format!("配置损坏，已读取上次备份 · {e}")),
+                Ok(s) => (
+                    s,
+                    tr_format!(
+                        "配置损坏，已读取上次备份 · {e}",
+                        "Configuration damaged. Loaded the last backup · {e}"
+                    ),
+                ),
                 Err(_) => (
                     Settings::default(),
-                    format!("配置不可用，正在使用默认方案 · {e}"),
+                    tr_format!(
+                        "配置不可用，正在使用默认方案 · {e}",
+                        "Configuration unavailable. Using defaults · {e}"
+                    ),
                 ),
             },
         }
@@ -192,9 +205,17 @@ fn session_settings(path: &std::path::Path) -> (Settings, String) {
     (settings, status)
 }
 
+fn apply_language(language: AppLanguage, window: &mut Window) {
+    language.apply(&platform::system_language());
+    gpui_kit::component::set_locale(tr("zh-CN", "en"));
+    window.set_window_title(platform::display_name());
+}
+
 impl Dashboard {
     pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let path = path();
+        let language = AppLanguage::load(&path);
+        apply_language(language, window);
         let (settings, status) = session_settings(&path);
         theme(&settings, cx);
         let guide = (!settings.setup_done).then(|| guide::resume(&path));
@@ -268,6 +289,7 @@ impl Dashboard {
         .detach();
         cx.on_release(|this, _| this.shutdown()).detach();
         let mut dashboard = Self {
+            language,
             page: if settings.setup_done {
                 Page::Mapping
             } else {
@@ -311,14 +333,19 @@ impl Dashboard {
         let exe = app.exe.clone();
         let existing = platform::program::selected(&exe);
         let label = if existing.is_some() {
-            "解除启动"
+            tr("解除启动", "Unlink")
         } else {
-            "选择程序"
+            tr("选择程序", "Choose app")
         };
         let tooltip = existing
             .as_ref()
             .map(|p| p.to_string_lossy().into_owned())
-            .unwrap_or_else(|| format!("选择 {exe}，允许通过按键启动该程序。仅保存在本机。"));
+            .unwrap_or_else(|| {
+                tr_format!(
+                    "选择 {exe}，允许通过按键启动该程序。仅保存在本机。",
+                    "Select {exe} to launch it with a button. The path stays on this PC."
+                )
+            });
         Button::new(("program", i))
             .small()
             .ghost()
@@ -327,7 +354,9 @@ impl Dashboard {
             .on_click(cx.listener(move |this, _, _, cx| {
                 if existing.is_some() {
                     match platform::program::set(&exe, None) {
-                        Ok(()) => this.notices.success("已解除启动文件"),
+                        Ok(()) => this
+                            .notices
+                            .success(tr("已解除启动文件", "Launch file unlinked")),
                         Err(e) => this.notices.error(e),
                     }
                     cx.notify();
@@ -337,7 +366,10 @@ impl Dashboard {
                     files: true,
                     directories: false,
                     multiple: false,
-                    prompt: Some(format!("选择允许启动的 {exe}").into()),
+                    prompt: Some(
+                        tr_format!("选择允许启动的 {exe}", "Choose the copy of {exe} to launch")
+                            .into(),
+                    ),
                 });
                 let exe = exe.clone();
                 this.backup_task = Some(cx.spawn(async move |view, cx| {
@@ -346,11 +378,14 @@ impl Dashboard {
                             platform::program::set(&exe, Some(&paths[0]))
                         }
                         Ok(Ok(_)) => return,
-                        _ => Err("无法选择程序".into()),
+                        _ => Err(tr("无法选择程序", "Could not select the app").into()),
                     };
                     let _ = view.update(cx, |this, cx| {
                         match result {
-                            Ok(()) => this.notices.success(format!("现可通过按键启动 {exe}")),
+                            Ok(()) => this.notices.success(tr_format!(
+                                "现可通过按键启动 {exe}",
+                                "You can now launch {exe} with a button."
+                            )),
                             Err(e) => this.notices.error(e),
                         }
                         cx.notify();
@@ -365,7 +400,8 @@ impl Dashboard {
             .as_ref()
             .is_some_and(feedback::Feedback::is_submitting)
         {
-            self.notices.info("正在提交反馈，请稍候");
+            self.notices
+                .info(tr("正在提交反馈，请稍候", "Sending feedback. Please wait."));
             cx.notify();
             return true;
         }
@@ -408,7 +444,9 @@ impl Dashboard {
         let saved = result.is_ok();
         match result {
             Ok(()) => self.runtime.dirty = None,
-            Err(e) => self.notices.error(format!("保存失败 · {e}")),
+            Err(e) => self
+                .notices
+                .error(tr_format!("保存失败 · {e}", "Could not save · {e}")),
         }
         cx.notify();
         saved
@@ -421,7 +459,10 @@ impl Dashboard {
         self.cancel();
         match self.settings.commit_import(&self.path, &preview.settings) {
             Err(e) => {
-                preview.error = Some(format!("替换失败 · {e}"));
+                preview.error = Some(tr_format!(
+                    "替换失败 · {e}",
+                    "Could not replace settings · {e}"
+                ));
                 self.pending = Some(preview);
             }
             Ok(next) => {
@@ -432,8 +473,10 @@ impl Dashboard {
                 self.runtime.reconnect(&self.settings, self.guide.as_ref());
                 theme(&self.settings, cx);
                 self.navigate(Page::Settings, window, cx);
-                self.notices
-                    .warn("配置已替换，请确认按键与音频设置后再开启映射。");
+                self.notices.warn(tr(
+                    "配置已替换，请确认按键与音频设置后再开启映射。",
+                    "Settings replaced. Check buttons and audio before enabling mapping.",
+                ));
             }
         }
         cx.notify();

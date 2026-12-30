@@ -52,6 +52,8 @@ enum DefaultPhrases {
                "Please prepare a concise handoff covering the goal, current progress, key decisions, relevant files, validation results, and remaining tasks."),
     ]
 
+    static let byID = Dictionary(uniqueKeysWithValues: all.map { ($0.id, $0) })
+
     static func addingMissing(to phrases: [SavedPhrase]) -> [SavedPhrase] {
         var result = phrases
         for var preset in all {

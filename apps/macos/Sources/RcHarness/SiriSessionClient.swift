@@ -62,7 +62,10 @@ final class SiriSessionClient: SiriRemoteAudioTransport {
     private(set) var canResumeLive = false
     private(set) var awaitingLiveControl = false
     private let schedule: RemoteVoiceSessionController.Scheduler
-    private static let unavailable = "无法连接后台实时诊断。请检查后台运行许可，刚更新应用时请稍后重试。"
+    private static var unavailable: String {
+        tr("无法连接后台实时诊断。请检查后台运行许可，刚更新应用时请稍后重试。",
+           "Couldn’t connect to live diagnostics. Check that background activity is allowed. If you just updated, try again shortly.")
+    }
 
     init(schedule: @escaping RemoteVoiceSessionController.Scheduler = RemoteVoiceSessionController.mainQueue) {
         self.schedule = schedule
@@ -78,7 +81,7 @@ final class SiriSessionClient: SiriRemoteAudioTransport {
     }
 
     func prepareLive(receive: @escaping (SiriRemoteTransportEvent) -> Void) {
-        guard let product else { receive(.failure("请先选择 Siri Remote。")); return }
+        guard let product else { receive(.failure(tr("请先选择 Siri Remote。", "Select a Siri Remote first."))); return }
         session = receive
         discover(activation: product)
     }
@@ -207,7 +210,7 @@ final class SiriSessionClient: SiriRemoteAudioTransport {
 
     func open(source: SiriRemoteSource, receive: @escaping (SiriRemoteTransportEvent) -> Void) {
         guard canResumeLive, source.productID == product, press == nil else {
-            receive(.failure("请检查当前 Siri Remote 和实时诊断状态。"))
+            receive(.failure(tr("请检查当前 Siri Remote 和实时诊断状态。", "Check the selected Siri Remote and live diagnostics.")))
             return
         }
         let token = UUID()

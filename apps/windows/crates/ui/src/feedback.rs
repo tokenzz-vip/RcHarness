@@ -45,15 +45,21 @@ impl Draft {
     fn new(title: &str, body: &str, diagnostics: Option<&str>) -> Result<Self, &'static str> {
         let (title, body) = (title.trim(), body.trim());
         if title.is_empty() || body.is_empty() {
-            return Err("请填写标题和问题描述");
+            return Err(tr("请填写标题和问题描述", "Enter a title and description."));
         }
         if title.len() > 240 || title.chars().any(char::is_control) {
-            return Err("请将标题缩短至 240 字节以内，并移除换行");
+            return Err(tr(
+                "请将标题缩短至 240 字节以内，并移除换行",
+                "Use a single-line title of up to 240 bytes.",
+            ));
         }
         let context = diagnostics.map_or_else(version_label, str::to_owned);
         let body = format!("{body}\n\n---\n{context}");
         if body.len() > 12_000 || body.contains('\0') {
-            return Err("请缩短描述或取消附上诊断信息，正文最多 12,000 字节");
+            return Err(tr(
+                "请缩短描述或取消附上诊断信息，正文最多 12,000 字节",
+                "Shorten your description or remove diagnostics. The limit is 12,000 bytes.",
+            ));
         }
         let mut url = format!("{ISSUE_URL}?title={}", query_value(title));
         let encoded = query_value(&body);
@@ -81,7 +87,12 @@ pub(super) struct Feedback {
 
 impl Feedback {
     pub(super) fn new(w: &mut Window, cx: &mut Context<Dashboard>) -> Self {
-        let title = cx.new(|cx| InputState::new(w, cx).placeholder("简要概括问题或建议"));
+        let title = cx.new(|cx| {
+            InputState::new(w, cx).placeholder(tr(
+                "简要概括问题或建议",
+                "Summarize your issue or suggestion",
+            ))
+        });
         let body = cx.new(|cx| TextareaState::new(w, cx).rows(4));
         cx.subscribe(&title, |_, _, _: &InputEvent, cx| cx.notify())
             .detach();
@@ -115,9 +126,15 @@ impl Feedback {
             cx.open_url(&draft.url);
             form.message = Some(
                 if draft.paste_body {
-                    "正文已复制，请粘贴到 GitHub 的描述栏后发布。"
+                    tr(
+                        "正文已复制，请粘贴到 GitHub 的描述栏后发布。",
+                        "Copied. Paste the text into the description on GitHub before posting.",
+                    )
                 } else {
-                    "已打开 GitHub，请在浏览器中确认发布。"
+                    tr(
+                        "已打开 GitHub，请在浏览器中确认发布。",
+                        "GitHub is open. Confirm your post in the browser.",
+                    )
                 }
                 .into(),
             );
@@ -155,27 +172,36 @@ impl Feedback {
     }
 
     fn form(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        let page = column().gap(px(16.)).child(dialog_title("提交反馈"));
+        let page = column()
+            .gap(px(16.))
+            .child(dialog_title(tr("提交反馈", "Send feedback")));
         if let Submission::Published(number) = self.submission {
-            return page.child(format!("已创建 Issue #{number}")).child(
-                row()
-                    .justify_between()
-                    .child(
-                        Button::new("open-created-issue")
-                            .body_label("查看 GitHub Issue")
-                            .on_click(move |_, _, cx| cx.open_url(&format!("{ISSUES}/{number}"))),
-                    )
-                    .child(
-                        Button::new("finish-feedback")
-                            .primary()
-                            .body_label("完成")
-                            .on_click(cx.listener(|this, _, w, cx| {
-                                this.feedback = None;
-                                this.focus.focus(w, cx);
-                                cx.notify()
-                            })),
-                    ),
-            );
+            return page
+                .child(tr_format!(
+                    "已创建 Issue #{number}",
+                    "Created issue #{number}"
+                ))
+                .child(
+                    row()
+                        .justify_between()
+                        .child(
+                            Button::new("open-created-issue")
+                                .body_label(tr("查看 GitHub Issue", "View issue on GitHub"))
+                                .on_click(move |_, _, cx| {
+                                    cx.open_url(&format!("{ISSUES}/{number}"))
+                                }),
+                        )
+                        .child(
+                            Button::new("finish-feedback")
+                                .primary()
+                                .body_label(tr("完成", "Done"))
+                                .on_click(cx.listener(|this, _, w, cx| {
+                                    this.feedback = None;
+                                    this.focus.focus(w, cx);
+                                    cx.notify()
+                                })),
+                        ),
+                );
         }
         let diagnostics = self.diagnostics.then(|| {
             preferences::diagnostic(
@@ -190,22 +216,33 @@ impl Feedback {
         let draft = Draft::new(&title, &body, diagnostics.as_deref());
         let disabled = self.is_submitting();
         let submit = if service_host().is_some() {
-            "提交到 GitHub"
+            tr("提交到 GitHub", "Submit to GitHub")
         } else if draft.as_ref().is_ok_and(|d| d.paste_body) {
-            "复制正文并前往 GitHub"
+            tr("复制正文并前往 GitHub", "Copy and open GitHub")
         } else {
-            "前往 GitHub"
+            tr("前往 GitHub", "Open GitHub")
         };
         let warning = if let Some(host) = service_host() {
-            format!("通过 {host} 提交的内容会公开显示在 GitHub Issues。")
+            tr_format!(
+                "通过 {host} 提交的内容会公开显示在 GitHub Issues。",
+                "Submissions via {host} will be public on GitHub Issues."
+            )
         } else {
-            "内容会在你到 GitHub 确认发布后公开。".into()
+            tr(
+                "内容会在你到 GitHub 确认发布后公开。",
+                "Your feedback will be public once you confirm the post on GitHub.",
+            )
+            .into()
         };
         let error = match self.submission {
-            Submission::Failed(SubmissionError::RateLimited) => Some("提交过于频繁，请稍后重试。"),
-            Submission::Failed(SubmissionError::Unconfirmed) => {
-                Some("未能确认提交结果。请先查看 GitHub Issues，再决定是否重试。")
-            }
+            Submission::Failed(SubmissionError::RateLimited) => Some(tr(
+                "提交过于频繁，请稍后重试。",
+                "Too many submissions. Try again later.",
+            )),
+            Submission::Failed(SubmissionError::Unconfirmed) => Some(tr(
+                "未能确认提交结果。请先查看 GitHub Issues，再决定是否重试。",
+                "Submission status unknown. Check GitHub Issues before trying again.",
+            )),
             _ if !title.trim().is_empty() && !body.trim().is_empty() => {
                 draft.as_ref().err().copied()
             }
@@ -223,29 +260,29 @@ impl Feedback {
         let mut fields = column()
             .gap(px(12.))
             .child(
-                field("标题").child(
+                field(tr("标题", "Title")).child(
                     Input::new(&self.title)
                         .small()
                         .h(px(24.))
                         .text_size(px(13.))
-                        .aria_label("标题")
+                        .aria_label(tr("标题", "Title"))
                         .disabled(disabled),
                 ),
             )
             .child(
-                field("描述")
+                field(tr("描述", "Description"))
                     .child(
                         Textarea::new(&self.body)
-                            .aria_label("描述")
+                            .aria_label(tr("描述", "Description"))
                             .h(px(110.))
                             .text_size(px(13.))
                             .disabled(disabled),
                     )
                     .child(caption(
                         if dashboard.settings.remote().is_g10() {
-                            "报告按键问题时，请说明连接方式、按下的键和飞鼠开关状态。"
+                            tr("报告按键问题时，请说明连接方式、按下的键和飞鼠开关状态。", "For button issues, include how you connected, which button you pressed and whether air mouse was on.")
                         } else {
-                            "报告问题时，请尽量附上复现步骤。"
+                            tr("报告问题时，请尽量附上复现步骤。", "Include steps to reproduce the issue if possible.")
                         },
                         cx,
                     )),
@@ -255,7 +292,7 @@ impl Feedback {
                 Checkbox::new("attach-diagnostics")
                     .checked(self.diagnostics)
                     .text_size(px(BODY_SIZE))
-                    .label("附上诊断信息")
+                    .label(tr("附上诊断信息", "Include diagnostics"))
                     .disabled(disabled)
                     .on_change(cx.listener(|this, checked, _, cx| {
                         if let Some(form) = &mut this.feedback {
@@ -287,7 +324,7 @@ impl Feedback {
             )
             .child(
                 row()
-                    .when(disabled, |d| d.child("正在提交"))
+                    .when(disabled, |d| d.child(tr("正在提交", "Sending")))
                     .when(
                         matches!(
                             self.submission,
@@ -297,7 +334,7 @@ impl Feedback {
                             d.child(
                                 Button::new("issues")
                                     .small()
-                                    .body_label("查看 GitHub Issues")
+                                    .body_label(tr("查看 GitHub Issues", "View GitHub Issues"))
                                     .on_click(|_, _, cx| cx.open_url(ISSUES)),
                             )
                         },
@@ -307,7 +344,7 @@ impl Feedback {
                         Button::new("cancel-feedback")
                             .small()
                             .disabled(disabled)
-                            .body_label("取消")
+                            .body_label(tr("取消", "Cancel"))
                             .on_click(cx.listener(|this, _, w, cx| {
                                 this.feedback = None;
                                 this.focus.focus(w, cx);

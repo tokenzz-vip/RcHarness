@@ -3,6 +3,7 @@ use super::{
     Action, AppBinding, BUILTINS, Macro, Map, PAD_KEYS, Phrase, Profile, Settings, Step,
     is_builtin_app, remotes,
 };
+use crate::language::tr;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -69,6 +70,14 @@ impl<'de> Deserialize<'de> for Macro {
 }
 
 impl MacroTag {
+    pub fn display_name(&self) -> &str {
+        if self.id == "general" {
+            tr(&self.name, "General")
+        } else {
+            &self.name
+        }
+    }
+
     // Fold the full-width ASCII range before comparing custom and built-in names.
     pub(crate) fn normalized_name(&self) -> String {
         self.name
@@ -203,7 +212,7 @@ impl Settings {
                     impact.mappings.push(MappingUse {
                         remote: &remote.short_name,
                         profile: None,
-                        key: "未设置按键",
+                        key: tr("未设置按键", "No button"),
                         gestures,
                     });
                 }
@@ -212,7 +221,7 @@ impl Settings {
                 config
                     .profiles
                     .iter()
-                    .map(|p| (Some(p.name.as_str()), &p.bindings)),
+                    .map(|p| (Some(p.display_name()), &p.bindings)),
             );
             for (profile, bindings) in sources {
                 for (key, binding) in bindings {
@@ -289,7 +298,11 @@ pub struct UndoHistory(Vec<Deleted>);
 
 fn remove<T>(items: &mut Vec<T>, index: usize) -> Result<T, String> {
     if index >= items.len() {
-        return Err("条目已更改，请重新选择".into());
+        return Err(tr(
+            "条目已更改，请重新选择",
+            "The item has changed. Select it again.",
+        )
+        .into());
     }
     Ok(items.remove(index))
 }
@@ -300,7 +313,7 @@ impl UndoHistory {
             Deleted::Profile { item, .. } => &item.name,
             Deleted::App { item, .. } => &item.name,
             Deleted::Phrase { item, .. } => &item.title,
-            Deleted::Macro { item, .. } => &item.name,
+            Deleted::Macro { item, .. } => item.display_name(),
             Deleted::Tag { item, .. } => &item.name,
         })
     }
@@ -330,7 +343,11 @@ impl UndoHistory {
                 let current = next.current_mut();
                 let item = remove(&mut current.profiles, index)?;
                 if item.is_builtin() || item.id == current.default_profile {
-                    return Err("内置方案和默认方案不能删除".into());
+                    return Err(tr(
+                        "内置方案和默认方案不能删除",
+                        "Built-in and default profiles cannot be deleted.",
+                    )
+                    .into());
                 }
                 let fallback =
                     (item.id == current.active_profile).then(|| current.default_profile.clone());
@@ -347,7 +364,7 @@ impl UndoHistory {
             LibraryItem::App(index) => {
                 let item = remove(&mut next.apps, index)?;
                 if is_builtin_app(&item.exe) {
-                    return Err("不能删除内置应用".into());
+                    return Err(tr("不能删除内置应用", "Built-in apps cannot be deleted.").into());
                 }
                 if !front.is_empty() {
                     next.activate_app(front);
@@ -401,14 +418,21 @@ impl UndoHistory {
         persist: impl FnOnce(&Settings) -> Result<(), String>,
     ) -> Result<(), String> {
         let mut next = settings.clone();
-        match self.0.last().ok_or("暂无可撤销的删除")? {
+        match self
+            .0
+            .last()
+            .ok_or(tr("暂无可撤销的删除", "No deletions to undo."))?
+        {
             Deleted::Profile {
                 index,
                 remote,
                 item,
                 fallback,
             } => {
-                let current = next.remotes.get_mut(remote).ok_or("遥控器型号已变更")?;
+                let current = next
+                    .remotes
+                    .get_mut(remote)
+                    .ok_or(tr("遥控器型号已变更", "The remote model has changed."))?;
                 if fallback.as_ref() == Some(&current.active_profile)
                     && current.active_profile == current.default_profile
                 {
@@ -427,7 +451,11 @@ impl UndoHistory {
             }
             Deleted::Phrase { index, item, slots } => {
                 if slots.iter().any(|key| next.phrase_pad.contains_key(key)) {
-                    return Err("原五向位置已重新分配，请先解除分配再撤销".into());
+                    return Err(tr(
+                        "原五向位置已重新分配，请先解除分配再撤销",
+                        "Unassign the original phrase slot before undoing this deletion.",
+                    )
+                    .into());
                 }
                 next.phrases
                     .insert((*index).min(next.phrases.len()), item.clone());
@@ -441,7 +469,11 @@ impl UndoHistory {
                     .iter()
                     .any(|m| m.name.trim().to_lowercase() == item.name.trim().to_lowercase())
                 {
-                    return Err("已有同名组合动作，请先改名再撤销".into());
+                    return Err(tr(
+                        "已有同名组合动作，请先改名再撤销",
+                        "Rename the existing macro with the same name first.",
+                    )
+                    .into());
                 }
                 let mut item = item.clone();
                 item.tags.retain(|id| next.tags().any(|tag| tag.id == *id));

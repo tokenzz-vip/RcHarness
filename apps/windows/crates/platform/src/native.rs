@@ -1,5 +1,6 @@
 use crate::DISPLAY_NAME;
 use crate::desktop::{Event, Key};
+use rcharness_core::{language::tr, tr_format};
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::{
     Win32::{
@@ -159,7 +160,7 @@ pub fn activate(exe: &str) -> Result<(), String> {
     let (_, hwnd) = windows()
         .into_iter()
         .find(|(name, _)| name.eq_ignore_ascii_case(exe))
-        .ok_or_else(|| format!("{exe} 未运行"))?;
+        .ok_or_else(|| tr_format!("{exe} 未运行", "{exe} is not running"))?;
     unsafe {
         if IsIconic(hwnd).as_bool() {
             let _ = ShowWindowAsync(hwnd, SW_RESTORE);
@@ -167,7 +168,7 @@ pub fn activate(exe: &str) -> Result<(), String> {
         SetForegroundWindow(hwnd)
             .as_bool()
             .then_some(())
-            .ok_or_else(|| "系统未允许切换前台应用".into())
+            .ok_or_else(|| tr("系统未允许切换前台应用", "Windows blocked the app switch").into())
     }
 }
 

@@ -14,10 +14,22 @@ enum Level {
 impl Level {
     fn style(self, cx: &App) -> (&'static str, Symbol, gpui_kit::Hsla) {
         match self {
-            Self::Success => ("操作完成", Symbol::CircleCheck, rgb(0x35c759).into()),
-            Self::Information => ("提示", Symbol::Info, cx.theme().ring),
-            Self::Warning => ("需要处理", Symbol::TriangleAlert, dashboard::warning(cx)),
-            Self::Error => ("操作失败", Symbol::CircleAlert, dashboard::error_color(cx)),
+            Self::Success => (
+                tr("操作完成", "Done"),
+                Symbol::CircleCheck,
+                rgb(0x35c759).into(),
+            ),
+            Self::Information => (tr("提示", "Info"), Symbol::Info, cx.theme().ring),
+            Self::Warning => (
+                tr("需要处理", "Action needed"),
+                Symbol::TriangleAlert,
+                dashboard::warning(cx),
+            ),
+            Self::Error => (
+                tr("操作失败", "Failed"),
+                Symbol::CircleAlert,
+                dashboard::error_color(cx),
+            ),
         }
     }
 }
@@ -44,10 +56,17 @@ pub(super) enum NoticeSource {
 impl NoticeSource {
     fn recovery(self) -> Option<(&'static str, Page)> {
         match self {
-            Self::Import | Self::Restore | Self::Export => {
-                Some(("打开配置导入与导出", Page::Settings))
-            }
-            Self::Receiver | Self::Voice => Some(("检查接收设备与麦克风组件", Page::Connection)),
+            Self::Import | Self::Restore | Self::Export => Some((
+                tr("打开配置导入与导出", "Open import & export"),
+                Page::Settings,
+            )),
+            Self::Receiver | Self::Voice => Some((
+                tr(
+                    "检查接收设备与麦克风组件",
+                    "Check the receiver and microphone",
+                ),
+                Page::Connection,
+            )),
             Self::MappingSave => None,
         }
     }
@@ -145,8 +164,14 @@ impl Dashboard {
                     Button::new("notice-next")
                         .link()
                         .xsmall()
-                        .sized_label(format!("另有 {} 条提示", queue.len() - 1), CAPTION_SIZE)
-                        .tooltip("切换提示，未关闭的失败仍会保留")
+                        .sized_label(
+                            tr_format!("另有 {} 条提示", "{} more", queue.len() - 1),
+                            CAPTION_SIZE,
+                        )
+                        .tooltip(tr(
+                            "切换提示，未关闭的失败仍会保留",
+                            "Next message. Errors remain until dismissed.",
+                        ))
                         .on_click(cx.listener(|this, _, _, cx| {
                             this.notices.next();
                             cx.notify();
@@ -158,8 +183,8 @@ impl Dashboard {
                     .ghost()
                     .xsmall()
                     .icon(Symbol::X)
-                    .tooltip("关闭提示")
-                    .accessibility_label("关闭提示")
+                    .tooltip(tr("关闭提示", "Dismiss"))
+                    .accessibility_label(tr("关闭提示", "Dismiss"))
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.notices.0.pop_front();
                         cx.notify();
@@ -179,9 +204,9 @@ impl Dashboard {
                     .link()
                     .xsmall()
                     .body_label(if current.expanded {
-                        "收起详情"
+                        tr("收起详情", "Show less")
                     } else {
-                        "展开详情"
+                        tr("展开详情", "Show more")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(item) = this.notices.0.front_mut() {
@@ -195,9 +220,9 @@ impl Dashboard {
                     .link()
                     .xsmall()
                     .body_label(if current.copied {
-                        "已复制"
+                        tr("已复制", "Copied")
                     } else {
-                        "复制详情"
+                        tr("复制详情", "Copy details")
                     })
                     .on_click(cx.listener(|this, _, _, cx| {
                         if let Some(item) = this.notices.0.front_mut() {
