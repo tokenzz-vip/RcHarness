@@ -102,6 +102,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     private let regularStatusIcon = MenuBarIcon.make()
     private lazy var mouseModeStatusIcon = MenuBarIcon.makeMouseMode(appIcon: NSApp.applicationIconImage)
     private var statusMenu: NSMenu!
+    private lazy var applicationMenu = ApplicationMenu(model: dashboardModel) { [weak self] in
+        self?.showWindow()
+    }
     private lazy var windowController: DashboardWindowController = {
         let controller = DashboardWindowController(model: dashboardModel)
         controller.onWindowClose = { [weak self] in
@@ -127,10 +130,11 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             }
         }
         NSApp.setActivationPolicy(.regular)
-        configureMenu()
         // The legacy per-device mapping only seeds the default profile on first launch.
         let initialMapping = RemoteMapping.legacy(profileID: RemoteProfiles.xiaomiRC003.id, defaults: settingsDefaults) ?? .defaults
         dashboardModel = RemoteDashboardModel(mapping: initialMapping, defaults: settingsDefaults)
+        applicationMenu.install()
+        configureStatusMenu()
         dashboardModel.startMonitoringSystemState()
         if renderDefaultsSuite != nil, dashboardModel.remoteProfile.adapter == .siriRemote,
            CommandLine.arguments.contains("--siri-dictation") {
@@ -146,7 +150,6 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         hid.setVoiceMode(dashboardModel.voiceMode)
         hid.setVoiceTapAllowed(dashboardModel.voiceTapAvailable)
         configureInput()
-        statusMenu.item(withTag: 101)?.title = "\(AppInfo.displayName) · \(dashboardModel.remoteProfile.model)"
         mapping = dashboardModel.effectiveMapping
         dashboardModel.onRemoteProfileChange = { [weak self] profile in
             self?.switchRemote(to: profile)
@@ -540,7 +543,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         return true
     }
 
-    private func configureMenu() {
+    private func configureStatusMenu() {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.target = self
         statusItem.button?.action = #selector(showWindow)
@@ -550,14 +553,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         statusItem.button?.setAccessibilityLabel(AppInfo.displayName)
         updateStatusItem()
         statusMenu = NSMenu()
-        statusMenu.addItem(NSMenuItem(title: "\(AppInfo.displayName) · \(RemoteProfiles.xiaomiRC003.model)", action: nil, keyEquivalent: ""))
+        statusMenu.addItem(NSMenuItem(title: "\(AppInfo.displayName) · \(dashboardModel.remoteProfile.model)", action: nil, keyEquivalent: ""))
         statusMenu.items.last?.tag = 101
         let openItem = NSMenuItem(title: "打开\(AppInfo.displayName)", action: #selector(showWindow), keyEquivalent: "o")
         openItem.target = self
         statusMenu.addItem(openItem)
-        let setupItem = NSMenuItem(title: "设置向导", action: #selector(showSetup), keyEquivalent: "")
-        setupItem.target = self
-        statusMenu.addItem(setupItem)
+        applicationMenu.addSetupItem(to: statusMenu)
         statusMenu.addItem(.separator())
         let modeItem = NSMenuItem(title: "模式：映射", action: #selector(toggleMode), keyEquivalent: "")
         modeItem.target = self
@@ -574,12 +575,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         resetItem.target = self
         statusMenu.addItem(resetItem)
         statusMenu.addItem(.separator())
-        for (title, url) in [("GitHub", AppInfo.repository), ("官网", AppInfo.website)] {
-            let item = NSMenuItem(title: title, action: #selector(openProjectLink(_:)), keyEquivalent: "")
-            item.target = self
-            item.representedObject = url
-            statusMenu.addItem(item)
-        }
+        applicationMenu.addProjectLinks(to: statusMenu)
         statusMenu.addItem(.separator())
         let stopDiagnostics = NSMenuItem(title: "结束实时诊断", action: #selector(stopLiveDiagnostics), keyEquivalent: "")
         stopDiagnostics.target = self
@@ -1202,11 +1198,6 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         alert.runModal()
     }
 
-    @objc private func openProjectLink(_ item: NSMenuItem) {
-        guard let url = item.representedObject as? URL else { return }
-        NSWorkspace.shared.open(url)
-    }
-
     @objc private func stopLiveDiagnostics() {
         if siriVoice.pausedProfile != nil { siriVoice.endPausedLive() }
         else if siriVoice.enabled { dashboardModel.onSiriMicrophoneDisable?() }
@@ -1215,11 +1206,6 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     @objc private func quit() { NSApp.terminate(nil) }
 
     @objc private func showExistingWindow(_ notification: Notification) { showWindow() }
-
-    @objc private func showSetup() {
-        dashboardModel.setup.present()
-        showWindow()
-    }
 
     @objc private func showWindow() {
         applicationSwitcher.cancel()

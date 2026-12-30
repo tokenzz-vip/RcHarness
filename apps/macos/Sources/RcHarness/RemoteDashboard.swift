@@ -98,6 +98,8 @@ final class RemoteDashboardModel: ObservableObject {
     @Published var selectedInput: ControllerInput = .buttonA
     @Published var selectedTrigger: ButtonTrigger = .single
     @Published var editorVisible = false
+    @Published var feedbackVisible = false
+    var hasPendingMacroEdit = false
     var macroBindingRequest: UUID?
     /// Only the selected remote's schemes are exposed to editors and pickers.
     @Published private(set) var profiles: [SavedKeyProfile] {

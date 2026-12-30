@@ -252,7 +252,7 @@ final class AppUpdateTests: XCTestCase {
 }
 
 @MainActor
-private final class UpdateDriverStub: AppUpdateDriving {
+final class UpdateDriverStub: AppUpdateDriving {
     var canCheckForUpdates = true
     var automaticallyChecksForUpdates = false
     var includesPrereleases = false

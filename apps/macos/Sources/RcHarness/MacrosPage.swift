@@ -17,6 +17,11 @@ struct MacrosPage: View {
     @State private var followsStepFooter = false
     @State private var keyboardShortcut: Binding<RecordedShortcut?>?
 
+    private var hasPendingEdit: Bool {
+        guard let macro = model.macros.first(where: { $0.id == selectedMacroID }) else { return false }
+        return keyboardShortcut != nil || macroNameDraft.trimmingCharacters(in: .whitespacesAndNewlines) != macro.name
+    }
+
     private var visibleMacros: [SavedMacro] {
         let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
         return model.macros.filter { macro in
@@ -73,6 +78,9 @@ struct MacrosPage: View {
             MacroTagManagementSheet(model: model)
         }
         .modifier(ShortcutKeyboardOverlay(shortcut: $keyboardShortcut, colorMode: model.colorMode))
+        // Menu commands can replace this page without going through the sidebar.
+        .onChange(of: hasPendingEdit, initial: true) { _, pending in model.hasPendingMacroEdit = pending }
+        .onDisappear { model.hasPendingMacroEdit = false }
     }
 
     private var macroList: some View {

@@ -351,9 +351,10 @@ func batterySymbol(for level: Float) -> String {
 }
 
 enum AppInfo {
-    private static let chineseName = "逍遥控"
+    static let chineseName = "逍遥控"
     static let displayName = Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName") as? String ?? chineseName
     static let fullName = "\(chineseName) · RcHarness"
+    static let slogan = "小小遥控器，大大生产力"
 
     /// Single source of truth: the bundle's Info.plist (set by build_app.sh).
     static var version: String { displayVersion(Bundle.main.infoDictionary ?? [:]) }

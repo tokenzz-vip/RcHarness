@@ -99,6 +99,7 @@ struct RemoteDashboardView: View {
                 }
             }
         }
+        .sheet(isPresented: $model.feedbackVisible) { FeedbackSheet(model: model) }
         .sheet(item: $model.pendingConfigurationImport) { preview in
             ConfigurationImportSheet(model: model, preview: preview)
         }
