@@ -86,6 +86,13 @@ impl Monitor {
         false
     }
 
+    /// A tap fires after physical release. Filter repeats during the press
+    /// without synthesizing an F5 release or touching the system key state.
+    pub fn filter_voice_tap_repeats(&self) {
+        #[cfg(windows)]
+        self.readers.xiaomi_f5.filter_repeats();
+    }
+
     pub fn stop_voice_filter(&self) {
         #[cfg(windows)]
         self.readers.xiaomi_f5.disarm();

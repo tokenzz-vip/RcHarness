@@ -260,6 +260,9 @@ impl Capture {
         } else {
             return vec![];
         };
+        // A watchdog CLOSE has the same untagged STOP as a manual CLOSE.
+        // Defer a new HID open until the reply or the existing 500 ms bound.
+        self.closing_until = Some(now + 500);
         let mut signals = vec![Write([13, self.session.unwrap_or(0)]), Status(error)];
         self.g10_end(now, &mut signals);
         signals

@@ -354,12 +354,19 @@ impl Dashboard {
         }));
     }
 
-    fn export_backup(&self, cx: &mut Context<Self>) {
+    fn export_backup(&mut self, cx: &mut Context<Self>) {
+        if self
+            .export_task
+            .as_ref()
+            .is_some_and(|task| !task.is_ready())
+        {
+            return;
+        }
         let initial = std::env::home_dir().unwrap_or_default();
         let dialog = cx.prompt_for_new_path(&initial, Some("RcHarness-Windows.json"));
         let settings = self.settings.clone();
         let current = self.path.clone();
-        cx.spawn(async move |view, cx| {
+        self.export_task = Some(cx.spawn(async move |view, cx| {
             let status = match dialog.await {
                 Ok(Ok(None)) => return,
                 Ok(Ok(Some(path))) => {
@@ -403,8 +410,7 @@ impl Dashboard {
                 }
                 cx.notify();
             });
-        })
-        .detach();
+        }));
     }
 
     pub(super) fn import_sheet(&self, cx: &Context<Self>) -> Option<Div> {
@@ -603,6 +609,7 @@ impl Dashboard {
                                     apply_language(language, window);
                                     if was_english != english() {
                                         this.notices.language_changed();
+                                        this.refresh_about(cx);
                                     }
                                     theme(&this.settings, cx);
                                     this.runtime.refresh_panel(&this.settings);
@@ -847,11 +854,7 @@ impl Dashboard {
                     Button::new("feedback")
                         .small()
                         .body_label(tr("提交反馈", "Send feedback"))
-                        .on_click(cx.listener(|this, _, w, cx| {
-                            this.backup_task = None;
-                            this.feedback = Some(feedback::Feedback::new(w, cx));
-                            cx.notify();
-                        })),
+                        .on_click(cx.listener(|this, _, w, cx| this.open_feedback(w, cx))),
                 ),
         );
         column()

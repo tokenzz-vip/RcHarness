@@ -266,9 +266,8 @@ fn arrow_delta(event: &KeyDownEvent) -> Option<isize> {
 }
 
 impl Dashboard {
-    pub(super) fn undo_controls(&self, cx: &Context<Self>) -> Option<Div> {
-        let name = self.undo.last_name()?.to_owned();
-        let blocked = self.edit.is_some()
+    pub(super) fn has_pending_edit(&self, cx: &App) -> bool {
+        self.edit.is_some()
             || self.confirm_reset.is_some()
             || self.confirm_clear
             || self.pending.is_some()
@@ -289,7 +288,12 @@ impl Dashboard {
                 .library
                 .phrase
                 .as_ref()
-                .is_some_and(|editor| editor.has_draft(&self.settings));
+                .is_some_and(|editor| editor.has_draft(&self.settings))
+    }
+
+    pub(super) fn undo_controls(&self, cx: &Context<Self>) -> Option<Div> {
+        let name = self.undo.last_name()?.to_owned();
+        let blocked = self.has_pending_edit(cx);
         Some(
             row()
                 .flex_shrink_0()

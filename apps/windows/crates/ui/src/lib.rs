@@ -28,6 +28,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+mod about;
 mod charts;
 mod guide;
 use rcharness_core::setup::{Readiness, Setup, Step as GuideStep};
@@ -137,10 +138,12 @@ pub struct Dashboard {
     pending: Option<preferences::ImportPreview>,
     feedback: Option<feedback::Feedback>,
     backup_task: Option<Task<()>>,
+    export_task: Option<Task<()>>,
     period: Option<u32>,
     confirm_clear: bool,
     confirm_reset: Option<mapping::ProfileTarget>,
     logo: Arc<Image>,
+    about_window: Option<gpui_kit::AnyWindowHandle>,
     remote_image: Arc<Image>,
     updates: updates::Updater,
     focus: FocusHandle,
@@ -291,6 +294,7 @@ impl Dashboard {
         cx.on_release(|this, _| this.shutdown()).detach();
         let mut dashboard = Self {
             language,
+            about_window: None,
             page: if settings.setup_done {
                 Page::Mapping
             } else {
@@ -317,6 +321,7 @@ impl Dashboard {
             pending: None,
             feedback: None,
             backup_task: None,
+            export_task: None,
             period: Some(7),
             confirm_clear: false,
             confirm_reset: None,

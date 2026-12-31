@@ -257,7 +257,7 @@ impl Settings {
                 || config.remote_mic
                     && (!remote.has_voice() || config.audio_device.trim().is_empty())
                 || !config.voice_toggle && !remote.supports_voice_hold()
-                || config.voice_toggle && (!remote.has_voice() || !remote.supports_mic_toggle())
+                || config.voice_toggle && !remote.voice_tap_available(config.remote_mic)
             {
                 return Err(tr_format!(
                     "请检查 {} 的语音快捷键、触发方式与音频接收设备",
@@ -464,13 +464,13 @@ impl Settings {
             }
             true
         };
-        // Older versions allowed Xiaomi tap mode with a computer microphone.
-        // Restore the saved hold binding, including on inactive remotes.
+        // Only a remote microphone that cannot stay open needs the saved
+        // hold binding. Leave PC mic tap shortcuts intact on inactive models too.
         let mut migration = migrated_g10.then_some("g10s");
         for remote in remotes() {
-            if !remote.supports_mic_toggle()
-                && let Some(config) = settings.remotes.get_mut(&remote.id)
+            if let Some(config) = settings.remotes.get_mut(&remote.id)
                 && config.voice_toggle
+                && !remote.voice_tap_available(config.remote_mic)
             {
                 config.set_voice_toggle(false);
                 migration.get_or_insert("voice");

@@ -79,6 +79,35 @@ fn confirmation_uses_the_reviewed_snapshot_and_preserves_local_setup() {
 }
 
 #[test]
+fn xiaomi_pc_tap_survives_export_import_and_two_restores_without_enabling_audio() {
+    let files = Files::new();
+    let before = configuration("长按");
+    before.save(&files.current).unwrap();
+    let source = files.current.with_file_name("tap.json");
+    let mut incoming = configuration("点按");
+    for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+        incoming.selected_remote = id.into();
+        let r = incoming.current_mut();
+        r.set_voice_shortcut("RCtrl".into());
+        r.set_voice_toggle(true);
+        r.set_voice_shortcut("LAlt+LCtrl".into());
+    }
+    incoming.save_export(&source).unwrap();
+    let preview = Settings::load_for_preview(&source).unwrap();
+    let applied = before.commit_import(&files.current, &preview).unwrap();
+    assert_eq!(applied, incoming);
+    assert_eq!(files.restore(), before);
+    let restored = files.restore();
+    assert_eq!(restored, incoming);
+    for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+        let r = &restored.remotes[id];
+        assert!(r.voice_toggle && !r.remote_mic);
+        assert_eq!(r.voice_shortcut_for(false), "RCtrl");
+        assert_eq!(r.voice_shortcut_for(true), "LAlt+LCtrl");
+    }
+}
+
+#[test]
 fn ordinary_edits_and_repeated_restores_retain_every_remote_and_latest_edits() {
     let files = Files::new();
     let original = configuration("最初");

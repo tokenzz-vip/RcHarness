@@ -166,7 +166,7 @@ fn external_microphone_does_not_wait_for_bluetooth() {
 }
 
 #[test]
-fn xiaomi_always_holds_the_saved_shortcut_until_release_even_with_stale_tap_state() {
+fn xiaomi_remote_mic_rejects_stale_tap_and_pc_mic_still_defaults_to_hold() {
     for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
         for remote_mic in [false, true] {
             let mut settings = Settings {
@@ -177,7 +177,9 @@ fn xiaomi_always_holds_the_saved_shortcut_until_release_even_with_stale_tap_stat
             r.remote_mic = remote_mic;
             r.audio_device = "Test cable".into();
             r.set_voice_shortcut("RCtrl".into());
-            r.set_voice_toggle(true);
+            if remote_mic {
+                r.set_voice_toggle(true);
+            }
             let mut engine = Engine::default();
             let held = |down| Effect::Shortcut("RCtrl".into(), down);
             assert_eq!(
@@ -205,6 +207,43 @@ fn xiaomi_always_holds_the_saved_shortcut_until_release_even_with_stale_tap_stat
                 );
             }
             assert!(!engine.voice_busy());
+        }
+    }
+}
+
+#[test]
+fn xiaomi_pc_mic_uses_the_tap_shortcut_and_consumes_the_stop_key_without_audio_drain() {
+    for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+        for stop_key in ["options", "dpadDown", "power"] {
+            let mut settings = Settings {
+                selected_remote: id.into(),
+                ..Settings::default()
+            };
+            let r = settings.current_mut();
+            r.set_voice_shortcut("RCtrl".into());
+            r.set_voice_toggle(true);
+            r.set_voice_shortcut("LCtrl+LAlt".into());
+            settings.validate().unwrap();
+            let mut engine = Engine::default();
+            let tap = |edge| Effect::VoiceTap("LCtrl+LAlt".into(), edge);
+            assert_eq!(
+                engine.handle(&mut settings, 0, "options", Down),
+                [Effect::Voice(true), tap(TapEdge::Start)]
+            );
+            assert!(engine.handle(&mut settings, 10, "options", Up).is_empty());
+            assert_eq!(engine.advance(&mut settings, 120), [tap(TapEdge::Release)]);
+            assert!(engine.voice_active());
+            assert_eq!(
+                engine.handle(&mut settings, 500, stop_key, Down),
+                [Effect::Voice(false), tap(TapEdge::Stop)]
+            );
+            assert!(engine.handle(&mut settings, 510, stop_key, Up).is_empty());
+            assert_eq!(
+                engine.advance(&mut settings, 620),
+                [tap(TapEdge::Release), Effect::VoiceStopped(None)]
+            );
+            assert!(!engine.voice_busy());
+            assert!(engine.advance(&mut settings, 2000).is_empty());
         }
     }
 }

@@ -117,9 +117,13 @@ impl Remote {
         self.inputs.iter().any(|input| input == key)
     }
 
-    /// Voice trigger modes depend on the remote, regardless of microphone source.
+    /// Whether the remote itself can keep streaming after the key is released.
     pub fn supports_mic_toggle(&self) -> bool {
         self.id == "google-g9n9n" || self.is_g10()
+    }
+
+    pub fn voice_tap_available(&self, using_remote_microphone: bool) -> bool {
+        self.has_voice() && (!using_remote_microphone || self.supports_mic_toggle())
     }
 
     pub fn supports_voice_hold(&self) -> bool {
@@ -392,8 +396,8 @@ impl RemoteSettings {
         &self.voice_shortcut
     }
 
-    pub fn uses_left_ctrl_alt(&self) -> bool {
-        let keys = self.voice_shortcut.to_ascii_lowercase();
+    pub fn is_left_ctrl_alt(shortcut: &str) -> bool {
+        let keys = shortcut.to_ascii_lowercase();
         let mut parts = keys.split('+').map(str::trim);
         matches!(
             (parts.next(), parts.next(), parts.next()),
@@ -409,7 +413,7 @@ impl RemoteSettings {
             && self.voice_toggle
             && self
                 .wechat_tap_sync
-                .unwrap_or_else(|| self.uses_left_ctrl_alt())
+                .unwrap_or_else(|| Self::is_left_ctrl_alt(&self.voice_shortcut))
     }
 
     pub fn set_voice_toggle(&mut self, toggle: bool) {
@@ -727,6 +731,19 @@ impl Settings {
         self.remotes
             .get_mut(&self.selected_remote)
             .expect("未配置的遥控器型号")
+    }
+
+    pub fn voice_tap_enabled(&self) -> bool {
+        self.current().voice_toggle && self.remote().voice_tap_available(self.current().remote_mic)
+    }
+
+    pub fn set_remote_microphone(&mut self, enabled: bool) {
+        let tap_available = self.remote().voice_tap_available(enabled);
+        let current = self.current_mut();
+        current.remote_mic = enabled;
+        if !tap_available {
+            current.set_voice_toggle(false);
+        }
     }
 
     pub fn profile(&self) -> &Profile {

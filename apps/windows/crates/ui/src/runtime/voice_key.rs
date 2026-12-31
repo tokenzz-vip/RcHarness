@@ -8,8 +8,8 @@ pub(super) enum Source {
     HidTap,
 }
 
-/// Hold mode pairs the first press with its matching release. Google tap
-/// mode prefers a native notification and falls back to a complete HID click.
+/// Hold mode pairs the first press with its matching release. Xiaomi host-mic
+/// taps use a complete HID click. Google prefers BLE over the same HID click.
 #[derive(Default)]
 pub(super) struct VoiceKey {
     owner: Option<Source>,
@@ -35,6 +35,10 @@ impl VoiceKey {
 
     pub(super) fn via_hid_tap(&self) -> bool {
         self.owner == Some(Source::HidTap)
+    }
+
+    pub(super) fn waiting_for_hid_release(&self) -> bool {
+        self.hid_down
     }
 
     fn cancel_hid(&mut self) {
@@ -171,6 +175,68 @@ mod tests {
             let next = start + Duration::from_millis(400);
             assert!(!key.take_hid_tap(next));
             assert!(key.accept(Down, Ble, next, true, true));
+        }
+    }
+
+    #[test]
+    fn xiaomi_host_taps_wait_for_release_and_pair_quick_clicks_without_ble() {
+        use rcharness_core::{
+            engine::{Effect, Engine, TapEdge},
+            model::Settings,
+        };
+        for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+            let mut settings = Settings {
+                selected_remote: id.into(),
+                ..Settings::default()
+            };
+            settings.current_mut().set_voice_toggle(true);
+            settings.current_mut().set_voice_shortcut("Ctrl+Alt".into());
+            let tap = settings.voice_tap_enabled();
+            let mut engine = Engine::default();
+            let mut key = VoiceKey::default();
+            let origin = Instant::now();
+            let at = |ms| origin + Duration::from_millis(ms);
+            let mut effects = vec![];
+            // Holding the key delays the tap. A second real click can arrive
+            // while the IME's 120 ms Start pulse is still down.
+            for (pressed, released) in [(0, 800), (870, 900)] {
+                assert!(!key.accept(Down, Hid, at(pressed), true, tap));
+                assert!(key.waiting_for_hid_release());
+                assert!(!key.take_hid_tap(at(released)));
+                assert!(!key.accept(Up, Hid, at(released), true, tap));
+                assert!(!key.waiting_for_hid_release());
+                assert!(!key.take_hid_tap(at(released + 49)));
+                let due = released + 50;
+                assert!(key.take_hid_tap(at(due)));
+                for input in [Down, Up] {
+                    assert!(key.accept(input, HidTap, at(due), true, tap));
+                    for effect in engine.handle(&mut settings, due, "options", input) {
+                        if let Effect::Voice(on) = effect {
+                            assert!(key.via_hid_tap());
+                            key.capture(on);
+                        }
+                        effects.push(effect);
+                    }
+                }
+                assert!(!key.depends_on_ble());
+            }
+            effects.extend(engine.advance(&mut settings, 970));
+            effects.extend(engine.advance(&mut settings, 1090));
+            let pulse = |edge| Effect::VoiceTap("Ctrl+Alt".into(), edge);
+            assert_eq!(
+                effects,
+                [
+                    Effect::Voice(true),
+                    pulse(TapEdge::Start),
+                    Effect::Voice(false),
+                    pulse(TapEdge::Release),
+                    pulse(TapEdge::Stop),
+                    pulse(TapEdge::Release),
+                    Effect::VoiceStopped(None),
+                ]
+            );
+            assert!(!key.take_hid_tap(at(2000)));
+            assert!(!engine.voice_busy());
         }
     }
 

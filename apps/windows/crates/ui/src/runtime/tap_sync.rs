@@ -160,7 +160,12 @@ impl TapSync {
         if let Some((requested, rx)) = &self.pending {
             let value = match rx.try_recv() {
                 Ok(value) if now.saturating_sub(*requested) < POLL_MS => value,
-                Err(TryRecvError::Empty) if now.saturating_sub(*requested) < POLL_MS => {
+                // Once the cold-start grace elapses, the Stop edge takes a
+                // fresh snapshot. Do not wait another poll for this one.
+                Err(TryRecvError::Empty)
+                    if now.saturating_sub(*requested) < POLL_MS
+                        && (session.drained.is_none() || session.waiting(now)) =>
+                {
                     return None;
                 }
                 _ => None,
@@ -342,6 +347,40 @@ mod tests {
         );
         assert!(collect(&mut sync, 1650, engine.cancel(&mut s, 1650), None).is_empty());
         assert!(!sync.pressed);
+    }
+
+    #[test]
+    fn pending_probe_cannot_consume_the_cold_start_drain_deadline() {
+        let (mut settings, mut engine, mut sync, _) = start(Some(false));
+        let stop = engine.finish_voice(&mut settings, 130);
+        let [Effect::DrainVoice(id)] = stop.as_slice() else {
+            panic!()
+        };
+        assert!(sync.defer_drain(140, *id));
+        let (tx, rx) = mpsc::channel();
+        sync.pending = Some((EARLY_DRAIN_MS - 1, rx));
+        assert_eq!(sync.poll(EARLY_DRAIN_MS - 1), None);
+        assert_eq!(sync.poll(EARLY_DRAIN_MS), Some(Action::Drained(*id)));
+        assert!(tx.send(Some(true)).is_err());
+        assert!(
+            collect(
+                &mut sync,
+                EARLY_DRAIN_MS,
+                engine.drained(*id, EARLY_DRAIN_MS),
+                Some(false)
+            )
+            .is_empty()
+        );
+        assert!(
+            collect(
+                &mut sync,
+                EARLY_DRAIN_MS + 120,
+                engine.advance(&mut settings, EARLY_DRAIN_MS + 120),
+                None
+            )
+            .is_empty()
+        );
+        assert!(!engine.voice_busy());
     }
 
     #[test]

@@ -266,7 +266,7 @@ fn pad_can_share_one_phrase_but_cannot_use_unrelated_inputs_or_deleted_ids() {
 }
 
 #[test]
-fn xiaomi_tap_settings_migrate_to_hold_for_both_microphones_and_inactive_models() {
+fn xiaomi_tap_only_migrates_for_the_remote_mic_including_inactive_models() {
     for mic in [false, true] {
         let mut s = Settings::default();
         let expected = ["xiaomi-rc001", "xiaomi-rc003-ms"];
@@ -279,17 +279,20 @@ fn xiaomi_tap_settings_migrate_to_hold_for_both_microphones_and_inactive_models(
             r.set_voice_toggle(true);
             r.voice_shortcut = "LAlt+LCtrl".into();
             r.alternate_voice_shortcut = (id == "xiaomi-rc003-ms").then(|| "RCtrl".into());
-            assert!(s.validate().is_err());
+            assert_eq!(s.validate().is_err(), mic);
         }
         let raw = serde_json::to_string(&s).unwrap();
         let restored = Settings::from_json(&raw).unwrap();
-        assert_eq!(restored.remotes["xiaomi-rc003-ms"].voice_shortcut, "RCtrl");
+        assert_eq!(
+            restored.remotes["xiaomi-rc003-ms"].voice_shortcut,
+            if mic { "RCtrl" } else { "LAlt+LCtrl" }
+        );
         assert_eq!(
             restored.remotes["xiaomi-rc001"].voice_shortcut,
             "LAlt+LCtrl"
         );
         for id in expected {
-            s.remotes.get_mut(id).unwrap().set_voice_toggle(false);
+            s.remotes.get_mut(id).unwrap().set_voice_toggle(!mic);
         }
         assert_eq!(restored, s);
         assert_eq!(
@@ -300,11 +303,44 @@ fn xiaomi_tap_settings_migrate_to_hold_for_both_microphones_and_inactive_models(
 }
 
 #[test]
+fn changing_microphones_preserves_per_mode_shortcuts_and_only_drops_unavailable_tap() {
+    let mut settings = Settings::default();
+    for id in ["xiaomi-rc001", "xiaomi-rc003-ms", "google-g9n9n", G10_ID] {
+        settings.selected_remote = id.into();
+        let remote = settings.remote();
+        let tap_on_remote = remote.supports_mic_toggle();
+        assert!(remote.voice_tap_available(false));
+        assert_eq!(settings.voice_tap_enabled(), tap_on_remote);
+        let r = settings.current_mut();
+        r.audio_device = "Test cable".into();
+        r.set_voice_toggle(false);
+        r.set_voice_shortcut("RCtrl".into());
+        r.set_voice_toggle(true);
+        r.set_voice_shortcut("LCtrl+LAlt".into());
+        assert!(settings.voice_tap_enabled());
+        assert!(!settings.current().sync_wechat());
+        settings.set_remote_microphone(true);
+        assert_eq!(settings.voice_tap_enabled(), tap_on_remote);
+        assert_eq!(settings.current().sync_wechat(), tap_on_remote);
+        assert_eq!(settings.current().voice_shortcut_for(false), "RCtrl");
+        assert_eq!(settings.current().voice_shortcut_for(true), "LCtrl+LAlt");
+        settings = Settings::from_json(&settings.to_json().unwrap()).unwrap();
+        settings.set_remote_microphone(false);
+        assert_eq!(settings.voice_tap_enabled(), tap_on_remote);
+        settings.current_mut().set_voice_toggle(true);
+        assert_eq!(settings.current().voice_shortcut, "LCtrl+LAlt");
+        settings.validate().unwrap();
+    }
+}
+
+#[test]
 fn xiaomi_migration_archives_original_settings_before_first_save() {
     let dir = std::env::temp_dir().join(format!("rcharness-voice-upgrade-{}", std::process::id()));
     fs::create_dir(&dir).unwrap();
     let path = dir.join("settings.json");
     let mut legacy = Settings::default();
+    legacy.current_mut().audio_device = "Test cable".into();
+    legacy.current_mut().remote_mic = true;
     legacy.current_mut().set_voice_shortcut("RCtrl".into());
     legacy.current_mut().set_voice_toggle(true);
     let raw = serde_json::to_string(&legacy).unwrap();

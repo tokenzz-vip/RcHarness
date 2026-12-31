@@ -2,7 +2,7 @@
 //! ending a second shortcut cannot release a modifier held by the first.
 use rcharness_core::{
     engine::Effect,
-    model::{Settings, valid_shortcut},
+    model::{RemoteSettings, Settings, valid_shortcut},
 };
 use rcharness_core::{language::tr, tr_format};
 use std::collections::BTreeMap;
@@ -153,15 +153,21 @@ struct Chord {
     keys: Vec<Key>,
 }
 
-// A dictation hotkey can be global even when another remote is selected.
+// The IME can keep both hotkeys registered when the user changes mode or remote.
 // Avoid its left Ctrl+Alt prefix only for ordinary shortcuts with a main key.
 fn use_right_alt(settings: &Settings, keys: &[Key]) -> bool {
+    let shortcuts = || {
+        settings.remotes.values().flat_map(|remote| {
+            std::iter::once(remote.voice_shortcut.as_str())
+                .chain(remote.alternate_voice_shortcut.as_deref())
+        })
+    };
     keys.contains(&Key::Virtual(0x11))
         && keys.contains(&Key::Virtual(0x12))
         && keys.iter().any(|key| !key.is_modifier())
-        && settings.remotes.values().any(|r| r.uses_left_ctrl_alt())
-        && !settings.remotes.values().any(|r| {
-            r.voice_shortcut
+        && shortcuts().any(RemoteSettings::is_left_ctrl_alt)
+        && !shortcuts().any(|shortcut| {
+            shortcut
                 .split('+')
                 .any(|part| part.trim().eq_ignore_ascii_case("RAlt"))
         })
@@ -482,6 +488,68 @@ mod tests {
             ]
         );
         assert!(sender.keys.is_empty() && sender.chords.is_empty());
+    }
+
+    #[test]
+    fn saved_tap_shortcut_still_protects_double_down_after_returning_to_hold() {
+        use rcharness_core::{engine::Engine, gestures::Input};
+        let mut settings = Settings::default();
+        let remote = settings.current_mut();
+        remote.set_voice_toggle(true);
+        remote.set_voice_shortcut("LAlt+LCtrl".into());
+        remote.set_voice_toggle(false);
+        remote.set_voice_shortcut("RCtrl".into());
+        let mut settings = Settings::from_json(&settings.to_json().unwrap()).unwrap();
+        assert_eq!(settings.current().voice_shortcut, "RCtrl");
+        assert_eq!(settings.current().voice_shortcut_for(true), "LAlt+LCtrl");
+        let mut engine = Engine::default();
+        let mut sender = Sender::default();
+        let mut events = vec![];
+        for (ms, edge) in [
+            (0, Input::Down),
+            (20, Input::Up),
+            (108, Input::Down),
+            (130, Input::Up),
+        ] {
+            for effect in engine.handle(&mut settings, ms, "dpadDown", edge) {
+                events.extend(
+                    sender
+                        .plan_with(&effect, |keys| use_right_alt(&settings, keys))
+                        .unwrap(),
+                );
+            }
+        }
+        let chord = [Key::Virtual(0x11), Key::Virtual(0xa5), Key::Virtual(0x33)];
+        assert_eq!(
+            events,
+            chord
+                .into_iter()
+                .map(|key| Event::Key(key, true))
+                .chain(chord.into_iter().rev().map(|key| Event::Key(key, false)))
+                .collect::<Vec<_>>()
+        );
+        assert!(sender.keys.is_empty() && sender.chords.is_empty());
+    }
+
+    #[test]
+    fn either_voice_mode_can_reserve_right_alt_even_on_another_model() {
+        let mut settings = Settings::default();
+        settings.current_mut().set_voice_shortcut("Ctrl+Alt".into());
+        let ordinary = [Key::Virtual(0x11), Key::Virtual(0x12), Key::Virtual(0x33)];
+        assert!(use_right_alt(&settings, &ordinary));
+        for reserved in ["RAlt", "LCtrl+RAlt", "RAlt+RCtrl"] {
+            let other = settings.remotes.get_mut("google-g9n9n").unwrap();
+            other.set_voice_toggle(false);
+            other.set_voice_shortcut(reserved.into());
+            other.set_voice_toggle(true);
+            assert!(!use_right_alt(&settings, &ordinary));
+            settings
+                .remotes
+                .get_mut("google-g9n9n")
+                .unwrap()
+                .set_voice_toggle(false);
+            assert!(!use_right_alt(&settings, &ordinary));
+        }
     }
 
     #[test]

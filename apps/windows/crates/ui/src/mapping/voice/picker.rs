@@ -12,16 +12,26 @@ use std::{cell::Cell, rc::Rc};
 
 const GLYPHS: [&str; 6] = ["Win", "Win", "Alt", "Alt", "Ctrl", "Ctrl"];
 
-#[derive(Default, Clone, Copy)]
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
 struct Choice(u8);
 
 impl Choice {
     fn from_shortcut(value: &str, tap: bool) -> Self {
+        if !valid_shortcut(value) {
+            return Self::default();
+        }
         let mut result = Self::default();
         for token in value.split('+') {
+            // Match the left-side VK aliases used by the Windows sender.
+            let token = match token.trim().to_ascii_lowercase().as_str() {
+                "win" | "windows" | "meta" => "LWin",
+                "alt" => "LAlt",
+                "ctrl" | "control" => "LCtrl",
+                _ => token.trim(),
+            };
             let Some(index) = VOICE_MODIFIER_KEYS
                 .iter()
-                .position(|k| k.eq_ignore_ascii_case(token.trim()))
+                .position(|k| k.eq_ignore_ascii_case(token))
             else {
                 return Self::default();
             };
@@ -56,6 +66,15 @@ impl Choice {
                 .join("+")
         })
     }
+
+    fn replacement(self, original: &str, tap: bool) -> Option<String> {
+        // The bitset loses spelling and press order. Keep both if the user
+        // confirms the same keys, including after deselecting and reselecting.
+        if self == Self::from_shortcut(original, tap) {
+            return None;
+        }
+        self.value()
+    }
 }
 
 fn limit(tap: bool) -> u32 {
@@ -79,7 +98,7 @@ struct PickerState {
     open: bool,
 }
 
-type Confirm = Rc<dyn Fn(String, &mut Window, &mut App)>;
+type Confirm = Rc<dyn Fn(Choice, &mut Window, &mut App)>;
 
 #[derive(IntoElement)]
 struct Picker {
@@ -101,7 +120,11 @@ impl Dashboard {
             |field| field.read(cx).value().to_string(),
         );
         let field = field.map(Entity::downgrade);
-        let confirm: Confirm = Rc::new(move |value, w, cx| {
+        let original = value.clone();
+        let confirm: Confirm = Rc::new(move |chosen, w, cx| {
+            let Some(value) = chosen.replacement(&original, tap) else {
+                return;
+            };
             if let Some(target) = &field {
                 let _ = target.update(cx, |field, cx| field.set_value(value, w, cx));
             } else {
@@ -411,10 +434,8 @@ fn panel(
             }
             if key == "escape" {
                 popover.dismiss(w, cx);
-            } else if !event.keystroke.modifiers.modified()
-                && let Some(value) = chosen.value()
-            {
-                keyboard(value, w, cx);
+            } else if !event.keystroke.modifiers.modified() && count > 0 {
+                keyboard(chosen, w, cx);
                 popover.dismiss(w, cx);
             }
         }))
@@ -468,8 +489,8 @@ fn panel(
                         .disabled(count == 0)
                         .action_label(tr("使用快捷键", "Use shortcut"))
                         .on_click(cx.listener(move |popover, _, w, cx| {
-                            if let Some(value) = chosen.value() {
-                                confirm(value, w, cx);
+                            if count > 0 {
+                                confirm(chosen, w, cx);
                                 popover.dismiss(w, cx);
                             }
                         })),
@@ -480,6 +501,44 @@ fn panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_modifiers_preselect_the_left_keys_without_rewriting_unchanged_shortcuts() {
+        for (source, physical) in [
+            ("Ctrl", "LCtrl"),
+            ("Control", "LCtrl"),
+            ("ALT", "LAlt"),
+            ("Win", "LWin"),
+            ("windows", "LWin"),
+            ("Meta", "LWin"),
+            ("RCtrl", "RCtrl"),
+        ] {
+            let mut choice = Choice::from_shortcut(source, false);
+            assert_eq!(choice.value().as_deref(), Some(physical));
+            assert_eq!(choice.replacement(source, false), None);
+            choice.choose(1, false);
+            assert_eq!(choice.replacement(source, false).as_deref(), Some("RWin"));
+        }
+        for source in ["Ctrl+Alt", "Alt + coNTRol", "LCtrl+LAlt", "lAlt+LCtrl"] {
+            let mut choice = Choice::from_shortcut(source, true);
+            assert_eq!(choice.value().as_deref(), Some("LAlt+LCtrl"));
+            assert_eq!(choice.replacement(source, true), None);
+            choice.choose(2, true);
+            assert_eq!(choice.replacement(source, true).as_deref(), Some("LCtrl"));
+            choice.choose(2, true);
+            assert_eq!(choice.replacement(source, true), None);
+        }
+        for source in [
+            "Ctrl+Control",
+            "Ctrl+RCtrl",
+            "Ctrl+Alt+V",
+            "Shift",
+            "Win+Alt+Ctrl",
+        ] {
+            assert_eq!(Choice::from_shortcut(source, true).count(), 0);
+        }
+        assert_eq!(Choice::from_shortcut("Ctrl+Alt", false).count(), 0);
+    }
 
     #[test]
     fn hold_replaces_a_single_modifier_and_unknown_shortcuts_are_not_rewritten() {

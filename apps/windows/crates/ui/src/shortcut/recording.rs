@@ -1,15 +1,28 @@
 //! Only the active editor receives these events. A key-down previews a
 //! candidate. No field changes until the full chord has been released.
 use super::*;
-use gpui_kit::{KeyUpEvent, Modifiers, ModifiersChangedEvent};
+use gpui_kit::{KeyUpEvent, KeybindingKeystroke, Keystroke, Modifiers, ModifiersChangedEvent};
+use std::collections::BTreeSet;
 
 #[derive(Default)]
 pub(super) struct Capture {
-    down: usize,
+    down: BTreeSet<String>,
     single: Option<&'static str>,
     multiple_modifiers: bool,
     candidate: Option<String>,
     error: Option<&'static str>,
+}
+
+// Windows GPUI folds Shift and a punctuation or digit key into a character
+// (e.g. Shift + 1 becomes "!"). Recover the unshifted key on both edges so
+// releasing Shift first still matches the original key. Use the active layout.
+fn recording_stroke(stroke: &Keystroke, w: &Window, cx: &App) -> KeybindingKeystroke {
+    if w.modifiers().shift && !stroke.modifiers.shift {
+        cx.keyboard_mapper()
+            .map_key_equivalent(stroke.clone(), false)
+    } else {
+        KeybindingKeystroke::from_keystroke(stroke.clone())
+    }
 }
 
 fn chord(key: &str, modifiers: Modifiers) -> Option<String> {
@@ -34,9 +47,11 @@ fn chord(key: &str, modifiers: Modifiers) -> Option<String> {
 
 impl Capture {
     fn press(&mut self, key: &str, modifiers: Modifiers) {
+        if !self.down.insert(key.to_owned()) {
+            return;
+        }
         self.single = None;
-        self.down += 1;
-        if self.down > 1 || self.candidate.is_some() {
+        if self.down.len() > 1 || self.candidate.is_some() {
             self.error = Some(tr(
                 "一次只能录制一个主键，请松开后重试。",
                 "Record one main key at a time. Release the keys and try again.",
@@ -55,7 +70,7 @@ impl Capture {
     fn modifiers(&mut self, modifiers: Modifiers, side: Option<&'static str>) -> Option<String> {
         if modifiers.modified() {
             self.multiple_modifiers |= modifiers.number_of_modifiers() != 1;
-            if !self.multiple_modifiers && self.down == 0 && self.candidate.is_none() {
+            if !self.multiple_modifiers && self.down.is_empty() && self.candidate.is_none() {
                 self.single = side;
             } else {
                 self.single = None;
@@ -64,13 +79,15 @@ impl Capture {
         self.finish(modifiers)
     }
 
-    fn release(&mut self, modifiers: Modifiers) -> Option<String> {
-        self.down = self.down.checked_sub(1)?;
+    fn release(&mut self, key: &str, modifiers: Modifiers) -> Option<String> {
+        if !self.down.remove(key) {
+            return None;
+        }
         self.finish(modifiers)
     }
 
     fn finish(&mut self, modifiers: Modifiers) -> Option<String> {
-        if self.down != 0 || modifiers.modified() {
+        if !self.down.is_empty() || modifiers.modified() {
             return None;
         }
         let attempt = std::mem::take(self);
@@ -161,9 +178,8 @@ impl Dashboard {
         cx.stop_propagation();
         w.prevent_default();
         if !event.is_held {
-            self.tools
-                .capture
-                .press(&event.keystroke.key, event.keystroke.modifiers);
+            let stroke = recording_stroke(&event.keystroke, w, cx);
+            self.tools.capture.press(stroke.key(), *stroke.modifiers());
             cx.notify();
         }
     }
@@ -179,7 +195,11 @@ impl Dashboard {
         }
         cx.stop_propagation();
         w.prevent_default();
-        let value = self.tools.capture.release(event.keystroke.modifiers);
+        let stroke = recording_stroke(&event.keystroke, w, cx);
+        let value = self
+            .tools
+            .capture
+            .release(stroke.key(), *stroke.modifiers());
         self.apply_recording(value, w, cx);
     }
 
@@ -226,12 +246,60 @@ mod tests {
         let mut capture = Capture::default();
         assert_eq!(capture.modifiers(ctrl, Some("RCtrl")), None);
         capture.press("v", ctrl);
-        assert_eq!(capture.release(ctrl), None);
+        assert_eq!(capture.release("v", ctrl), None);
         assert_eq!(capture.modifiers(none, None).as_deref(), Some("Ctrl+V"));
         capture.press("enter", ctrl);
         assert_eq!(capture.modifiers(none, None), None);
-        assert_eq!(capture.release(none).as_deref(), Some("Ctrl+Enter"));
-        assert_eq!(capture.release(none), None);
+        assert_eq!(
+            capture.release("enter", none).as_deref(),
+            Some("Ctrl+Enter")
+        );
+        assert_eq!(capture.release("enter", none), None);
+    }
+
+    #[test]
+    fn releasing_a_key_held_before_recording_does_not_commit_the_new_key() {
+        let mut capture = Capture::default();
+        let none = Modifiers::none();
+        capture.press("enter", none);
+        capture.press("enter", none);
+        assert_eq!(capture.release("escape", none), None);
+        assert_eq!(capture.release("enter", none).as_deref(), Some("Enter"));
+
+        capture.press("c", none);
+        capture.press("v", none);
+        assert_eq!(capture.release("c", none), None);
+        assert_eq!(capture.release("c", none), None);
+        assert_eq!(capture.release("v", none), None);
+        capture.press("a", none);
+        assert_eq!(capture.release("a", none).as_deref(), Some("A"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn shifted_symbols_use_the_layouts_base_key_and_wait_for_both_releases() {
+        let mut capture = Capture::default();
+        let none = Modifiers::none();
+        for (symbol, key, expected) in [("!", "1", "Shift+1"), ("+", "=", "Shift+=")] {
+            let stroke = KeybindingKeystroke::new(
+                Keystroke {
+                    key: symbol.into(),
+                    key_char: None,
+                    modifiers: none,
+                },
+                Modifiers {
+                    shift: true,
+                    ..none
+                },
+                key.into(),
+            );
+            capture.press(stroke.key(), *stroke.modifiers());
+            assert_eq!(capture.release(stroke.key(), *stroke.modifiers()), None);
+            assert_eq!(capture.modifiers(none, None).as_deref(), Some(expected));
+            capture.press(stroke.key(), *stroke.modifiers());
+            assert_eq!(capture.modifiers(none, None), None);
+            assert_eq!(capture.release(key, none).as_deref(), Some(expected));
+        }
     }
 
     #[test]
@@ -252,8 +320,8 @@ mod tests {
         capture.press("c", ctrl);
         capture.press("v", ctrl);
         assert!(capture.hint().0.contains("一个主键"));
-        assert_eq!(capture.release(ctrl), None);
-        assert_eq!(capture.release(ctrl), None);
+        assert_eq!(capture.release("c", ctrl), None);
+        assert_eq!(capture.release("v", ctrl), None);
         assert_eq!(capture.modifiers(none, None), None);
         assert_eq!(capture.modifiers(ctrl, Some("RCtrl")), None);
         assert_eq!(capture.modifiers(none, None).as_deref(), Some("RCtrl"));
@@ -265,12 +333,18 @@ mod tests {
         let none = Modifiers::none();
         tools.capture.press("escape", none);
         tools.stop();
-        assert_eq!(tools.capture.release(none), None);
+        assert_eq!(tools.capture.release("escape", none), None);
         tools.capture.press("menu", none);
-        assert_eq!(tools.capture.release(none), None);
+        assert_eq!(tools.capture.release("menu", none), None);
         tools.capture.press("back", none);
-        assert_eq!(tools.capture.release(none).as_deref(), Some("BrowserBack"));
+        assert_eq!(
+            tools.capture.release("back", none).as_deref(),
+            Some("BrowserBack")
+        );
         tools.capture.press("escape", none);
-        assert_eq!(tools.capture.release(none).as_deref(), Some("Esc"));
+        assert_eq!(
+            tools.capture.release("escape", none).as_deref(),
+            Some("Esc")
+        );
     }
 }

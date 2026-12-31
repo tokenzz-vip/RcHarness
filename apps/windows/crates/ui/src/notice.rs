@@ -73,6 +73,7 @@ impl Notice {
             }
             Some(NoticeSource::Receiver) => tr("请检查接收设备", "Check the receiver"),
             Some(NoticeSource::Voice) => tr("请检查语音连接", "Check the voice connection"),
+            Some(NoticeSource::Update) => tr("检查更新失败", "Update check failed"),
             None => tr(
                 "展开详情可查看原始提示",
                 "Show more to read the original message.",
@@ -84,6 +85,7 @@ impl Notice {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NoticeSource {
+    Update,
     MappingSave,
     Import,
     Restore,
@@ -106,7 +108,7 @@ impl NoticeSource {
                 ),
                 Page::Connection,
             )),
-            Self::MappingSave => None,
+            Self::MappingSave | Self::Update => None,
         }
     }
 }
@@ -116,9 +118,10 @@ pub(super) struct Notices(VecDeque<Notice>);
 
 impl Notices {
     pub(super) fn needs_attention(&self) -> bool {
-        self.0
-            .front()
-            .is_some_and(|item| matches!(item.level, Level::Warning | Level::Error))
+        self.0.front().is_some_and(|item| {
+            matches!(item.level, Level::Warning | Level::Error)
+                || item.source == Some(NoticeSource::Update)
+        })
     }
     fn post(&mut self, level: Level, message: String, now: Instant) {
         self.insert(level, Message::Text(message), None, now);
@@ -186,6 +189,14 @@ impl Notices {
 
     pub(super) fn success(&mut self, message: impl Into<String>) {
         self.post(Level::Success, message.into(), Instant::now());
+    }
+    pub(super) fn manual_update(&mut self, message: String, failed: bool) {
+        self.insert(
+            if failed { Level::Error } else { Level::Success },
+            Message::Text(message),
+            Some(NoticeSource::Update),
+            Instant::now(),
+        );
     }
     pub(super) fn info(&mut self, message: impl Into<String>) {
         self.post(Level::Information, message.into(), Instant::now());
@@ -347,6 +358,19 @@ impl Dashboard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_update_result_appears_above_a_sheet_and_replaces_only_its_own_failure() {
+        let mut queue = Notices::default();
+        queue.fault(NoticeSource::Export, "export");
+        queue.manual_update("network".into(), true);
+        queue.manual_update("up to date".into(), false);
+        assert_eq!(queue.0.len(), 2);
+        assert!(queue.needs_attention());
+        assert_eq!(queue.0[0].text(false), "up to date");
+        assert!(queue.expire(Instant::now() + Duration::from_secs(4)));
+        assert_eq!(queue.0[0].text(false), "export");
+    }
 
     #[test]
     fn language_change_keeps_failures_and_original_diagnostics_for_recovery() {

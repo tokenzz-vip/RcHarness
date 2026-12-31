@@ -181,7 +181,7 @@ impl Dashboard {
         if checked && let Some(device) = self.selected_output() {
             self.settings.current_mut().audio_device = device.key.clone();
         }
-        self.settings.current_mut().remote_mic = checked && !waiting;
+        self.settings.set_remote_microphone(checked && !waiting);
         if !waiting {
             self.notices.resolve(NoticeSource::Receiver);
             self.notices.resolve(NoticeSource::Voice);
@@ -211,7 +211,7 @@ impl Dashboard {
 
     pub(super) fn voice_shortcut(&self, cx: &Context<Self>) -> Div {
         let r = self.settings.current();
-        let toggle_allowed = self.settings.remote().supports_mic_toggle();
+        let toggle_allowed = self.settings.remote().voice_tap_available(r.remote_mic);
         let mode = if r.voice_toggle {
             tr("点按开始 / 结束", "Tap to toggle")
         } else {

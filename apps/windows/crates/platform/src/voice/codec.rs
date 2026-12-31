@@ -480,7 +480,9 @@ impl Capture {
             {
                 Err("无效的语音同步帧")
             }
-            [12, ..] if self.toggle => Err("遥控器无法开始点按收音，请改用长按模式"),
+            [12, ..] if self.toggle && self.opened.is_some() && self.drain.is_none() => {
+                Ok(self.end_google_stream(now, "遥控器无法开始点按收音，请改用长按模式"))
+            }
             _ => Ok(vec![]),
         }
     }
@@ -514,26 +516,31 @@ impl Capture {
         pcm
     }
 
+    // A failed MIC_OPEN or a stream watchdog expiry ends this utterance,
+    // not the GATT connection. End lets the UI drain audio and release the
+    // original shortcut. A failed CLOSE write still tears down the transport.
+    fn end_google_stream(&mut self, now: u64, message: &'static str) -> Vec<Signal> {
+        let mut signals: Vec<_> = self.close(now).into_iter().map(Signal::Write).collect();
+        signals.extend([Signal::Status(message), Signal::End]);
+        signals
+    }
+
     pub fn poll(&mut self, now: u64) -> Result<Vec<Signal>, &'static str> {
         if self.g10.is_some() {
             return Ok(self.g10_poll(now));
         }
-        Ok(self.tick(now)?.into_iter().map(Signal::Write).collect())
-    }
-
-    fn tick(&mut self, now: u64) -> Result<Option<[u8; 2]>, &'static str> {
         if self.drain.is_some() {
-            return Ok(None);
+            return Ok(vec![]);
         }
         if self
             .early
             .as_ref()
             .is_some_and(|(at, _)| now.saturating_sub(*at) >= 1000)
         {
-            return Ok(self.close(now));
+            return Ok(self.close(now).into_iter().map(Signal::Write).collect());
         }
         if self.first_frame_due.is_some_and(|t| now >= t) {
-            return Err("点按开麦后未收到完整音频，请改用长按模式");
+            return Ok(self.end_google_stream(now, "点按开麦后未收到完整音频，请改用长按模式"));
         }
         if self
             .pressed_at
@@ -542,16 +549,20 @@ impl Capture {
                 now.saturating_sub(t) >= 120_000 || now.saturating_sub(self.last_pcm) >= 2000
             })
         {
-            return Err("语音超时，已停止收音");
+            let timeout = "语音超时，已停止收音";
+            if self.google && self.opened.is_some() {
+                return Ok(self.end_google_stream(now, timeout));
+            }
+            return Err(timeout);
         }
         if self.opened.is_some()
             && self.extend_at.is_some_and(|t| now >= t)
             && let Some(session) = self.session
         {
             self.extend_at = Some(now + 5000);
-            return Ok(Some([0x0e, session]));
+            return Ok(vec![Signal::Write([0x0e, session])]);
         }
-        Ok(None)
+        Ok(vec![])
     }
 }
 
@@ -576,7 +587,7 @@ mod tests {
         assert!(!decoder.sync(&[10, 0, 0, 0, 0, 0, 89]));
     }
 
-    use Signal::{Button, End, Write};
+    use Signal::{Button, End, Status, Write};
 
     fn tap() -> Capture {
         let mut capture = Capture::new(true, true, true);
@@ -676,7 +687,7 @@ mod tests {
         assert!(c.control(250, &[0, 2]).unwrap().is_empty());
         assert_eq!(c.drained(260, false), None);
         assert_eq!(c.drained(280, true), Some(7));
-        assert_eq!(c.tick(1001), Ok(None));
+        assert!(c.poll(1001).unwrap().is_empty());
     }
 
     #[test]
@@ -710,7 +721,7 @@ mod tests {
         assert!(c.control(150, &[0, 2]).unwrap().is_empty());
         assert_eq!(c.control(160, &[4, 0, 2, 7]).unwrap(), [Write([13, 7])]);
         assert!(c.take_early().is_empty());
-        assert_eq!(c.tick(5000), Ok(None));
+        assert!(c.poll(5000).unwrap().is_empty());
     }
 
     #[test]
@@ -764,7 +775,7 @@ mod tests {
         assert_eq!(c.control(870, &[0, 2]).unwrap(), [End]);
         assert_eq!(c.close(880), None);
         assert!(c.pcm(890, &[0x71, 0x80], 0).is_empty());
-        assert_eq!(c.tick(6000), Ok(None));
+        assert!(c.poll(6000).unwrap().is_empty());
     }
 
     #[test]
@@ -791,9 +802,12 @@ mod tests {
         assert!(c.pcm(75, &[0x71], 0).is_empty());
         c.control(500, &[0, 2]).unwrap();
         c.control(680, &[4, 0, 2, 0]).unwrap();
-        assert_eq!(c.tick(1009), Ok(None));
-        assert!(c.tick(1010).is_err());
-        assert_eq!(c.close(1010), Some([13, 0]));
+        assert!(c.poll(1009).unwrap().is_empty());
+        assert!(matches!(
+            c.poll(1010).unwrap().as_slice(),
+            [Write([13, 0]), Status(_), End]
+        ));
+        assert_eq!(c.close(1010), None);
     }
 
     #[test]
@@ -803,19 +817,41 @@ mod tests {
         c.control(10, &[4, 0, 2, 8]).unwrap();
         for now in (50..120_000).step_by(1000) {
             c.pcm(now, &[1, 2], 0);
-            let extend = c.tick(now).unwrap();
-            assert_eq!(
-                extend,
-                (now >= 5010 && (now - 50) % 5000 == 0).then_some([14, 8])
-            );
+            let extend = c.poll(now).unwrap();
+            if now >= 5010 && (now - 50) % 5000 == 0 {
+                assert_eq!(extend, [Write([14, 8])]);
+            } else {
+                assert!(extend.is_empty());
+            }
         }
-        assert!(c.tick(120_000).is_err());
-        c.close(120_001);
-        assert_eq!(c.tick(125_050), Ok(None));
+        assert!(matches!(
+            c.poll(120_000).unwrap().as_slice(),
+            [Write([13, 8]), Status(_), End]
+        ));
+        assert!(c.poll(125_050).unwrap().is_empty());
         c.open(126_000, false).unwrap();
         c.control(126_001, &[4, 0, 2, 5]).unwrap();
         c.pcm(126_010, &[1, 2], 0);
-        assert!(c.tick(128_010).is_err());
+        assert!(matches!(
+            c.poll(128_010).unwrap().as_slice(),
+            [Write([13, 5]), Status(_), End]
+        ));
+    }
+
+    #[test]
+    fn xiaomi_host_taps_never_use_atvv_for_input_or_audio() {
+        let mut c = Capture::new(false, false, true);
+        assert_eq!(c.capabilities(), [10, 1, 0, 0, 3, 3]);
+        c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+        for now in [0, 500] {
+            assert!(c.control(now, &[8]).unwrap().is_empty());
+            assert!(c.control(now + 1, &[4, 3, 2, 8]).unwrap().is_empty());
+            assert!(c.open(now + 2, true).unwrap().is_empty());
+            assert!(c.pcm(now + 3, &[0x71, 0x80], 0).is_empty());
+            assert!(c.control(now + 25, &[0, 2]).unwrap().is_empty());
+            assert_eq!(c.close(now + 26), None);
+        }
+        assert!(c.poll(120_001).unwrap().is_empty());
     }
 
     #[test]
@@ -942,7 +978,7 @@ mod tests {
         c.close(60);
         c.control(700, &[4, 3, 2, 2]).unwrap();
         assert!(c.pcm(720, &[0x71, 0x80], 0).is_empty());
-        assert_eq!(c.tick(1700), Ok(Some([13, 2])));
+        assert_eq!(c.poll(1700).unwrap(), [Write([13, 2])]);
         assert!(c.take_early().is_empty());
     }
 

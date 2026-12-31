@@ -184,6 +184,30 @@ fn earlier_close_cannot_stop_next_open_and_disconnect_discards_deferred_press() 
 }
 
 #[test]
+fn late_watchdog_close_ack_cannot_end_a_new_hid_tap() {
+    for reply in [true, false] {
+        let mut c = streaming();
+        assert!(matches!(
+            c.poll(2075).unwrap().as_slice(),
+            [Write([13, 1]), Status(_), End]
+        ));
+        assert_eq!(c.finish(2080, 4), None);
+        assert_eq!(c.drained(2090, true), Some(4));
+        assert!(c.open(2300, false).unwrap().is_empty());
+        assert!(c.pcm(2320, FRAME, 0).is_empty());
+        let resumed = if reply {
+            c.control(2400, &[0, 2]).unwrap()
+        } else {
+            assert!(c.poll(2574).unwrap().is_empty());
+            c.poll(2575).unwrap()
+        };
+        assert_eq!(resumed, [Write([12, 0]), Opened]);
+        assert!(c.control(2600, &[4, 3, 2, 2]).unwrap().is_empty());
+        assert_eq!(c.pcm(2616, FRAME, 0).len(), 256);
+    }
+}
+
+#[test]
 fn missing_frame_idle_and_hard_limit_stop_capture_and_reject_late_packets() {
     let mut c = connected();
     c.open(0, false).unwrap();

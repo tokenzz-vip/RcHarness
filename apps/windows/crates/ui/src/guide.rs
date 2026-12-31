@@ -729,6 +729,7 @@ impl Dashboard {
             )
             .child(divider(cx))
             .child(footer)
+            .children(self.shortcut_picker(cx))
             .children(self.notice(cx))
     }
 }

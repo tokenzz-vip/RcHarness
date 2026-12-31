@@ -51,6 +51,38 @@ fn app_names(apps: &[&AppBinding]) -> String {
         .join(tr("、", ", "))
 }
 
+// The picker already names the edited profile. Only repeat a profile name
+// in the status when the foreground app is using a different one.
+fn mapping_status(s: &Settings, has_foreground: bool) -> (String, String) {
+    if !s.mapping_enabled {
+        return (
+            tr("映射已暂停", "Paused").into(),
+            tr(
+                "遥控器按原生方式工作",
+                "The remote uses its default behavior",
+            )
+            .into(),
+        );
+    }
+    if !has_foreground {
+        return (
+            tr("未识别前台应用", "Foreground app unknown").into(),
+            tr(
+                "无法确认前台应用，普通按键已暂停",
+                "No foreground app. Profile buttons are paused.",
+            )
+            .into(),
+        );
+    }
+    let name = s.profile_label(s.profile());
+    let title = if s.current().active_profile == s.current().edited_profile {
+        tr("当前生效", "Active").into()
+    } else {
+        tr_format!("生效中 · {name}", "Active · {name}")
+    };
+    (title, name)
+}
+
 const MAX_WIDTH: f32 = 1120.;
 const BAR_HEIGHT: f32 = 44.;
 const FOOTER_HEIGHT: f32 = 44.;
@@ -205,8 +237,12 @@ fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_
 }
 
 impl Dashboard {
+    fn mapping_covered(&self) -> bool {
+        self.edit.is_some() || self.confirm_reset.is_some() || self.feedback.is_some()
+    }
+
     fn preview_key(&mut self, key: &'static str, inside: bool, cx: &mut Context<Self>) {
-        if self.edit.is_some() || self.confirm_reset.is_some() {
+        if self.mapping_covered() {
             return;
         }
         if inside || self.diagram == Some(key) {
@@ -316,8 +352,10 @@ impl Dashboard {
                         .truncate()
                         .child(title.clone()),
                 )
-                .tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                .when(!self.mapping_covered(), |card| {
+                    card.tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(title.clone()).build(w, cx)
+                    })
                 })
                 .on_click(cx.listener(move |this, _, w, cx| this.open_trigger(key, 0, w, cx)))
                 .test_support()
@@ -421,8 +459,10 @@ impl Dashboard {
                         }),
                 )
                 .child(value)
-                .tooltip(move |w, cx| {
-                    gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                .when(!self.mapping_covered(), |cell| {
+                    cell.tooltip(move |w, cx| {
+                        gpui_kit::component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                    })
                 })
                 .on_click(cx.listener(move |this, _, w, cx| this.open_trigger(key, slot, w, cx)))
                 .test_support();
@@ -444,10 +484,11 @@ impl Dashboard {
         let s = &self.settings;
         let r = s.current();
         let t = cx.theme();
-        let enabled = s.mapping_enabled && self.runtime.front().is_some();
+        let has_foreground = self.runtime.front().is_some();
+        let enabled = s.mapping_enabled && has_foreground;
         let apps = self.bound_apps();
         let binding_description = if apps.is_empty() {
-            tr("未绑定应用", "No apps").to_owned()
+            tr("未绑定应用", "No apps linked").to_owned()
         } else {
             tr_format!(
                 "已绑定 {} 个应用：{}",
@@ -456,24 +497,7 @@ impl Dashboard {
                 app_names(&apps)
             )
         };
-        let state_description = if !s.mapping_enabled {
-            tr("遥控器按原生方式工作", "Using native remote controls").to_owned()
-        } else if !enabled {
-            tr(
-                "无法确认前台应用，普通按键已暂停",
-                "No foreground app. Profile buttons are paused.",
-            )
-            .to_owned()
-        } else {
-            s.profile_label(s.profile())
-        };
-        let state_label = if enabled {
-            tr_format!("生效 · {}", "Active · {}", state_description)
-        } else if s.mapping_enabled {
-            tr("普通按键已暂停", "Profile paused").to_owned()
-        } else {
-            tr("映射已暂停", "Paused").to_owned()
-        };
+        let (state_label, state_description) = mapping_status(s, has_foreground);
         let profiles: Vec<_> = r
             .profiles
             .iter()
@@ -587,7 +611,7 @@ impl Dashboard {
                         Icon::new(Glyph::CirclePause).size(px(14.))
                     })
                     .min_w(px(0.))
-                    .child(div().truncate().child(state_label)),
+                    .child(div().truncate().text_ellipsis_middle().child(state_label)),
             )
             .child(div().flex_1())
             .child(
@@ -600,7 +624,7 @@ impl Dashboard {
                     .text_color(t.muted_foreground)
                     .child(icons)
                     .child(if apps.is_empty() {
-                        tr("未绑定应用", "No apps")
+                        tr("未绑定应用", "No apps linked")
                     } else {
                         tr("已绑定", "Linked")
                     }),
@@ -609,7 +633,7 @@ impl Dashboard {
                 Button::new("manage-bindings").secondary()
                     .small()
                     .h(px(28.))
-                    .action_label(tr("管理绑定", "Manage links"))
+                    .action_label(tr("管理绑定", "Manage apps"))
                     .on_click(cx.listener(|this, _, w, cx| this.navigate(Page::Apps, w, cx))),
             )
     }
@@ -786,4 +810,28 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
         _ => return s.action_label(a),
     }
     .to_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mapping_status_distinguishes_the_editor_from_the_live_profile() {
+        let mut s = Settings::default();
+        let name = s.profile_label(s.profile());
+        assert_eq!(mapping_status(&s, true), ("当前生效".into(), name.clone()));
+        s.current_mut().edited_profile = "cursor.exe".into();
+        assert_eq!(mapping_status(&s, true), (format!("生效中 · {name}"), name));
+        s.activate_app("Cursor.exe");
+        assert_eq!(
+            mapping_status(&s, true),
+            ("当前生效".into(), s.profile_label(s.edited_profile()))
+        );
+        assert_eq!(mapping_status(&s, false).0, "未识别前台应用");
+        s.mapping_enabled = false;
+        for has_foreground in [false, true] {
+            assert_eq!(mapping_status(&s, has_foreground).0, "映射已暂停");
+        }
+    }
 }

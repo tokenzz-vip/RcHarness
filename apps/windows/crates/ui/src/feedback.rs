@@ -9,6 +9,15 @@ use std::fmt::Write;
 pub(super) const ISSUE_URL: &str = "https://github.com/tokenzz-vip/RcHarness/issues/new";
 const ISSUES: &str = "https://github.com/tokenzz-vip/RcHarness/issues";
 
+impl Dashboard {
+    pub(super) fn open_feedback(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.backup_task = None;
+        self.diagram = None;
+        self.feedback = Some(Feedback::new(window, cx));
+        cx.notify();
+    }
+}
+
 fn version_label() -> String {
     format!("{} {} · Windows", product_name(), preferences::version())
 }

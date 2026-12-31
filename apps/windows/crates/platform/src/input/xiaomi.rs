@@ -1,6 +1,6 @@
-//! An RC001 voice hold also holds the system F5 key. After Raw Input has
-//! identified the device and dictation has started, keep typematic F5 from
-//! interrupting the shortcut. Never eat the break that ends the physical hold.
+//! A Xiaomi voice press can also hold the system F5 key. After Raw Input has
+//! identified the device and the UI accepted the press, filter typematic F5.
+//! Never eat the break that ends the physical hold.
 use std::{
     cell::{Cell, RefCell},
     sync::{
@@ -29,14 +29,13 @@ impl VoiceKey {
     fn arm_with(&self, native_down: impl FnOnce() -> bool) -> bool {
         // Raw Input owns the physical hold. A transiently clear system key
         // state only means we can skip the synthetic break, not the filter.
-        if self
-            .0
+        self.filter_repeats() && native_down() && self.0.load(Ordering::Acquire) == FILTERING
+    }
+
+    pub(super) fn filter_repeats(&self) -> bool {
+        self.0
             .compare_exchange(HELD, FILTERING, Ordering::AcqRel, Ordering::Acquire)
-            .is_err()
-        {
-            return false;
-        }
-        native_down() && self.0.load(Ordering::Acquire) == FILTERING
+            .is_ok()
     }
 
     pub(super) fn disarm(&self) {
@@ -157,6 +156,34 @@ mod tests {
         assert!(!suppress(&f5));
         drop(filter);
         assert!(!suppress(&f5));
+    }
+
+    #[test]
+    fn host_tap_filters_only_until_native_release_or_cancellation_without_a_synthetic_break() {
+        let key = VoiceKey::default();
+        let f5 = KBDLLHOOKSTRUCT {
+            vkCode: VK_F5.0.into(),
+            scanCode: 0x3f,
+            ..Default::default()
+        };
+        assert!(!key.filter_repeats());
+        for cancelled in [true, false] {
+            let filter = RepeatFilter::install(11, &key).unwrap();
+            assert!(key.filter_repeats());
+            assert!(suppress(&f5));
+            assert!(!key.arm_with(|| panic!("tap needs no F5 release")));
+            if cancelled {
+                key.disarm();
+                assert!(!suppress(&f5));
+            }
+            assert!(!suppress(&KBDLLHOOKSTRUCT {
+                flags: LLKHF_UP,
+                ..f5
+            }));
+            drop(filter);
+            assert!(!suppress(&f5));
+            assert!(!key.filter_repeats());
+        }
     }
 
     #[test]

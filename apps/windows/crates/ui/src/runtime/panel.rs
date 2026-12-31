@@ -177,7 +177,7 @@ impl Panel {
                         let name = crate::mapping::mapping_name(s.remote(), key).to_owned();
                         if key == "options" {
                             let mut row = [name, "—".into(), "—".into(), "—".into()];
-                            let tap = s.current().voice_toggle && s.remote().supports_mic_toggle();
+                            let tap = s.voice_tap_enabled();
                             row[if tap { 1 } else { 3 }] =
                                 crate::shortcut::display(s.current().voice_shortcut_for(tap));
                             return row;
@@ -891,13 +891,23 @@ mod tests {
 
     #[test]
     fn overview_puts_voice_shortcut_in_the_matching_gesture_column() {
-        let mut s = Settings {
-            selected_remote: "google-g9n9n".into(),
-            ..Settings::default()
-        };
+        let mut s = Settings::default();
         let overview = Panel::overview(false, &BTreeSet::new());
-        for (toggle, column) in [(true, 1), (false, 3)] {
+        for (remote, remote_mic, toggle, column) in [
+            ("google-g9n9n", true, true, 1),
+            ("google-g9n9n", false, false, 3),
+            (G10_ID, true, true, 1),
+            ("xiaomi-rc001", false, true, 1),
+            ("xiaomi-rc003-ms", false, true, 1),
+            // If restored settings still request tap on a Xiaomi remote mic,
+            // show the hold shortcut that the engine will actually send.
+            ("xiaomi-rc001", true, true, 3),
+            ("xiaomi-rc003-ms", true, true, 3),
+        ] {
+            s.selected_remote = remote.into();
+            s.current_mut().remote_mic = remote_mic;
             s.current_mut().set_voice_toggle(toggle);
+            s.current_mut().set_voice_shortcut("RCtrl".into());
             let PopupBody::Shortcuts { rows, .. } = overview.content(&s, true).body else {
                 unreachable!()
             };
@@ -908,7 +918,7 @@ mod tests {
                 .unwrap();
             assert_eq!(
                 voice[column],
-                crate::shortcut::display(&s.current().voice_shortcut)
+                crate::shortcut::display(s.current().voice_shortcut_for(column == 1))
             );
             assert_eq!(voice[4 - column], "—");
         }

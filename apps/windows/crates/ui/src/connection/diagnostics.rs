@@ -341,10 +341,9 @@ impl Dashboard {
         if let Some(g) = self.guide.as_mut() {
             g.awaiting_receiver = false;
         }
-        let current = self.settings.current_mut();
-        let enabled = current.remote_mic;
-        current.remote_mic = requested;
-        current.audio_device = key.into();
+        let enabled = self.settings.current().remote_mic;
+        self.settings.set_remote_microphone(requested);
+        self.settings.current_mut().audio_device = key.into();
         self.notices.resolve(NoticeSource::Receiver);
         self.audio_state.result = None;
         if self.restart(cx) && enabled && !requested {

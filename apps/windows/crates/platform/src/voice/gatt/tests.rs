@@ -20,6 +20,58 @@ fn capture() -> Capture {
 }
 
 #[test]
+fn chromecast_stream_failure_drains_once_and_the_next_press_reuses_the_connection() {
+    for tap in [false, true] {
+        for refused in [false, true] {
+            if !tap && refused {
+                continue;
+            }
+            let mut c = Capture::new(true, true, tap);
+            c.negotiate(&[11, 1, 0, 2, 3, 0, 2]).unwrap();
+            let (tx, rx) = mpsc::channel();
+            let mut delivery = Delivery {
+                session_id: 19,
+                ..Delivery::default()
+            };
+            let mut writes = vec![];
+            let start = Instant::now();
+            c.control(0, &[8]).unwrap();
+            assert_eq!(c.open(1, false).unwrap(), [Signal::Write([12, 0])]);
+            let (at, signals) = if refused {
+                (50, c.control(50, &[12, 15, 1]).unwrap())
+            } else {
+                c.control(10, &[4, 0, 2, 7]).unwrap();
+                assert_eq!(c.pcm(20, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+                assert!(c.poll(2019).unwrap().is_empty());
+                (2020, c.poll(2020).unwrap())
+            };
+            let end = start + Duration::from_millis(at);
+            delivery
+                .apply(signals, end, &tx, |command| {
+                    writes.push(command.to_vec());
+                    Ok(())
+                })
+                .unwrap();
+            assert_eq!(writes, [[13, if refused { 0 } else { 7 }]]);
+            assert!(matches!(rx.try_recv(), Ok(Event::Status(_))));
+            assert!(matches!(rx.try_recv(), Ok(Event::Ended(19, time)) if time == end));
+            assert!(rx.try_recv().is_err());
+            assert!(c.pcm(at + 1, &[0x71, 0x80], 0).is_empty());
+            assert_eq!(c.finish(at + 2, 9), None);
+            assert_eq!(c.drained(at + 3, false), None);
+            assert!(c.control(at + 4, &[12, 15, 1]).unwrap().is_empty());
+            assert_eq!(c.drained(at + 5, true), Some(9));
+            assert_eq!(c.drained(at + 6, true), None);
+            assert!(c.ready());
+            let next = c.control(at + 200, &[4, 3, 2, 8]).unwrap();
+            assert_eq!(next.first(), Some(&Signal::Button(true)));
+            assert!(c.open(at + 210, false).unwrap().is_empty());
+            assert_eq!(c.pcm(at + 220, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+        }
+    }
+}
+
+#[test]
 fn failed_or_cancelled_write_never_authorizes_dictation() {
     for success in [false, true] {
         let (tx, rx) = mpsc::channel();

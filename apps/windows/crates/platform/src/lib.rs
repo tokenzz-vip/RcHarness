@@ -70,9 +70,13 @@ pub fn display_name() -> &'static str {
     rcharness_core::language::tr(DISPLAY_NAME, "RcHarness")
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     Show,
+    About,
+    CheckUpdates,
+    Settings,
+    Feedback,
     Guide,
     Reset,
     Repository,
@@ -83,6 +87,29 @@ pub enum TrayAction {
     Suspend,
     Resume,
     Exit,
+}
+
+#[derive(Clone, Copy, Default)]
+pub struct TrayControls {
+    pub mapping: bool,
+    pub mouse: bool,
+    pub guide: bool,
+    pub editing: bool,
+    pub checking_updates: bool,
+}
+
+impl TrayControls {
+    // Validate when the menu opens and again when the UI receives the command.
+    pub fn allows(self, action: TrayAction) -> bool {
+        use TrayAction::*;
+        match action {
+            Settings | Feedback | Guide | Reset => !self.guide && !self.editing,
+            CheckUpdates => !self.checking_updates,
+            Mapping => !self.guide,
+            Mouse | Overview => !self.guide && self.mapping,
+            _ => true,
+        }
+    }
 }
 
 #[cfg(not(windows))]
@@ -114,7 +141,7 @@ mod preview {
         pub fn start() -> Result<Self, String> {
             Err(tr("系统托盘需要 Windows", "System tray requires Windows").into())
         }
-        pub fn update(&self, _: &str, _: bool, _: bool, _: bool, _: bool, _: bool) {}
+        pub fn update(&self, _: &str, _: super::TrayControls, _: bool, _: bool) {}
         pub fn poll(&self) -> Option<super::TrayAction> {
             None
         }

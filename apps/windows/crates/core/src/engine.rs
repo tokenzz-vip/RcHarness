@@ -268,6 +268,17 @@ impl Engine {
         out
     }
 
+    /// A fresh snapshot can confirm a launch even when the target already
+    /// owned focus. Do not cancel ongoing gestures or a launch still in transit.
+    pub fn foreground_unchanged(&mut self, now: u64) {
+        if let Some(launch) = &self.pending.opening
+            && let Foreground::App(name) = &self.foreground
+            && launch.exe.eq_ignore_ascii_case(name)
+        {
+            self.pending.foreground_changed(Some(name), now);
+        }
+    }
+
     pub fn app_switch_failed(&mut self, target: &str) {
         if let Some(launch) = &self.pending.opening
             && launch.exe.eq_ignore_ascii_case(target)
@@ -506,7 +517,7 @@ impl Engine {
                 return;
             }
             self.abort_drain(out);
-            let toggle = current.voice_toggle && settings.remote().supports_mic_toggle();
+            let toggle = settings.voice_tap_enabled();
             self.voice = Some(Voice {
                 started: None,
                 remote_mic: current.remote_mic,
@@ -819,10 +830,9 @@ impl Engine {
         while let Some((_, step)) = self.pending.steps.pop_front_if(|(at, _)| *at == deadline) {
             if let Action::OpenApp(exe) = &step
                 && !self.pending.steps.is_empty()
-                && !matches!(&self.foreground, Foreground::App(name) if name.eq_ignore_ascii_case(exe))
             {
-                // Even a zero-delay step must wait for a fresh foreground
-                // observation. Honour a longer delay selected by the user.
+                // The adapter must accept the command and recheck focus before
+                // any follow-up, even for a zero delay or the current app.
                 self.pending.opening = Some(AppLaunch {
                     exe: exe.clone(),
                     timeout_ms: now.saturating_add(2_000),

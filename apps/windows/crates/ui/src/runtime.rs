@@ -142,7 +142,7 @@ impl Runtime {
                 &s.selected_remote,
                 r.remote_mic.then(|| r.audio_device.clone()),
                 r.gain_db,
-                r.voice_toggle,
+                s.voice_tap_enabled(),
                 self.monitor.as_ref(),
             );
             self.voice_status = if self.voice.is_some() {
@@ -227,6 +227,7 @@ impl Foreground {
             self.app = observed;
             engine.foreground_changed(self.exe(), now)
         } else {
+            engine.foreground_unchanged(now);
             Vec::new()
         };
         // Rematch the same process after an import, a model change or a rebind.
@@ -266,6 +267,10 @@ impl Dashboard {
         let rt = &mut self.runtime;
         rt.close();
         rt.voice_key = VoiceKey::default();
+        // A pending HID tap has no engine session to emit Voice(false) yet.
+        if let Some(monitor) = &rt.monitor {
+            monitor.stop_voice_filter();
+        }
         if rt.engine.voice_active() {
             rt.dirty.get_or_insert_with(Instant::now);
         }
@@ -499,7 +504,12 @@ impl Dashboard {
                 _ => {
                     let rt = &mut self.runtime;
                     let voice_start = std::mem::take(&mut starting_voice);
-                    let result = if voice_start && let Some(monitor) = &rt.monitor {
+                    // A delayed HID tap already saw its physical break. A
+                    // newly held F5 can only belong to another press.
+                    let result = if voice_start
+                        && !rt.voice_key.via_hid_tap()
+                        && let Some(monitor) = &rt.monitor
+                    {
                         rt.sender.send_voice_start(&effect, monitor)
                     } else if voice_tap || voice_start {
                         rt.sender.send(&effect)
@@ -569,10 +579,7 @@ impl Dashboard {
         let rt = &mut self.runtime;
         if key == "options" && self.settings.mapping_enabled {
             let captured = rt.input_panel().is_some();
-            let tap = self.settings.current().voice_toggle
-                && self.settings.remote().supports_mic_toggle()
-                && !rt.engine.switching()
-                && !captured;
+            let tap = self.settings.voice_tap_enabled() && !rt.engine.switching() && !captured;
             let stopping = rt.engine.voice_busy() && !rt.engine.voice_active();
             if source == Source::HidTap && !tap {
                 return;
@@ -592,6 +599,16 @@ impl Dashboard {
                 rt.voice_key.accept(input, source, at, allowed, tap)
             };
             if !accepted {
+                // Xiaomi's host-mic tap waits for key-up like Chromecast.
+                // Only a verified Xiaomi keyboard owns an F5 repeat filter.
+                if input == Input::Down
+                    && native.is_some()
+                    && rt.voice_key.waiting_for_hid_release()
+                    && (self.guide.is_none() || self.trial.is_some())
+                    && let Some(monitor) = &rt.monitor
+                {
+                    monitor.filter_voice_tap_repeats();
+                }
                 if !can_start && input == Input::Down {
                     if output_missing {
                         self.notices.fault(
@@ -760,6 +777,11 @@ impl Dashboard {
                 voice::Event::AudioStarted(id) => {
                     if id == self.runtime.audio_session && self.runtime.engine.voice_busy() {
                         self.runtime.pcm_received = true;
+                        // A retry after a stream timeout reuses the existing
+                        // connection, so no new Ready event clears the error.
+                        if self.runtime.voice_ready {
+                            self.runtime.voice_status = "蓝牙语音已连接".into();
+                        }
                         if let Some(g) = &mut self.guide {
                             g.samples();
                         }
@@ -855,18 +877,35 @@ impl Dashboard {
         changed
     }
 
+    pub(super) fn tray_controls(&self, cx: &App) -> platform::TrayControls {
+        // Native pickers run on another thread. The UI still receives commands
+        // while the dialog is open, and retains the task after cancellation.
+        let picking_file = [&self.backup_task, &self.export_task]
+            .into_iter()
+            .flatten()
+            .any(|task| !task.is_ready());
+        platform::TrayControls {
+            mapping: self.settings.mapping_enabled,
+            mouse: self.runtime.engine.mouse_mode(),
+            guide: self.guide.is_some(),
+            editing: picking_file || self.has_pending_edit(cx),
+            checking_updates: self.updates.pending,
+        }
+    }
+
     pub(super) fn poll(&mut self, window: &mut Window, cx: &mut Context<Self>) -> u64 {
         if let Some(tray) = &self.runtime.tray {
             tray.update(
                 &self.settings.remote().model,
-                self.settings.mapping_enabled,
-                self.runtime.engine.mouse_mode(),
-                self.guide.is_some(),
+                self.tray_controls(cx),
                 self.runtime.connected,
                 self.runtime.voice_ready,
             );
         }
         while let Some(action) = self.runtime.tray.as_ref().and_then(|tray| tray.poll()) {
+            if !self.tray_controls(cx).allows(action) {
+                continue;
+            }
             match action {
                 TrayAction::Suspend => {
                     self.cancel_input(true);
@@ -892,30 +931,34 @@ impl Dashboard {
                 }
                 TrayAction::Repository => cx.open_url(updates::REPOSITORY),
                 TrayAction::Website => cx.open_url(updates::WEBSITE),
-                TrayAction::Show | TrayAction::Guide | TrayAction::Reset => {
+                TrayAction::About => self.show_about(cx),
+                TrayAction::Show
+                | TrayAction::Guide
+                | TrayAction::Reset
+                | TrayAction::Settings
+                | TrayAction::Feedback
+                | TrayAction::CheckUpdates => {
                     if self.runtime.engine.switching() || self.runtime.input_panel().is_some() {
                         self.cancel_input(true);
                     }
                     cx.activate(true);
                     window.activate_window();
-                    if matches!(action, TrayAction::Show) {
-                        continue;
+                    match action {
+                        TrayAction::Guide => self.open_guide(window, cx),
+                        TrayAction::Settings => self.navigate(Page::Settings, window, cx),
+                        TrayAction::Feedback => self.open_feedback(window, cx),
+                        TrayAction::CheckUpdates => self.check_updates(true, cx),
+                        TrayAction::Reset => {
+                            self.navigate(Page::Mapping, window, cx);
+                            self.confirm_reset =
+                                Some(mapping::ProfileTarget::capture(&self.settings));
+                            cx.notify();
+                        }
+                        _ => {}
                     }
-                    if matches!(action, TrayAction::Guide) {
-                        self.open_guide(window, cx);
-                    } else if self.guide.is_none() && !self.feedback_busy(cx) {
-                        self.navigate(Page::Mapping, window, cx);
-                        self.confirm_reset = Some(mapping::ProfileTarget::capture(&self.settings));
-                        cx.notify();
-                    }
-                }
-                _ if self.guide.is_some() => {
-                    cx.activate(true);
-                    window.activate_window();
                 }
                 TrayAction::Mapping => self.toggle_mapping(cx),
                 TrayAction::Mouse => self.toggle_mouse(cx),
-                TrayAction::Overview if !self.settings.mapping_enabled => continue,
                 TrayAction::Overview => {
                     self.refresh_foreground();
                     self.runtime.toggle_overview(&self.settings);
@@ -1044,6 +1087,42 @@ mod foreground_tests {
 
     fn app(pid: u32, name: &str) -> Option<(u32, String)> {
         Some((pid, name.to_owned()))
+    }
+
+    #[test]
+    fn launch_waits_for_a_fresh_snapshot_even_if_the_target_is_already_frontmost() {
+        let mut s = Settings::default();
+        s.macros[0].steps = vec![
+            Step {
+                action: Action::OpenApp("Cursor.exe".into()),
+                delay_ms: 0,
+            },
+            Step {
+                action: Action::Text("next".into()),
+                delay_ms: 0,
+            },
+        ];
+        let launch = Action::Macro(s.macros[0].id.clone());
+        for name in ["Cursor.exe", "Claude.exe"] {
+            let mut front = Foreground::default();
+            let mut engine = Engine::default();
+            front.observe(&mut s, &mut engine, app(10, name), 0);
+            assert_eq!(
+                engine.run(&mut s, 1, launch.clone()),
+                [Effect::OpenApp("Cursor.exe".into())]
+            );
+            assert!(engine.advance(&mut s, 2).is_empty());
+            assert_eq!(
+                front.observe(&mut s, &mut engine, app(10, name), 3),
+                (false, vec![])
+            );
+            if name != "Cursor.exe" {
+                assert!(engine.advance(&mut s, 3).is_empty());
+                front.observe(&mut s, &mut engine, app(11, "CURSOR.EXE"), 4);
+            }
+            assert_eq!(engine.advance(&mut s, 5), [Effect::Text("next".into())]);
+            assert_eq!(engine.next_deadline_ms(), None);
+        }
     }
 
     #[test]

@@ -567,15 +567,20 @@ impl Dashboard {
     }
 }
 
+fn settings_shortcut(event: &KeyDownEvent) -> bool {
+    !event.is_held
+        && !event.prefer_character_input
+        && event.keystroke.modifiers == gpui_kit::Modifiers::control()
+        && matches!(event.keystroke.key.as_str(), "," | "comma")
+}
+
 impl Render for Dashboard {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         if self.tools.recording().is_some() && !self.focus.is_focused(window) {
             self.tools.stop();
         }
         if let Some(guide) = &self.guide {
-            return self
-                .guide_page(guide, cx)
-                .children(self.shortcut_picker(cx));
+            return self.guide_page(guide, cx);
         }
         let page = match self.page {
             Page::Apps | Page::Profiles | Page::Phrases | Page::Macros => {
@@ -622,6 +627,14 @@ impl Render for Dashboard {
                     this.picker_key(event, w, cx);
                 } else if this.tools.recording().is_some() {
                     this.record_key(event, w, cx);
+                } else if settings_shortcut(event)
+                    && this
+                        .tray_controls(cx)
+                        .allows(platform::TrayAction::Settings)
+                {
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    this.navigate(Page::Settings, w, cx);
                 } else if this.page == Page::Mapping
                     && this.edit.is_some()
                     && !event.is_held
@@ -680,5 +693,37 @@ impl Render for Dashboard {
             .when(self.notices.needs_attention(), |root| {
                 root.children(self.notice(cx))
             })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui_kit::{Keystroke, Modifiers};
+
+    #[test]
+    fn settings_uses_a_single_ctrl_comma_press_and_leaves_text_input_alone() {
+        let mut event = KeyDownEvent {
+            keystroke: Keystroke {
+                key: ",".into(),
+                key_char: None,
+                modifiers: Modifiers::control(),
+            },
+            is_held: false,
+            prefer_character_input: false,
+        };
+        assert!(settings_shortcut(&event));
+        event.keystroke.key = "comma".into();
+        assert!(settings_shortcut(&event));
+        event.is_held = true;
+        assert!(!settings_shortcut(&event));
+        event.is_held = false;
+        event.prefer_character_input = true;
+        assert!(!settings_shortcut(&event));
+        event.prefer_character_input = false;
+        event.keystroke.modifiers.alt = true;
+        assert!(!settings_shortcut(&event));
+        event.keystroke.modifiers = Modifiers::none();
+        assert!(!settings_shortcut(&event));
     }
 }

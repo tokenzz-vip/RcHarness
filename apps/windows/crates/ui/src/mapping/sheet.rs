@@ -447,7 +447,7 @@ impl Dashboard {
                     }
                 }
                 Mode::Voice(draft) => {
-                    draft.apply(next.current_mut(), cx);
+                    draft.apply(&mut next, cx);
                     voice = true;
                 }
             }

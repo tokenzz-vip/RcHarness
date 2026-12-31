@@ -1,6 +1,6 @@
 //! The GPUI thread already pumps Win32 messages. Keep menu callbacks tiny and
 //! defer changes to the dashboard until after the native popup has returned.
-use super::{TrayAction, display_name};
+use super::{TrayAction, TrayControls, display_name};
 use rcharness_core::language::{english, tr};
 use std::{
     cell::{Cell, RefCell},
@@ -104,9 +104,7 @@ fn white_mark(icon: HICON) -> Option<Owned<HICON>> {
 #[derive(Default)]
 struct MenuState {
     model: String,
-    mapping: bool,
-    mouse: bool,
-    guide: bool,
+    controls: TrayControls,
 }
 
 thread_local! {
@@ -115,51 +113,74 @@ thread_local! {
     static DARK: Cell<bool> = Cell::new(dark_taskbar());
 }
 const TRAY_MESSAGE: u32 = WM_APP + 1;
+fn populate(menu: HMENU, state: &MenuState) -> Vec<Option<TrayAction>> {
+    use TrayAction::*;
+    let controls = state.controls;
+    let title = format!("{} · {}", display_name(), state.model);
+    let items = [
+        (None, title.as_str(), MF_GRAYED),
+        (Some(Show), tr("打开逍遥控", "Open RcHarness"), MF_STRING),
+        (Some(About), tr("关于逍遥控", "About RcHarness"), MF_STRING),
+        (
+            Some(CheckUpdates),
+            tr("检查更新…", "Check for Updates…"),
+            MF_STRING,
+        ),
+        (
+            Some(Settings),
+            tr("设置…\tCtrl+,", "Settings…\tCtrl+,"),
+            MF_STRING,
+        ),
+        (None, "", MF_SEPARATOR),
+        (
+            Some(Mapping),
+            if controls.mapping {
+                tr("模式：映射", "Mode: Mapping")
+            } else {
+                tr("模式：原生", "Mode: Native")
+            },
+            MF_STRING,
+        ),
+        (
+            Some(Mouse),
+            tr("鼠标模式", "Mouse mode"),
+            if controls.mouse {
+                MF_CHECKED
+            } else {
+                MF_STRING
+            },
+        ),
+        (
+            Some(Overview),
+            tr("查看快捷键", "Show shortcuts"),
+            MF_STRING,
+        ),
+        (
+            Some(Reset),
+            tr("恢复编辑中方案的默认映射", "Reset selected profile"),
+            MF_STRING,
+        ),
+        (None, "", MF_SEPARATOR),
+        (Some(Guide), tr("设置向导", "Setup wizard"), MF_STRING),
+        (Some(Feedback), tr("提交反馈…", "Send Feedback…"), MF_STRING),
+        (Some(Repository), "GitHub", MF_STRING),
+        (Some(Website), tr("官网", "Website"), MF_STRING),
+        (None, "", MF_SEPARATOR),
+        (Some(Exit), tr("退出逍遥控", "Quit RcHarness"), MF_STRING),
+    ];
+    for (index, (action, label, mut flags)) in items.into_iter().enumerate() {
+        if action.is_some_and(|a| !controls.allows(a)) {
+            flags |= MF_GRAYED;
+        }
+        // Reserve zero for dismissal, including when a menu item fails to load.
+        let _ = unsafe { AppendMenuW(menu, flags, index + 1, &HSTRING::from(label)) };
+    }
+    items.into_iter().map(|(action, _, _)| action).collect()
+}
 fn menu(hwnd: HWND) -> Option<TrayAction> {
     unsafe {
         let menu = CreatePopupMenu().ok()?;
-        STATE.with_borrow(|state| {
-            let title = format!("{} · {}", display_name(), state.model);
-            let items = [
-                (0, title.as_str(), MF_GRAYED),
-                (1, tr("打开逍遥控", "Open RcHarness"), MF_STRING),
-                (6, tr("设置向导", "Setup wizard"), MF_STRING),
-                (0, "", MF_SEPARATOR),
-                (
-                    2,
-                    if state.mapping {
-                        tr("模式：映射", "Mode: Mapping")
-                    } else {
-                        tr("模式：原生", "Mode: Native")
-                    },
-                    MF_STRING,
-                ),
-                (
-                    5,
-                    tr("鼠标模式", "Mouse mode"),
-                    if state.mouse { MF_CHECKED } else { MF_STRING },
-                ),
-                (3, tr("查看快捷键", "Show shortcuts"), MF_STRING),
-                (
-                    7,
-                    tr("恢复编辑中方案的默认映射", "Reset selected profile"),
-                    MF_STRING,
-                ),
-                (0, "", MF_SEPARATOR),
-                (8, "GitHub", MF_STRING),
-                (9, tr("官网", "Website"), MF_STRING),
-                (0, "", MF_SEPARATOR),
-                (4, tr("退出逍遥控", "Quit RcHarness"), MF_STRING),
-            ];
-            for (id, label, mut flags) in items {
-                if (state.guide && matches!(id, 2 | 3 | 5 | 7))
-                    || (!state.mapping && matches!(id, 3 | 5))
-                {
-                    flags |= MF_GRAYED;
-                }
-                let _ = AppendMenuW(menu, flags, id, &HSTRING::from(label));
-            }
-        });
+        let actions = STATE.with_borrow(|state| populate(menu, state));
         let mut cursor = POINT::default();
         let _ = GetCursorPos(&mut cursor);
         let _ = SetForegroundWindow(hwnd);
@@ -174,18 +195,10 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
         );
         let _ = DestroyMenu(menu);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
-        match chosen.0 {
-            1 => Some(TrayAction::Show),
-            2 => Some(TrayAction::Mapping),
-            3 => Some(TrayAction::Overview),
-            5 => Some(TrayAction::Mouse),
-            6 => Some(TrayAction::Guide),
-            7 => Some(TrayAction::Reset),
-            8 => Some(TrayAction::Repository),
-            9 => Some(TrayAction::Website),
-            4 => Some(TrayAction::Exit),
-            _ => None,
-        }
+        actions
+            .get((chosen.0 as usize).checked_sub(1)?)
+            .copied()
+            .flatten()
     }
 }
 unsafe extern "system" fn messages(hwnd: HWND, id: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -290,23 +303,14 @@ impl Tray {
             })
         }
     }
-    pub fn update(
-        &self,
-        model: &str,
-        mapping: bool,
-        mouse: bool,
-        guide: bool,
-        connected: bool,
-        voice_ready: bool,
-    ) {
+    pub fn update(&self, model: &str, controls: TrayControls, connected: bool, voice_ready: bool) {
         STATE.with_borrow_mut(|state| {
             if state.model != model {
                 model.clone_into(&mut state.model);
             }
-            state.mapping = mapping;
-            state.mouse = mouse;
-            state.guide = guide;
+            state.controls = controls;
         });
+        let TrayControls { mapping, mouse, .. } = controls;
         let status = Status {
             mapping,
             mouse,
@@ -360,6 +364,56 @@ impl Drop for Tray {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_menu_respects_navigation_guards_and_update_state() {
+        use TrayAction::*;
+        // Build a real Win32 menu without displaying it or running its commands.
+        for (guide, editing, checking, mapping) in [
+            (false, false, false, true),
+            (true, false, false, true),
+            (false, true, false, true),
+            (false, false, true, false),
+        ] {
+            let state = MenuState {
+                model: "Test".into(),
+                controls: TrayControls {
+                    mapping,
+                    mouse: mapping && !guide,
+                    guide,
+                    editing,
+                    checking_updates: checking,
+                },
+            };
+            let menu = unsafe { CreatePopupMenu().unwrap() };
+            let commands = populate(menu, &state);
+            let flags = |action| {
+                let id = commands.iter().position(|a| *a == Some(action)).unwrap() as u32 + 1;
+                let flags = unsafe { GetMenuState(menu, id, MF_BYCOMMAND) };
+                assert_ne!(flags, u32::MAX, "{action:?}");
+                let mut label = [0; 128];
+                let n = unsafe { GetMenuStringW(menu, id, Some(&mut label), MF_BYCOMMAND) };
+                assert!(n > 0);
+                if action == Settings {
+                    assert!(String::from_utf16_lossy(&label[..n as usize]).ends_with("\tCtrl+,"));
+                }
+                flags
+            };
+            let enabled = |action| flags(action) & (MF_GRAYED | MF_DISABLED).0 == 0;
+            for action in [Guide, Settings, Feedback, Reset] {
+                assert_eq!(enabled(action), !guide && !editing, "{action:?}");
+            }
+            for action in [About, Show, Website, Repository, Exit] {
+                assert!(enabled(action));
+            }
+            assert_eq!(enabled(CheckUpdates), !checking);
+            assert_eq!(enabled(Mapping), !guide);
+            assert_eq!(enabled(Overview), !guide && mapping);
+            assert_eq!(enabled(Mouse), !guide && mapping);
+            assert_eq!(flags(Mouse) & MF_CHECKED.0 != 0, state.controls.mouse);
+            unsafe { DestroyMenu(menu).unwrap() };
+        }
+    }
 
     #[test]
     fn tooltip_tracks_connection_voice_and_mode_independently() {

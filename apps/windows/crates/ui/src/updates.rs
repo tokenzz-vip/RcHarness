@@ -11,7 +11,7 @@ const HISTORY: &str = "https://github.com/tokenzz-vip/RcHarness/releases";
 
 pub(super) struct Updater {
     prefs: Preferences,
-    pending: bool,
+    pub(super) pending: bool,
     next_poll: Instant,
     error: Option<UpdateError>,
 }
@@ -116,7 +116,7 @@ impl Dashboard {
         cx.notify();
     }
 
-    fn check_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
+    pub(super) fn check_updates(&mut self, manual: bool, cx: &mut Context<Self>) {
         if self.updates.pending {
             return;
         }
@@ -179,11 +179,7 @@ impl Dashboard {
                     updates.error = Some(UpdateError::Save(error));
                 }
                 if manual {
-                    if updates.prefs.failed {
-                        this.notices.error(status);
-                    } else {
-                        this.notices.success(status);
-                    }
+                    this.notices.manual_update(status, updates.prefs.failed);
                 }
                 cx.notify();
             });
