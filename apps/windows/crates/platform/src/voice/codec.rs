@@ -81,6 +81,15 @@ struct NativePress {
     stopping: bool,
 }
 
+// RC001/RC003 report the physical hold through HID independently of ATVV.
+// A native hold owns its own START/STOP. Only START_SEARCH needs a host open.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum XiaomiHold {
+    Waiting,
+    Native,
+    Requested,
+}
+
 #[derive(Default)]
 pub struct Capture {
     google: bool,
@@ -95,6 +104,7 @@ pub struct Capture {
     early: Option<(u64, Vec<i16>)>,
     pressed_at: Option<u64>,
     native: Option<NativePress>,
+    xiaomi_hold: Option<XiaomiHold>,
     last_search: Option<u64>,
     last_hid: Option<u64>,
     last_native: Option<u64>,
@@ -131,6 +141,10 @@ impl Capture {
 
     pub fn ready(&self) -> bool {
         self.frame > 0
+    }
+
+    pub fn is_xiaomi(&self) -> bool {
+        !self.google && self.g10.is_none()
     }
 
     pub fn negotiate(&mut self, data: &[u8]) -> Result<(), &'static str> {
@@ -181,7 +195,18 @@ impl Capture {
         if self.session.is_some() {
             // The native stream is already delivering frames. Opening again
             // before its STOP can interrupt the physical press.
+            if !self.google {
+                self.xiaomi_hold = Some(XiaomiHold::Native);
+            }
             return Ok(vec![]);
+        }
+        if !self.google {
+            let search = self.last_search.take();
+            if search.is_none_or(|at| now.saturating_sub(at) >= 1000) {
+                self.xiaomi_hold = Some(XiaomiHold::Waiting);
+                return Ok(vec![]);
+            }
+            self.xiaomi_hold = Some(XiaomiHold::Requested);
         }
         Ok(vec![self.request(now)])
     }
@@ -204,6 +229,14 @@ impl Capture {
         self.first_frame_due = None;
         if self.g10.is_some() {
             return self.g10_finish(now);
+        }
+        if matches!(
+            self.xiaomi_hold,
+            Some(XiaomiHold::Native | XiaomiHold::Waiting)
+        ) {
+            // The physical release sends STOP. A redundant CLOSE can generate
+            // a second, untagged STOP during the following press.
+            return None;
         }
         self.opened.map(|_| [0x0d, self.session.unwrap_or(0)])
     }
@@ -229,6 +262,7 @@ impl Capture {
     pub fn close(&mut self, now: u64) -> Option<[u8; 2]> {
         let pending = self.drain.take().is_none()
             && self.audio
+            && self.xiaomi_hold != Some(XiaomiHold::Waiting)
             && (self.opened.is_some() || self.session.is_some());
         let id = self.session.unwrap_or(0);
         let deferred = self.g10.as_ref().is_some_and(|state| state.deferred);
@@ -246,6 +280,10 @@ impl Capture {
     }
 
     fn reset(&mut self) {
+        if self.is_xiaomi() {
+            self.xiaomi_hold = None;
+            self.last_search = None;
+        }
         if let Some(state) = &mut self.g10 {
             state.reset_stream();
         }
@@ -312,6 +350,9 @@ impl Capture {
             self.decoder = Decoder::default();
         }
         self.session = Some(id);
+        if self.xiaomi_hold == Some(XiaomiHold::Waiting) {
+            self.xiaomi_hold = Some(XiaomiHold::Native);
+        }
         if self.audio && self.opened.is_none() {
             self.early = Some((now, Vec::new()));
         }
@@ -337,6 +378,12 @@ impl Capture {
     fn stop(&mut self, now: u64, reason: Option<u8>) -> Vec<Signal> {
         if self.drain.is_some() {
             self.reset();
+            return vec![];
+        }
+        if self.xiaomi_hold == Some(XiaomiHold::Waiting) {
+            // Discard any fragment from the preceding stream, but keep this
+            // HID press authorized until START or the first complete frame.
+            self.decoder = Decoder::default();
             return vec![];
         }
         if self.toggle && reason == Some(2) {
@@ -389,6 +436,17 @@ impl Capture {
         }
         match data {
             [8, ..] if self.drain.is_some() => Ok(vec![]),
+            [8, ..] if !self.google => {
+                if self.xiaomi_hold == Some(XiaomiHold::Waiting) && self.decoder.pending.is_empty()
+                {
+                    self.xiaomi_hold = Some(XiaomiHold::Requested);
+                    return Ok(vec![self.request(now)]);
+                }
+                if self.audio && self.opened.is_none() && self.session.is_none() {
+                    self.last_search = Some(now);
+                }
+                Ok(vec![])
+            }
             [4, _, 2, id, ..] if self.drain.is_some() => {
                 // A late ACK can carry the real session ID after CLOSE(0).
                 if self.session == Some(*id) {
@@ -447,6 +505,9 @@ impl Capture {
         }
         let pcm = self.decoder.append(data, self.frame, gain);
         if !pcm.is_empty() {
+            if self.xiaomi_hold == Some(XiaomiHold::Waiting) {
+                self.xiaomi_hold = Some(XiaomiHold::Native);
+            }
             self.first_frame_due = None;
             self.last_pcm = now;
         }
@@ -755,6 +816,83 @@ mod tests {
         c.control(126_001, &[4, 0, 2, 5]).unwrap();
         c.pcm(126_010, &[1, 2], 0);
         assert!(c.tick(128_010).is_err());
+    }
+
+    #[test]
+    fn xiaomi_native_hold_survives_a_late_stop_before_start() {
+        for hid_first in [false, true] {
+            let mut c = Capture::new(false, true, false);
+            c.negotiate(&[11, 1, 0, 0, 3, 0, 120, 0, 0]).unwrap();
+            if hid_first {
+                assert!(c.open(0, false).unwrap().is_empty());
+                // A previous release can arrive after the next HID down.
+                assert!(c.control(4, &[0, 2]).unwrap().is_empty());
+            }
+            assert!(c.control(8, &[4, 3, 2, 69]).unwrap().is_empty());
+            let frame = [0x71; 120];
+            let first = c.pcm(23, &frame, 11);
+            if hid_first {
+                assert_eq!(first.len(), 240);
+            } else {
+                assert!(first.is_empty());
+                assert!(c.open(25, false).unwrap().is_empty());
+                assert_eq!(c.take_early().len(), 240);
+            }
+            assert!(c.control(26, &[8]).unwrap().is_empty());
+            for n in 1..=115 {
+                assert_eq!(c.pcm(23 + 15 * n, &frame, 11).len(), 240);
+                assert!(c.poll(23 + 15 * n).unwrap().is_empty());
+            }
+            assert_eq!(c.finish(1755, 1), None);
+            assert!(c.control(1760, &[0, 2]).unwrap().is_empty());
+            assert!(c.pcm(1761, &frame, 11).is_empty());
+            assert_eq!(c.drained(1762, false), None);
+            assert_eq!(c.drained(1860, true), Some(1));
+        }
+    }
+
+    #[test]
+    fn xiaomi_split_frame_survives_search_but_not_a_previous_streams_stop() {
+        for old_tail in [false, true] {
+            let mut c = Capture::new(false, true, false);
+            c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+            assert!(c.open(0, false).unwrap().is_empty());
+            if old_tail {
+                assert!(c.pcm(2, &[0xff], 0).is_empty());
+                assert!(c.control(3, &[0, 2]).unwrap().is_empty());
+            }
+            assert!(c.pcm(5, &[0x71], 0).is_empty());
+            assert!(c.control(6, &[8]).unwrap().is_empty());
+            assert_eq!(c.pcm(10, &[0x80], 0), [11, 17, 16, 17]);
+            assert!(c.control(15, &[4, 3, 2, 70]).unwrap().is_empty());
+            assert_eq!(c.close(30), Some([13, 70]));
+            assert!(c.pcm(35, &[0x71, 0x80], 0).is_empty());
+        }
+    }
+
+    #[test]
+    fn xiaomi_search_needs_a_current_hid_hold_and_requests_only_once() {
+        for hid_first in [false, true] {
+            let mut c = Capture::new(false, true, false);
+            c.negotiate(&[11, 1, 0, 0, 3, 0, 2, 0, 0]).unwrap();
+            if hid_first {
+                assert!(c.open(0, false).unwrap().is_empty());
+                assert_eq!(c.control(10, &[8]).unwrap(), [Write([12, 0])]);
+            } else {
+                assert!(c.control(0, &[8]).unwrap().is_empty());
+                assert_eq!(c.open(10, false).unwrap(), [Write([12, 0])]);
+            }
+            assert!(c.control(90, &[8]).unwrap().is_empty());
+            assert!(c.control(100, &[4, 0, 2, 7]).unwrap().is_empty());
+            assert_eq!(c.pcm(110, &[0x71, 0x80], 0), [11, 17, 16, 17]);
+            assert_eq!(c.finish(300, 2), Some([13, 7]));
+            assert!(c.control(320, &[0, 2]).unwrap().is_empty());
+            assert_eq!(c.drained(330, true), Some(2));
+            assert!(c.open(380, false).unwrap().is_empty());
+            assert_eq!(c.close(390), None);
+            assert!(c.control(1000, &[8]).unwrap().is_empty());
+            assert!(c.open(2100, false).unwrap().is_empty());
+        }
     }
 
     #[test]

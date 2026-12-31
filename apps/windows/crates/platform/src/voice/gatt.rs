@@ -373,6 +373,9 @@ fn session(
                 }
             }
             Ok(Command::Finish(id)) => {
+                if let Some(out) = output.as_mut() {
+                    out.stop_watching();
+                }
                 if let Some(command) = stream.capture.finish(now(), id) {
                     write(&stream.command, &command)?;
                 }
@@ -410,6 +413,9 @@ fn session(
                     let signals = stream.capture.open(now(), hid_tap)?;
                     stream.apply(signals, Instant::now(), events)?;
                     if let Some(out) = output.as_mut() {
+                        if stream.capture.is_xiaomi() {
+                            out.watch_wechat_start();
+                        }
                         let early = stream.capture.take_early();
                         first_packet = early.is_empty();
                         Gate::route(&mut gate, out, early)?;

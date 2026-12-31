@@ -19,6 +19,7 @@ use windows::{
 };
 
 mod probe;
+mod startup;
 pub use probe::test_cable;
 
 const RATE: usize = 16_000;
@@ -77,6 +78,8 @@ fn open_client(id: &str, buffer_ms: i64) -> WinResult<IAudioClient> {
 
 pub struct Output {
     // WASAPI service interfaces are released before their parent client.
+    startup: Option<startup::Watch>,
+    render_id: String,
     render: IAudioRenderClient,
     client: IAudioClient,
     capacity: usize,
@@ -151,7 +154,17 @@ impl Output {
     }
 
     fn from_id(id: &str) -> Result<Self, String> {
-        Self::with_client(open_client(id, 80).map_err(audio_error)?)
+        let mut output = Self::with_client(open_client(id, 80).map_err(audio_error)?)?;
+        output.render_id = id.to_owned();
+        Ok(output)
+    }
+
+    pub(super) fn watch_wechat_start(&mut self) {
+        self.startup = startup::Watch::new(&self.client);
+    }
+
+    pub(super) fn stop_watching(&mut self) {
+        self.startup = None;
     }
 
     fn with_client(client: IAudioClient) -> Result<Self, String> {
@@ -177,6 +190,8 @@ impl Output {
             return Err(tr("音频设备缓冲区不可用", "Audio buffer unavailable").into());
         }
         Ok(Self {
+            startup: None,
+            render_id: String::new(),
             render: unsafe { client.GetService() }.map_err(audio_error)?,
             client,
             capacity,
@@ -207,6 +222,12 @@ impl Output {
     /// Both the local queue and frames still held by WASAPI count towards the
     /// limit. A frozen device must not keep the dictation key held forever.
     fn pump(&mut self, pcm: Vec<i16>, limit: usize) -> Result<bool, String> {
+        if self.started
+            && let Some(watch) = &mut self.startup
+            && !watch.poll(&self.render_id)
+        {
+            self.startup = None;
+        }
         if !self.started && self.pending.is_empty() && pcm.is_empty() {
             return Ok(true);
         }
@@ -260,6 +281,7 @@ impl Output {
     }
 
     pub fn flush(&mut self) -> Result<(), String> {
+        self.startup = None;
         self.pending.clear();
         if self.started {
             unsafe {

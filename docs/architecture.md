@@ -36,6 +36,10 @@ G10S PRO BT 通过蓝牙直连。[按键适配器](../apps/windows/crates/platfo
 
 [语音适配器](../apps/windows/crates/platform/src/voice)在独立线程验证蓝牙设备、读取语音通知并解码，通过 WASAPI 共享模式写入用户选定的播放端。UI 只接收按键、状态和电量等事件。播放端按设备 ID 定位，旧配置中的 WinMM 名称仅在唯一匹配时生效。设备失效时停止输出，不切换到默认扬声器。
 
+小米 2 和 2 Pro 的按住听写由已核验的 HID 按键触发。[Windows 收音处理](../apps/windows/crates/platform/src/voice/codec.rs)允许蓝牙音频开始通知和按键按下先后到达。遥控器主动收音时，客户端等待它在松手时发送停止通知。只有收到 `START_SEARCH` 且本次按键已获准收音，才向遥控器发送一次 `MIC_OPEN`。等待新一段音频开始时，迟到的停止通知不会取消这次按键。
+
+小米遥控器麦克风输出启动后的前 400 毫秒内，[播放会话检查](../apps/windows/crates/platform/src/voice/audio/startup.rs)跟踪逍遥控自身的静音状态。只有从未静音变成静音，且异步确认配对的 VB-CABLE 录音端只有微信输入法正在使用时，才尝试恢复一次。预先静音、无法确认录音来源、松手、取消或超时均不处理。检查不改动端点、音量或其他应用。
+
 第三方听写工具通过已有的虚拟声卡接收音频，Windows 包不含驱动。[端点检测](../apps/windows/crates/platform/src/voice/endpoints.rs)按设备容器配对 VB-CABLE 的播放端和录音端。[测试音回读](../apps/windows/crates/platform/src/voice/audio/probe.rs)仅打开配对明确的虚拟录音端。[微信输入法权限检查](../apps/windows/crates/platform/src/voice/permission.rs)只查询当前用户会话中 `wetype_server.exe` 的麦克风访问状态。
 
 微信点按同步独立于权限检查。[平台层](../apps/windows/crates/platform/src/voice/wechat.rs)在独立 MTA 线程查询配对录音端的 WASAPI 会话，核对当前登录会话、用户和微信输入法安装路径，识别 `wetype_update.exe` 或 `wetype_server.exe`。查询不打开音频流。[运行时](../apps/windows/crates/ui/src/runtime/tap_sync.rs)只过滤引擎标记的听写点按，成对保留或跳过按下与释放。空闲时不轮询，结束、取消或重连时丢弃未完成的查询。详见[实测与验收](windows-remote-microphone-comparison-2026-12-27.md#验收场景)。
