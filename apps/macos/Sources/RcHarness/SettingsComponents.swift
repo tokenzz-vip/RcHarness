@@ -423,14 +423,14 @@ enum SettingsDialogs {
         let harnesses = model.boundHarnesses(for: profileID)
         let alert = NSAlert()
         alert.alertStyle = .warning
-        alert.messageText = tr("恢复「\(model.activeMappingName)」的默认映射？", "Reset “\(model.activeMappingName)” to its default mappings?")
+        alert.messageText = tr("恢复「\(model.editingMappingName)」的默认映射？", "Reset “\(model.editingMappingName)” to its default mappings?")
         let preserved = model.remoteProfile.supportsVoiceInput ? tr("全局按键和语音快捷键", "Global buttons and voice shortcuts") : tr("全局按键", "Global buttons")
         alert.informativeText = tr("将覆盖此方案的自定义按键映射，且无法撤销。\(preserved)保持不变。", "This permanently replaces the custom mappings in this profile. \(preserved) will stay the same.")
         if !harnesses.isEmpty {
             alert.informativeText += tr("\n此方案已绑定：\(harnesses.map(\.name).joined(separator: "、"))。恢复后对这些应用同时生效。", "\nThis also affects the following apps using this profile: \(harnesses.map(\.name).joined(separator: ", ")).")
         }
         alert.addButton(withTitle: tr("取消", "Cancel"))
-        let resetButton = alert.addButton(withTitle: tr("恢复当前方案", "Reset profile"))
+        let resetButton = alert.addButton(withTitle: tr("恢复所选方案", "Reset selected profile"))
         resetButton.hasDestructiveAction = true
         guard present(alert) == .alertSecondButtonReturn else { return }
         guard model.remoteProfile.id == remoteID, model.selectedProfileID == profileID else {

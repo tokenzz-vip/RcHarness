@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "steps": [
+    { "front": "cursor", "expected": "cursor" },
+    { "front": "other", "edit": "chatgpt", "expected": "default" },
+    { "front": "cursor", "expected": "cursor" },
+    { "front": "chatgpt", "edit": "cursor", "expected": "chatgpt" },
+    { "front": "cursor", "enabled": false, "expected": "default" },
+    { "front": "cursor", "enabled": true, "expected": "cursor" },
+    { "front": "cursor", "bound": false, "expected": "default" },
+    { "front": "cursor", "bound": true, "expected": "cursor" },
+    { "front": "other", "expected": "default" }
+  ]
+}

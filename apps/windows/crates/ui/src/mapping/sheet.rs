@@ -193,8 +193,8 @@ pub(crate) fn action_note(action: &Action) -> Option<&'static str> {
             "Open the phrase pad. Each direction and OK has a phrase. Tap for text 1 or double-tap for text 2. Press Back or Home to close.",
         ),
         Action::Overview => tr(
-            "浮层显示当前生效方案的按键配置。按遥控器上的任意键即可关闭。",
-            "Show mappings for the active profile. Press any remote button to close.",
+            "浮层显示前台应用当前生效的按键方案。再次触发此动作可关闭。",
+            "Show the active profile for the foreground app. Trigger this action again to close.",
         ),
         Action::ShowDesktop => tr(
             "通过 Win+D 在显示桌面和恢复窗口之间切换。",
@@ -254,7 +254,7 @@ impl Edit {
             Mode::Rename => library::profile_name_error(
                 settings,
                 &self.value.read(cx).value(),
-                Some(&settings.current().active_profile),
+                Some(&settings.current().edited_profile),
             ),
         }
     }
@@ -281,7 +281,7 @@ impl Dashboard {
         if key == "options" {
             self.refresh_outputs(cx);
         }
-        let b = self.settings.effective_binding(key);
+        let b = self.settings.editing_binding(key);
         let actions = [b.single, b.double, b.long];
         let initial = match &actions[slot] {
             _ if key == "options" => self.settings.current().voice_shortcut.clone(),
@@ -312,6 +312,7 @@ impl Dashboard {
         };
         self.tools = Default::default();
         self.edit = Some(Edit {
+            target: ProfileTarget::capture(&self.settings),
             mode,
             custom_shortcut,
             _changes: changes,
@@ -319,19 +320,19 @@ impl Dashboard {
             slot,
             value,
         });
-        self.confirm_reset = false;
+        self.confirm_reset = None;
         self.focus.focus(w, cx);
         self.diagram = Some(key);
         cx.notify();
     }
-    pub(crate) fn rename_active_profile(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn rename_profile(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.diagram = None;
         let value = cx.new(|cx| {
             InputState::new(w, cx)
                 .placeholder(tr("方案名称", "Profile name"))
                 .default_value(
                     self.settings
-                        .profile_name(self.settings.profile())
+                        .profile_name(self.settings.edited_profile())
                         .to_owned(),
                 )
         });
@@ -340,6 +341,7 @@ impl Dashboard {
             input.select_all(w, cx);
         });
         self.edit = Some(Edit {
+            target: ProfileTarget::capture(&self.settings),
             _changes: vec![watch_input(&value, cx)],
             custom_shortcut: [false; 3],
             key: String::new(),
@@ -399,11 +401,19 @@ impl Dashboard {
         self.tools = Default::default();
         self.edit = None;
         self.diagram = None;
-        self.confirm_reset = false;
+        self.confirm_reset = None;
         self.library.tag_filter.clear();
         cx.notify();
     }
     pub(crate) fn save_sheet(&mut self, cx: &mut Context<Self>) {
+        let target = self
+            .confirm_reset
+            .as_ref()
+            .or_else(|| self.edit.as_ref().map(|e| &e.target));
+        if !target.is_some_and(|target| target.matches(&self.settings)) {
+            self.close_mapping(cx);
+            return;
+        }
         if self
             .edit
             .as_ref()
@@ -413,16 +423,16 @@ impl Dashboard {
         }
         let mut next = self.settings.clone();
         let mut voice = false;
-        if self.confirm_reset {
-            next.reset_active_profile();
+        if self.confirm_reset.is_some() {
+            next.reset_edited_profile();
         } else if let Some(edit) = &mut self.edit {
             edit.store_input(cx);
             match &edit.mode {
                 Mode::Rename => next
-                    .profile_mut()
+                    .edited_profile_mut()
                     .rename(edit.value.read(cx).value().trim()),
                 Mode::Actions(actions, _) => {
-                    let b = self.settings.effective_binding(&edit.key);
+                    let b = self.settings.editing_binding(&edit.key);
                     for (i, (a, original)) in
                         actions.iter().zip([b.single, b.double, b.long]).enumerate()
                     {
@@ -696,9 +706,9 @@ impl Dashboard {
             .as_ref()
             .and_then(|edit| edit.error(&self.settings, cx));
         let renaming = matches!(self.edit.as_ref().map(|e| &e.mode), Some(Mode::Rename));
-        if self.confirm_reset {
+        if self.confirm_reset.is_some() {
             let apps = self.bound_apps();
-            let name = self.settings.profile_label(self.settings.profile());
+            let name = self.settings.profile_label(self.settings.edited_profile());
             form = form
                 .child(
                     div()
@@ -738,7 +748,7 @@ impl Dashboard {
                                 .font_weight(FontWeight::SEMIBOLD)
                                 .text_size(px(17.))
                                 .child(Icon::new(Glyph::Pencil).size(px(18.)))
-                                .child(tr("重命名按键方案", "Rename profile")),
+                                .child(tr("重命名所选方案", "Rename selected profile")),
                         )
                         .child(profile_name_field(&self.settings, &edit.value, error, cx));
                 }
@@ -757,7 +767,7 @@ impl Dashboard {
                         tr_format!(
                             "按键方案：{}",
                             "Profile · {}",
-                            self.settings.profile_label(self.settings.profile())
+                            self.settings.profile_label(self.settings.edited_profile())
                         )
                     };
                     let (w, h) = action_sheet_size(&actions[slot]);
@@ -773,7 +783,7 @@ impl Dashboard {
                     header = Some(editor_header(key, title, help, cx));
                     form = form.child(self.edit_actions(edit, actions, *filter, cx));
                     if fixed {
-                        let b = self.settings.effective_binding(key);
+                        let b = self.settings.editing_binding(key);
                         done = actions[0] == b.single && actions[1] == b.double;
                     } else {
                         footer = footer.child(
@@ -805,14 +815,14 @@ impl Dashboard {
                     .small()
                     .disabled(error.is_some())
                     .map(|button| {
-                        if self.confirm_reset {
+                        if self.confirm_reset.is_some() {
                             button.danger()
                         } else {
                             button.primary()
                         }
                     })
-                    .body_label(if self.confirm_reset {
-                        tr("恢复当前方案", "Reset profile")
+                    .body_label(if self.confirm_reset.is_some() {
+                        tr("恢复所选方案", "Reset selected profile")
                     } else if done {
                         tr("完成", "Done")
                     } else {
@@ -833,10 +843,10 @@ impl Dashboard {
                     div()
                         .id("mapping-sheet")
                         .role(Role::Dialog)
-                        .aria_label(if self.confirm_reset {
-                            tr("恢复当前方案", "Reset profile")
+                        .aria_label(if self.confirm_reset.is_some() {
+                            tr("恢复所选方案", "Reset selected profile")
                         } else if renaming {
-                            tr("重命名按键方案", "Rename profile")
+                            tr("重命名所选方案", "Rename selected profile")
                         } else {
                             tr("编辑按键映射", "Edit button mapping")
                         })
@@ -910,6 +920,27 @@ fn editor_header(key: &str, title: String, help: String, cx: &App) -> Div {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mapping_and_reset_targets_follow_edits_but_not_foreground_changes() {
+        let mut s = Settings::default();
+        s.current_mut().edited_profile = "cursor.exe".into();
+        let target = ProfileTarget::capture(&s);
+        s.activate_app("Claude.exe");
+        assert!(target.matches(&s));
+        let front = s.profile().clone();
+        set_action(&mut s, "dpadUp", 0, Action::Shortcut("Ctrl+H".into())).unwrap();
+        assert_eq!(
+            s.editing_binding("dpadUp").single,
+            Action::Shortcut("Ctrl+H".into())
+        );
+        assert_eq!(s.profile(), &front);
+        s.current_mut().edited_profile = "default".into();
+        assert!(!target.matches(&s));
+        s.selected_remote = remotes()[1].id.clone();
+        s.current_mut().edited_profile = "cursor.exe".into();
+        assert!(!target.matches(&s));
+    }
 
     #[test]
     fn custom_shortcut_is_distinct_from_a_preset_in_each_filter() {

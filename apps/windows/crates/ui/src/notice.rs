@@ -302,7 +302,7 @@ impl Dashboard {
                     && self.guide.is_none()
                     && self.edit.is_none()
                     && self.pending.is_none()
-                    && !self.confirm_reset
+                    && self.confirm_reset.is_none()
                     && !self.confirm_clear
                     && self.feedback.is_none()
                     && matches!(

@@ -84,7 +84,7 @@ final class RemoteDashboardModel: ObservableObject {
             }
             settingsWrites.save(globalButtons, SettingsKeys.Stored.globalButtons)
             persistRemoteKeyConfiguration()
-            if !isRestoringRemoteConfiguration { onMappingChange?(effectiveMapping) }
+            if !isRestoringRemoteConfiguration { onMappingChange?(runtimeMapping) }
         }
     }
     @Published var mapping: RemoteMapping
@@ -137,9 +137,14 @@ final class RemoteDashboardModel: ObservableObject {
             guard !isCommittingConfiguration else { return }
             settingsWrites.save(harnesses, SettingsKeys.Stored.harnesses)
             persistRemoteKeyConfiguration()
-            if !isRestoringRemoteConfiguration { onHarnessesChange?() }
+            if !isRestoringRemoteConfiguration {
+                resolveRuntimeProfile()
+                onHarnessesChange?()
+            }
         }
     }
+    // The persisted selection belongs to the editor. Foreground matching must
+    // never change the target of an open draft or restore a previous session's focus.
     @Published private(set) var selectedHarnessID: String? {
         didSet {
             guard !isCommittingConfiguration, selectedHarnessID != oldValue else { return }
@@ -155,6 +160,15 @@ final class RemoteDashboardModel: ObservableObject {
         }
     }
     @Published private(set) var defaultProfileID = SavedKeyProfile.defaultID
+    private struct RuntimeSelection: Equatable {
+        let harnessID: String?
+        let profileID: UUID
+    }
+    private var foregroundPath: String?
+    private var foregroundBundleID: String?
+    @Published private var runtimeSelection: RuntimeSelection?
+    var runtimeHarnessID: String? { runtimeSelection?.harnessID }
+    var runtimeProfileID: UUID? { runtimeSelection?.profileID }
     @Published var outputDevices: [RemoteAudioDevice] = []
     @Published var outputUID: String {
         didSet {
@@ -484,9 +498,9 @@ final class RemoteDashboardModel: ObservableObject {
             defaults.removeObject(forKey: SettingsKeys.voicePeripheralUUID)
             persistProfileConfiguration()
         }
+        resolveRuntimeProfile(forceNotification: true)
         onRemoteProfileChange?(profile)
         onHarnessesChange?()
-        onMappingChange?(effectiveMapping)
     }
     func setInput(_ input: ControllerInput, pressed: Bool) {
         if pressed {
@@ -593,7 +607,22 @@ final class RemoteDashboardModel: ObservableObject {
         case .idle: selectedOutputAvailable ? tr("设备可用", "Device available") : tr("等待音频设备", "Waiting for audio device")
         }
     }
+    /// Preview the editor's target with global and voice overrides.
     var effectiveMapping: RemoteMapping { globalButtons.applying(to: mapping, profile: remoteProfile, voiceTapAvailable: voiceTapAvailable) }
+
+    private var runtimeProfile: SavedKeyProfile? {
+        profiles.first { $0.id == runtimeProfileID }
+    }
+
+    /// Unknown foreground keeps only global buttons and voice available.
+    var runtimeMapping: RemoteMapping {
+        globalButtons.applying(to: runtimeProfile?.mapping ?? RemoteMapping(buttons: [:]),
+                               profile: remoteProfile, voiceTapAvailable: voiceTapAvailable)
+    }
+
+    var runtimeMappingName: String {
+        runtimeProfile.map(profileDisplayName) ?? tr("未识别前台应用", "Foreground app unknown")
+    }
 
     func isGlobalInput(_ input: ControllerInput) -> Bool {
         let key = remoteProfile.physicalInput(for: input)
@@ -728,7 +757,7 @@ final class RemoteDashboardModel: ObservableObject {
     func persistMapping() {
         guard let index = profiles.firstIndex(where: { $0.id == selectedProfileID }) else { return }
         profiles[index].mapping = mapping
-        onMappingChange?(effectiveMapping)
+        if selectedProfileID == runtimeProfileID { onMappingChange?(runtimeMapping) }
     }
     func resetMapping() {
         if let profile = profiles.first(where: { $0.id == selectedProfileID }),
@@ -740,7 +769,7 @@ final class RemoteDashboardModel: ObservableObject {
             mapping = .defaults(for: remoteProfile, macros: macros)
         }
         persistMapping()
-        postNotice(tr("已恢复当前按键方案的默认映射", "Restored default mappings for this profile."), level: .success)
+        postNotice(tr("已恢复所选方案的默认映射", "Restored default mappings for the selected profile."), level: .success)
     }
 
     // MARK: Key profiles
@@ -817,6 +846,7 @@ final class RemoteDashboardModel: ObservableObject {
         } else {
             persistRemoteKeyConfiguration()
         }
+        resolveRuntimeProfile()
         postNotice(tr("已将「\(profileDisplayName(profile))」设为当前型号的默认方案", "“\(profileDisplayName(profile))” is now the default for this remote."), level: .success)
     }
     func activateProfile(_ id: UUID?) {
@@ -825,20 +855,32 @@ final class RemoteDashboardModel: ObservableObject {
         selectKeyProfile(profile, harnessID: nil)
     }
     func matchApplication(_ path: String?, bundleIdentifier: String? = nil) {
-        guard !editorVisible else { return }
-        let identifier = bundleIdentifier ?? path.flatMap { Bundle(path: $0)?.bundleIdentifier }
-        if let harness = harnesses.first(where: {
-            $0.isEnabled && $0.profileID != nil && $0.matches(applicationPath: path, bundleIdentifier: identifier)
-        }) {
-            activateHarness(harness.id)
-        } else {
-            activateProfile(nil)
+        foregroundPath = path
+        foregroundBundleID = bundleIdentifier ?? path.flatMap { Bundle(path: $0)?.bundleIdentifier }
+        resolveRuntimeProfile()
+    }
+
+    private func resolveRuntimeProfile(forceNotification: Bool = false) {
+        var selection: RuntimeSelection?
+        if foregroundPath != nil || foregroundBundleID != nil {
+            let harness = harnesses.first { app in
+                guard app.isEnabled, let id = app.profileID,
+                      app.matches(applicationPath: foregroundPath, bundleIdentifier: foregroundBundleID) else { return false }
+                return profiles.contains { $0.id == id }
+            }
+            selection = RuntimeSelection(harnessID: harness?.id, profileID: harness?.profileID ?? defaultProfileID)
         }
+        if selection != runtimeSelection {
+            runtimeSelection = selection
+        } else if !forceNotification {
+            return
+        }
+        onMappingChange?(runtimeMapping)
     }
-    var activeMappingName: String {
-        profileDisplayPrefix + activeProfileName
+    var editingMappingName: String {
+        profileDisplayPrefix + editingProfileName
     }
-    var activeProfileName: String {
+    var editingProfileName: String {
         profiles.first(where: { $0.id == selectedProfileID })?.displayName ?? tr("默认方案", "Default profile")
     }
     func boundHarnesses(for profileID: UUID) -> [HarnessConfiguration] {
@@ -877,7 +919,6 @@ final class RemoteDashboardModel: ObservableObject {
         if mapping != profile.mapping { mapping = profile.mapping }
         isUpdatingKeySelection = false
         persistRemoteKeyConfiguration()
-        onMappingChange?(effectiveMapping)
     }
     func editHarnessProfile(_ id: String) {
         guard let harness = harnesses.first(where: { $0.id == id }),
@@ -1046,7 +1087,7 @@ final class RemoteDashboardModel: ObservableObject {
         }
         isRestoringRemoteConfiguration = false
         isCommittingConfiguration = false
-        onMappingChange?(effectiveMapping)
+        resolveRuntimeProfile(forceNotification: true)
         if notifyVoiceChange { onVoiceTriggerChange?() }
         onHarnessesChange?()
     }

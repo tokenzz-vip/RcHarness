@@ -43,7 +43,7 @@ final class HarnessLayoutTests: XCTestCase {
         for (identifier, harnessID) in targets {
             window.resignKey()
             model.matchApplication(nil, bundleIdentifier: identifier)
-            XCTAssertEqual(model.selectedHarnessID, harnessID)
+            XCTAssertEqual(model.runtimeHarnessID, harnessID)
             await settle(host)
             XCTAssertEqual(host.fittingSize.height, baseline, accuracy: 0.1,
                            "Foreground app \(identifier) must not move the Harness page's rows")

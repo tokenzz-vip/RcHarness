@@ -1,6 +1,8 @@
 //! Windows device, desktop, and audio adapters.
 pub mod desktop;
 pub mod feedback;
+mod foreground;
+pub use foreground::ForegroundMonitor;
 pub mod input;
 pub mod keyboard_layout;
 #[cfg(windows)]
@@ -14,9 +16,15 @@ pub mod program;
 mod tray;
 pub mod voice;
 #[cfg(windows)]
-pub use native::{activate, foreground, open_app, running, set_startup, single_instance, startup};
+pub use native::{
+    activate, foreground_app, open_app, running, set_startup, single_instance, startup,
+};
 #[cfg(windows)]
 pub use tray::Tray;
+
+pub fn foreground() -> Option<String> {
+    foreground_app().map(|(_, name)| name)
+}
 
 /// Windows display language, independent of the region used for number formats.
 #[cfg(windows)]
@@ -83,7 +91,7 @@ mod preview {
     pub fn single_instance() -> Result<(), String> {
         Ok(())
     }
-    pub fn foreground() -> Option<String> {
+    pub fn foreground_app() -> Option<(u32, String)> {
         None
     }
     pub fn running() -> Vec<String> {

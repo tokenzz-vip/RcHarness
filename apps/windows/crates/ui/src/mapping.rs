@@ -14,7 +14,27 @@ pub(crate) use sheet::{
     profile_name_field, reference,
 };
 
+// Dialogs keep their destination even when the foreground changes behind them.
+pub(super) struct ProfileTarget {
+    remote: String,
+    pub(super) profile: String,
+}
+
+impl ProfileTarget {
+    pub(super) fn capture(s: &Settings) -> Self {
+        Self {
+            remote: s.selected_remote.clone(),
+            profile: s.current().edited_profile.clone(),
+        }
+    }
+
+    pub(super) fn matches(&self, s: &Settings) -> bool {
+        self.remote == s.selected_remote && self.profile == s.current().edited_profile
+    }
+}
+
 pub(super) struct Edit {
+    target: ProfileTarget,
     mode: Mode,
     key: String,
     slot: usize,
@@ -164,7 +184,7 @@ fn set_action(
     slot: usize,
     action: Action,
 ) -> Result<(), &'static str> {
-    let profile = s.current().active_profile.clone();
+    let profile = s.current().edited_profile.clone();
     s.set_binding_action(&profile, key, slot, action)
 }
 
@@ -186,7 +206,7 @@ fn watch_input(value: &Entity<InputState>, cx: &mut Context<Dashboard>) -> gpui_
 
 impl Dashboard {
     fn preview_key(&mut self, key: &'static str, inside: bool, cx: &mut Context<Self>) {
-        if self.edit.is_some() || self.confirm_reset {
+        if self.edit.is_some() || self.confirm_reset.is_some() {
             return;
         }
         if inside || self.diagram == Some(key) {
@@ -303,7 +323,7 @@ impl Dashboard {
                 .test_support()
                 .into_any_element();
         }
-        let binding = s.effective_binding(key);
+        let binding = s.editing_binding(key);
         let expand_double =
             english() && PAD_KEYS[..4].contains(&key) && binding.long == Action::Disabled;
         let mut triggers = row().gap(px(0.)).items_stretch().flex_1();
@@ -413,10 +433,10 @@ impl Dashboard {
 
     fn bound_apps(&self) -> Vec<&AppBinding> {
         let s = &self.settings;
-        let active = &s.current().active_profile;
+        let edited = &s.current().edited_profile;
         s.apps
             .iter()
-            .filter(|a| a.profiles.get(&s.selected_remote) == Some(active))
+            .filter(|a| a.profiles.get(&s.selected_remote) == Some(edited))
             .collect()
     }
 
@@ -424,7 +444,7 @@ impl Dashboard {
         let s = &self.settings;
         let r = s.current();
         let t = cx.theme();
-        let enabled = s.mapping_enabled;
+        let enabled = s.mapping_enabled && self.runtime.front().is_some();
         let apps = self.bound_apps();
         let binding_description = if apps.is_empty() {
             tr("未绑定应用", "No apps").to_owned()
@@ -436,18 +456,31 @@ impl Dashboard {
                 app_names(&apps)
             )
         };
-        let state_description = if enabled {
-            s.profile_label(s.profile())
-        } else {
+        let state_description = if !s.mapping_enabled {
             tr("遥控器按原生方式工作", "Using native remote controls").to_owned()
+        } else if !enabled {
+            tr(
+                "无法确认前台应用，普通按键已暂停",
+                "No foreground app. Profile buttons are paused.",
+            )
+            .to_owned()
+        } else {
+            s.profile_label(s.profile())
+        };
+        let state_label = if enabled {
+            tr_format!("生效 · {}", "Active · {}", state_description)
+        } else if s.mapping_enabled {
+            tr("普通按键已暂停", "Profile paused").to_owned()
+        } else {
+            tr("映射已暂停", "Paused").to_owned()
         };
         let profiles: Vec<_> = r
             .profiles
             .iter()
-            .map(|p| (s.profile_label(p), p.id.clone(), p.id == r.active_profile))
+            .map(|p| (s.profile_label(p), p.id.clone(), p.id == r.edited_profile))
             .collect();
         let owner = cx.weak_entity();
-        let profile = Button::new("active")
+        let profile = Button::new("edited-profile")
             .tooltip(tr_format!(
                 "仅显示「{}」的按键方案",
                 "Only profiles for {} appear here",
@@ -471,7 +504,7 @@ impl Dashboard {
                     .bg(panel_bg(cx))
                     .child(
                         control_label(
-                            s.profile_label(s.profile()).into(),
+                            s.profile_label(s.edited_profile()).into(),
                             BODY_SIZE,
                             FontWeight::NORMAL,
                         )
@@ -487,7 +520,7 @@ impl Dashboard {
                     menu = menu.item(menu_item(label.clone()).checked(*active).on_click(
                         move |_, _, cx| {
                             let _ = owner.update(cx, |this, cx| {
-                                this.settings.current_mut().active_profile = id.clone();
+                                this.settings.current_mut().edited_profile = id.clone();
                                 this.diagram = None;
                                 this.save(cx);
                             });
@@ -527,16 +560,16 @@ impl Dashboard {
             .border_color(t.border)
             .rounded(px(10.))
             .px(px(12.))
-            .child(row().child(tr("编辑方案", "Profile")).child(profile))
+            .child(row().child(tr("编辑方案", "Editing")).child(profile))
             .child(
-                Button::new("rename-active").secondary()
+                Button::new("rename-edited-profile").secondary()
                     .small()
                     .icon(Icon::new(Glyph::Pencil))
                     .h(px(28.))
                     .w(px(34.))
-                    .disabled(r.active_profile == "default" && r.default_profile == "default")
-                    .tooltip(tr("重命名当前按键方案", "Rename the current profile"))
-                    .on_click(cx.listener(|this, _, w, cx| this.rename_active_profile(w, cx))),
+                    .disabled(r.edited_profile == "default" && r.default_profile == "default")
+                    .tooltip(tr("重命名编辑中的方案", "Rename the selected profile"))
+                    .on_click(cx.listener(|this, _, w, cx| this.rename_profile(w, cx))),
             )
             .child(div().h(px(20.)).w(px(1.)).bg(t.border))
             .child(
@@ -553,11 +586,8 @@ impl Dashboard {
                     } else {
                         Icon::new(Glyph::CirclePause).size(px(14.))
                     })
-                    .child(if enabled {
-                        tr("当前生效", "Active")
-                    } else {
-                        tr("映射已暂停", "Paused")
-                    }),
+                    .min_w(px(0.))
+                    .child(div().truncate().child(state_label)),
             )
             .child(div().flex_1())
             .child(
@@ -623,11 +653,11 @@ impl Dashboard {
                         .text_color(dashboard::error_color(cx)),
                     )
                     .tooltip(tr(
-                        "恢复当前方案的默认映射",
-                        "Restore the default mappings for this profile",
+                        "恢复编辑中方案的默认映射",
+                        "Reset the selected profile to its default mappings",
                     ))
                     .on_click(cx.listener(|this, _, _, cx| {
-                        this.confirm_reset = true;
+                        this.confirm_reset = Some(ProfileTarget::capture(&this.settings));
                         this.diagram = None;
                         cx.notify();
                     })),

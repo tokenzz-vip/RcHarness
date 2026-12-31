@@ -82,10 +82,11 @@ final class RemoteKeyConfigurationTests: XCTestCase {
         XCTAssertEqual(restored.globalButtons.input, .menu)
         XCTAssertEqual(restored.effectiveMapping[.menu, .double].action, .paste)
         restored.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(restored.selectedProfileID, xiaomiID)
+        XCTAssertEqual(restored.runtimeProfileID, xiaomiID)
+        XCTAssertEqual(restored.runtimeMapping[.buttonA].action, .copy)
         restored.selectRemoteProfile(RemoteProfiles.googleG9N9N.id)
-        restored.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(restored.selectedProfileID, googleID)
+        XCTAssertEqual(restored.runtimeProfileID, googleID)
+        XCTAssertEqual(restored.runtimeMapping[.buttonA].action, .paste)
     }
 
     func testDefaultMappingAndIntentionalUnbindingAreIndependent() throws {
@@ -121,10 +122,11 @@ final class RemoteKeyConfigurationTests: XCTestCase {
         XCTAssertFalse(model.deleteConfigurationObject(.profile(SavedKeyProfile.defaultID, remoteID: remoteID)))
 
         model.matchApplication(nil, bundleIdentifier: "example.unbound")
-        XCTAssertEqual(model.selectedProfileID, newDefault)
-        XCTAssertEqual(model.mapping[.buttonA].action, .paste)
+        XCTAssertEqual(model.runtimeProfileID, newDefault)
+        XCTAssertEqual(model.runtimeMapping[.buttonA].action, .paste)
         model.setDefaultProfile(SavedKeyProfile.defaultID)
-        XCTAssertEqual(model.selectedProfileID, SavedKeyProfile.defaultID)
+        XCTAssertEqual(model.runtimeProfileID, SavedKeyProfile.defaultID)
+        XCTAssertEqual(model.selectedProfileID, harnessProfile)
         XCTAssertTrue(model.canDeleteProfile(newDefault))
         model.setDefaultProfile(newDefault)
         model.saveProfile(name: "可删除方案")

@@ -8,6 +8,7 @@ final class RemoteGestureController {
         let double: ButtonMapping
         let long: ButtonMapping
         let immediate: Bool
+        let isGlobal: Bool
         var held = true
         var second = false
         var longFired = false
@@ -16,7 +17,8 @@ final class RemoteGestureController {
         var opensSwitcher: Bool {
             [single, double, long].contains { $0.action == .openHarnessSwitcher }
         }
-        init(_ input: ControllerInput, _ mapping: RemoteMapping) {
+        init(_ input: ControllerInput, _ mapping: RemoteMapping, isGlobal: Bool) {
+            self.isGlobal = isGlobal
             single = mapping[input, .single]
             double = mapping[input, .double]
             long = mapping[input, .long]
@@ -29,7 +31,9 @@ final class RemoteGestureController {
     static let rapidDeleteInterval: TimeInterval = 0.06
     private let schedule: RemoteVoiceSessionController.Scheduler
     private var sessions: [ControllerInput: Session] = [:]
+    private var awaitingRelease = Set<ControllerInput>()
     private var operationMode: ControllerOperationMode = .mapping
+    var beforeTimer: (() -> Void)?
     // Modal actions need the originating input even after a delayed gesture.
     var onOutput: ((ButtonMapping, Bool, ControllerInput) -> Void)?
 
@@ -42,8 +46,12 @@ final class RemoteGestureController {
         operationMode = mode
     }
 
-    func handle(_ input: ControllerInput, pressed: Bool, mapping: RemoteMapping) {
+    func handle(_ input: ControllerInput, pressed: Bool, mapping: RemoteMapping, isGlobal: Bool = false) {
         guard operationMode == .mapping else { return }
+        if awaitingRelease.contains(input) {
+            if !pressed { awaitingRelease.remove(input) }
+            return
+        }
         if pressed {
             if let old = sessions[input] {
                 guard !old.held else {
@@ -58,7 +66,7 @@ final class RemoteGestureController {
                 scheduleLongPress(old, input: input)
                 return
             }
-            let session = Session(input, mapping)
+            let session = Session(input, mapping, isGlobal: isGlobal)
             sessions[input] = session
             if session.immediate {
                 if session.single.action == .rapidDelete {
@@ -82,6 +90,7 @@ final class RemoteGestureController {
             else if session.second { tap(session.double, input: input, trigger: .double, session: session); sessions[input] = nil }
             else if session.double.action != .disabled {
                 session.work = schedule(Self.doubleTapWindow) { [weak self, weak session] in
+                    self?.beforeTimer?()
                     guard let self, let session, self.sessions[input] === session, !session.held else { return }
                     self.sessions[input] = nil
                     self.tap(session.single, input: input, trigger: .single, session: session)
@@ -95,6 +104,7 @@ final class RemoteGestureController {
             ? session.single : session.long
         guard mapping.action != .disabled else { return }
         session.work = schedule(Self.longPressDelay) { [weak self, weak session] in
+            self?.beforeTimer?()
             guard let self, let session, self.sessions[input] === session, session.held else { return }
             session.longFired = true
             self.tap(mapping, input: input, trigger: .long, session: session)
@@ -105,13 +115,22 @@ final class RemoteGestureController {
     }
     private func scheduleRapidDelete(_ session: Session, input: ControllerInput, mapping: ButtonMapping, after delay: TimeInterval) {
         session.repeatWork = schedule(delay) { [weak self, weak session] in
+            self?.beforeTimer?()
             guard let self, let session, self.sessions[input] === session, session.held else { return }
             self.onOutput?(mapping, true, input)
             self.onOutput?(mapping, false, input)
             self.scheduleRapidDelete(session, input: input, mapping: mapping, after: Self.rapidDeleteInterval)
         }
     }
+    /// A down report repeated by the device must not start a new gesture in the next app.
+    func foregroundDidChange() {
+        for (input, session) in sessions where !session.isGlobal {
+            cancel(input)
+            if session.held { awaitingRelease.insert(input) }
+        }
+    }
     func cancel() {
+        awaitingRelease.removeAll()
         let old = sessions
         sessions.removeAll()
         for (input, session) in old {
@@ -124,6 +143,7 @@ final class RemoteGestureController {
         }
     }
     func cancel(_ input: ControllerInput) {
+        awaitingRelease.remove(input)
         guard let session = sessions.removeValue(forKey: input) else { return }
         session.work?.cancel()
         session.repeatWork?.cancel()

@@ -15,7 +15,7 @@
 各平台将原始输入转成逻辑按键及按下、松开、取消事件。手势识别器只需要事件顺序、时间和当前绑定。系统快捷键、应用激活、设备权限、音频输出和虚拟麦克风驱动由各平台独立处理。
 
 - [手势时序](features/gestures.md)由 Swift 的 `RemoteGestureController` 和 Rust 的 `GestureRecognizer` 分别实现，测试回放[同一组数据](../shared/fixtures/gestures.json)。
-- [按键映射](features/key-mapping.md)与[应用绑定](features/application-binding.md)定义通用优先级和验收场景。应用标识、按键码和文件路径由平台解释，现有 Mac 备份只供 Mac 使用。
+- [按键映射](features/key-mapping.md)与[应用绑定](features/application-binding.md)定义通用优先级和验收场景。应用标识、按键码和文件路径由平台解释，现有 Mac 备份只供 Mac 使用。两端用[共享场景](../shared/fixtures/application-binding.json)验证编辑选择与运行方案互相独立。Mac 的[前台路由](../apps/macos/Sources/RcHarness/ForegroundInputRouter.swift)和 Windows 的[前台监听](../apps/windows/crates/platform/src/foreground.rs)配合输入和定时器复查实际前台，按进程变化清理旧手势。
 
 ## Windows 客户端
 

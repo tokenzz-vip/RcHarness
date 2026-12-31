@@ -166,7 +166,7 @@ impl Panel {
         Response::Redraw
     }
 
-    pub(super) fn content(&self, s: &Settings) -> PopupContent {
+    pub(super) fn content(&self, s: &Settings, foreground_known: bool) -> PopupContent {
         match self {
             Self::Overview { mouse, held } => {
                 let rows = s
@@ -183,7 +183,7 @@ impl Panel {
                             return row;
                         }
                         let pointer = |key: &str, binding: &Binding| {
-                            if !mouse {
+                            if !mouse || !foreground_known {
                                 return None;
                             }
                             let button = mouse_binding(s, key, binding)?;
@@ -197,7 +197,9 @@ impl Panel {
                             Some(action)
                         };
                         let label = |action: &Action| {
-                            if action == &Action::Disabled {
+                            if action == &Action::Disabled
+                                || !foreground_known && !s.current().globals.contains_key(key)
+                            {
                                 "—".to_owned()
                             } else if *mouse && action == &Action::MouseMode {
                                 s.action_label(action)
@@ -241,7 +243,11 @@ impl Panel {
                     title: tr("查看快捷键", "Shortcuts").into(),
                     subtitle: format!(
                         "{} · {}",
-                        s.profile_label(s.profile()),
+                        if foreground_known {
+                            s.profile_label(s.profile())
+                        } else {
+                            tr("无法确认前台应用", "No foreground app").to_owned()
+                        },
                         remote.display_name()
                     ),
                     hint: String::new(),
@@ -582,7 +588,7 @@ mod tests {
         let s = Settings::default();
         let names: Vec<_> = s.apps.iter().take(2).map(|a| a.exe.clone()).collect();
         let mut panel = Panel::switcher(&s, &[], "other", "power".into(), false, 0);
-        assert_eq!(panel.content(&s).subtitle, "0");
+        assert_eq!(panel.content(&s, true).subtitle, "0");
         assert!(matches!(panel.refresh_apps(&s, &[]), Response::Stay));
         assert!(matches!(
             panel.handle("dpadLeft", Input::Down, 1),
@@ -619,21 +625,21 @@ mod tests {
         phrase.text.clear();
         phrase.english_text.clear();
         let mut panel = Panel::phrases(&s);
-        let PopupBody::Phrases(cards) = panel.content(&s).body else {
+        let PopupBody::Phrases(cards) = panel.content(&s, true).body else {
             unreachable!()
         };
         assert_eq!(cards[4][1], "Second title");
         assert!(matches!(panel.click(4, 0), Response::Stay));
         assert!(matches!(panel.advance(300), Response::Redraw));
-        assert_eq!(panel.content(&s).hint, "这条常用语的内容1为空。");
+        assert_eq!(panel.content(&s, true).hint, "这条常用语的内容1为空。");
         assert!(matches!(panel.click(4, 600), Response::Stay));
         assert!(matches!(panel.click(4, 650), Response::Redraw));
-        assert_eq!(panel.content(&s).hint, "这条常用语的内容2为空。");
+        assert_eq!(panel.content(&s, true).hint, "这条常用语的内容2为空。");
         s.phrase_pad.clear();
         let mut panel = Panel::phrases(&s);
         assert!(matches!(panel.click(0, 0), Response::Stay));
         assert!(matches!(panel.advance(1000), Response::Stay));
-        assert_eq!(panel.content(&s).hint, "先在常用语页分配常用语");
+        assert_eq!(panel.content(&s, true).hint, "先在常用语页分配常用语");
     }
 
     #[test]
@@ -748,7 +754,7 @@ mod tests {
         assert!(!p.captures_input());
         let PopupBody::Shortcuts {
             remote, pressed, ..
-        } = p.content(&s).body
+        } = p.content(&s, true).body
         else {
             unreachable!()
         };
@@ -756,6 +762,39 @@ mod tests {
         for (key, down) in remote.physical_inputs().zip(pressed) {
             assert_eq!(down, matches!(key.as_str(), "buttonB" | "dpadLeft"));
         }
+    }
+
+    #[test]
+    fn shortcut_overview_tracks_the_running_profile_and_hides_unknown_targets() {
+        let mut s = Settings::default();
+        s.current_mut().edited_profile = "claude.exe".into();
+        s.activate_app("Cursor.exe");
+        s.profile_mut().bindings.get_mut("buttonA").unwrap().single =
+            Action::Shortcut("Ctrl+H".into());
+        let overview = Panel::overview(false, &BTreeSet::new());
+        let content = overview.content(&s, true);
+        assert!(content.subtitle.contains("Cursor"));
+        let PopupBody::Shortcuts { rows, .. } = content.body else {
+            unreachable!()
+        };
+        let ok = s
+            .remote()
+            .physical_inputs()
+            .position(|key| key == "buttonA")
+            .unwrap();
+        assert_eq!(rows[ok][1], crate::shortcut::display("Ctrl+H"));
+        let content = overview.content(&s, false);
+        assert!(!content.subtitle.contains("Cursor"));
+        let PopupBody::Shortcuts { rows, .. } = content.body else {
+            unreachable!()
+        };
+        assert_eq!(&rows[ok][1..], ["—", "—", "—"]);
+        let power = s
+            .remote()
+            .physical_inputs()
+            .position(|key| key == "power")
+            .unwrap();
+        assert_ne!(rows[power][1], "—");
     }
 
     #[test]
@@ -769,8 +808,9 @@ mod tests {
                 ..Binding::default()
             },
         );
-        let PopupBody::Shortcuts { rows, .. } =
-            Panel::overview(true, &BTreeSet::new()).content(&s).body
+        let PopupBody::Shortcuts { rows, .. } = Panel::overview(true, &BTreeSet::new())
+            .content(&s, true)
+            .body
         else {
             unreachable!()
         };
@@ -795,7 +835,9 @@ mod tests {
                 rows,
                 scopes,
                 ..
-            } = Panel::overview(false, &BTreeSet::new()).content(&s).body
+            } = Panel::overview(false, &BTreeSet::new())
+                .content(&s, true)
+                .body
             else {
                 unreachable!()
             };
@@ -830,8 +872,9 @@ mod tests {
                 assert!(s.set_global_input(2, None));
                 s.current_mut().mouse_left = "menu".into();
             }
-            let PopupBody::Shortcuts { rows, .. } =
-                Panel::overview(mouse, &BTreeSet::new()).content(&s).body
+            let PopupBody::Shortcuts { rows, .. } = Panel::overview(mouse, &BTreeSet::new())
+                .content(&s, true)
+                .body
             else {
                 unreachable!()
             };
@@ -855,7 +898,7 @@ mod tests {
         let overview = Panel::overview(false, &BTreeSet::new());
         for (toggle, column) in [(true, 1), (false, 3)] {
             s.current_mut().set_voice_toggle(toggle);
-            let PopupBody::Shortcuts { rows, .. } = overview.content(&s).body else {
+            let PopupBody::Shortcuts { rows, .. } = overview.content(&s, true).body else {
                 unreachable!()
             };
             assert_eq!(rows.len(), s.remote().physical_inputs().count());
@@ -874,7 +917,7 @@ mod tests {
     #[test]
     fn phrase_cards_match_remote_positions_and_preserve_both_titles() {
         let s = Settings::default();
-        let PopupBody::Phrases(cards) = Panel::phrases(&s).content(&s).body else {
+        let PopupBody::Phrases(cards) = Panel::phrases(&s).content(&s, true).body else {
             unreachable!()
         };
         for (card, key) in cards.iter().zip(PAD_KEYS) {

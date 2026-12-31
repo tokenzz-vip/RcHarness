@@ -140,7 +140,7 @@ impl Dashboard {
             .or_else(|| {
                 items
                     .iter()
-                    .find(|(i, _, _)| config.profiles[*i].id == config.active_profile)
+                    .find(|(i, _, _)| config.profiles[*i].id == config.edited_profile)
             })
             .or_else(|| items.first());
         let visible: Vec<_> = items.iter().map(|(i, _, _)| *i).collect();
@@ -218,17 +218,20 @@ impl Dashboard {
                             ),
                     )
                     .child(details(title.clone(), summary, cx).gap_1())
-                    .when(config.active_profile == p.id, |d| {
-                        d.child(
-                            if s.mapping_enabled {
-                                Icon::new(Symbol::CircleCheck).text_color(colors.ink)
-                            } else {
-                                Icon::new(Symbol::CirclePause)
-                                    .text_color(cx.theme().muted_foreground)
-                            }
-                            .size(px(15.)),
-                        )
-                    })
+                    .when(
+                        self.runtime.front().is_some() && config.active_profile == p.id,
+                        |d| {
+                            d.child(
+                                if s.mapping_enabled {
+                                    Icon::new(Symbol::CircleCheck).text_color(colors.ink)
+                                } else {
+                                    Icon::new(Symbol::CirclePause)
+                                        .text_color(cx.theme().muted_foreground)
+                                }
+                                .size(px(15.)),
+                            )
+                        },
+                    )
                     .when(config.default_profile == p.id, |d| {
                         d.child(caption(tr("默认", "Default"), cx).flex_shrink_0())
                     })
@@ -317,13 +320,16 @@ impl Dashboard {
                         }),
                 )
             })
-            .when(config.active_profile == p.id, |r| {
-                r.child(if s.mapping_enabled {
-                    status(tr("当前生效", "Active"), colors.ink)
-                } else {
-                    status(tr("映射已暂停", "Paused"), cx.theme().warning)
-                })
-            })
+            .when(
+                self.runtime.front().is_some() && config.active_profile == p.id,
+                |r| {
+                    r.child(if s.mapping_enabled {
+                        status(tr("当前生效", "Active"), colors.ink)
+                    } else {
+                        status(tr("映射已暂停", "Paused"), cx.theme().warning)
+                    })
+                },
+            )
             .child(div().flex_1())
             .child(
                 action_button("edit-bindings", tr("编辑按键", "Edit buttons"))
@@ -331,7 +337,7 @@ impl Dashboard {
                     .icon(Icon::new(Symbol::Pencil))
                     .on_click(cx.listener(move |this, _, w, cx| {
                         let c = this.settings.current_mut();
-                        c.active_profile = c.profiles[i].id.clone();
+                        c.edited_profile = c.profiles[i].id.clone();
                         this.save(cx);
                         this.navigate(Page::Mapping, w, cx);
                     })),
@@ -345,11 +351,7 @@ impl Dashboard {
                     action_button("default-profile", tr("设为默认", "Set default")).on_click(
                         cx.listener(move |this, _, _, cx| {
                             let remote = this.settings.current_mut();
-                            let was_default = remote.active_profile == remote.default_profile;
                             remote.default_profile = remote.profiles[i].id.clone();
-                            if was_default {
-                                this.settings.activate_app(&this.runtime.front);
-                            }
                             if this.save(cx) {
                                 this.notices.success(tr_format!(
                                     "已将「{}」设为当前型号的默认方案",

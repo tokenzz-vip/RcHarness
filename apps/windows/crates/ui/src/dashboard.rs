@@ -642,7 +642,7 @@ impl Render for Dashboard {
                             this.feedback = None;
                         }
                     } else if this.page == Page::Mapping
-                        && (this.edit.is_some() || this.confirm_reset)
+                        && (this.edit.is_some() || this.confirm_reset.is_some())
                     {
                         this.close_mapping(cx);
                     } else {

@@ -78,12 +78,13 @@ pub fn mouse_binding(settings: &Settings, key: &str, binding: &Binding) -> Optio
 
 struct Session {
     binding: Binding,
+    profile_bound: bool,
     gestures: GestureRecognizer,
     repeat_at: Option<u64>,
 }
 
 impl Session {
-    fn new(mut binding: Binding, software_hold: bool) -> Self {
+    fn new(mut binding: Binding, software_hold: bool, profile_bound: bool) -> Self {
         let double = binding.double != Action::Disabled;
         if !software_hold {
             // G10 emits Home instead of holding Back, and switches the
@@ -98,6 +99,7 @@ impl Session {
         let gestures = GestureRecognizer::new(double, binding.long != Action::Disabled);
         Self {
             binding,
+            profile_bound,
             gestures,
             repeat_at: None,
         }
@@ -153,9 +155,66 @@ struct VoiceTap {
 }
 
 #[derive(Default)]
+enum Foreground {
+    // Standalone input replay has no desktop. The UI supplies the initial
+    // snapshot before routing input, including an explicit unknown result.
+    #[default]
+    Untracked,
+    Unknown,
+    App(String),
+}
+
+struct AppLaunch {
+    exe: String,
+    timeout_ms: u64,
+}
+
+#[derive(Default)]
+struct PendingMacro {
+    steps: VecDeque<(u64, Action)>,
+    profile_bound: bool,
+    opening: Option<AppLaunch>,
+}
+
+impl PendingMacro {
+    fn deadline(&self) -> Option<u64> {
+        let &(at, _) = self.steps.front()?;
+        Some(
+            self.opening
+                .as_ref()
+                .map_or(at, |launch| at.max(launch.timeout_ms)),
+        )
+    }
+
+    fn foreground_changed(&mut self, front: Option<&str>, now: u64) {
+        if let Some(launch) = &self.opening {
+            // Focus can temporarily disappear during a launch. Even a global
+            // macro must confirm the requested app before sending it anything.
+            let Some(name) = front else { return };
+            if launch.exe.eq_ignore_ascii_case(name)
+                && let Some(&(next, _)) = self.steps.front()
+                && now <= next.max(launch.timeout_ms)
+            {
+                // Preserve intervals between follow-up steps after a slow launch.
+                let lateness = now.saturating_sub(next);
+                for (at, _) in &mut self.steps {
+                    *at = at.saturating_add(lateness);
+                }
+                self.opening = None;
+                return;
+            }
+        } else if !self.profile_bound {
+            return;
+        }
+        *self = Self::default();
+    }
+}
+
+#[derive(Default)]
 pub struct Engine {
     day: u32,
     remote: String,
+    foreground: Foreground,
     held: BTreeSet<String>,
     sessions: Map<Session>,
     voice: Option<Voice>,
@@ -166,7 +225,7 @@ pub struct Engine {
     mouse: bool,
     moving: BTreeSet<String>,
     move_at: Option<u64>,
-    pending: VecDeque<(u64, Action)>,
+    pending: PendingMacro,
 }
 
 impl Engine {
@@ -191,6 +250,32 @@ impl Engine {
         self.drain.as_ref().is_some_and(|d| d.id == id)
     }
 
+    /// Called on process transitions, even between apps sharing a profile.
+    /// Keep physical holds debounced until their actual break reports arrive.
+    pub fn foreground_changed(&mut self, front: Option<&str>, now: u64) -> Vec<Effect> {
+        self.foreground = match front {
+            Some(exe) => Foreground::App(exe.to_owned()),
+            None => Foreground::Unknown,
+        };
+        let mut out = Vec::new();
+        self.sessions.retain(|_, session| {
+            if session.profile_bound && session.immediate() {
+                release(&session.binding.single, &mut out);
+            }
+            !session.profile_bound
+        });
+        self.pending.foreground_changed(front, now);
+        out
+    }
+
+    pub fn app_switch_failed(&mut self, target: &str) {
+        if let Some(launch) = &self.pending.opening
+            && launch.exe.eq_ignore_ascii_case(target)
+        {
+            self.pending = PendingMacro::default();
+        }
+    }
+
     pub fn next_deadline_ms(&self) -> Option<u64> {
         self.sessions
             .values()
@@ -198,7 +283,7 @@ impl Engine {
             .chain([self.switcher.as_ref().map(|s| s.deadline())])
             .chain([self.drain.as_ref().map(|drain| drain.deadline)])
             .chain([self.voice_tap.as_ref().map(|tap| tap.release_at)])
-            .chain([self.move_at, self.pending.front().map(|(at, _)| *at)])
+            .chain([self.move_at, self.pending.deadline()])
             .flatten()
             .min()
     }
@@ -256,6 +341,7 @@ impl Engine {
         *self = Self {
             day: self.day,
             remote: settings.selected_remote.clone(),
+            foreground: std::mem::take(&mut self.foreground),
             voice_id: self.voice_id,
             ..Self::default()
         };
@@ -516,6 +602,13 @@ impl Engine {
             self.voice_event(settings, at_ms, input, &mut out);
         } else if input == Input::Down || !self.release_direction(key) {
             if input == Input::Down && !self.sessions.contains_key(key) {
+                let mut profile_bound = !settings
+                    .current()
+                    .globals
+                    .contains_key(settings.remote().physical_input(key));
+                if profile_bound && matches!(self.foreground, Foreground::Unknown) {
+                    return out;
+                }
                 let mut binding = settings.effective_binding(key);
                 if self.mouse
                     && let Some(button) = mouse_binding(settings, key, &binding)
@@ -527,6 +620,8 @@ impl Engine {
                         }
                         return out;
                     }
+                    // An independent mouse drag can itself change the foreground.
+                    profile_bound = false;
                     binding = Binding {
                         single: if button == MouseBinding::Left {
                             Action::LeftClick
@@ -540,8 +635,10 @@ impl Engine {
                     binding.single = Action::Disabled;
                 }
                 let software_hold = settings.remote().supports_software_hold(key);
-                self.sessions
-                    .insert(key.to_string(), Session::new(binding, software_hold));
+                self.sessions.insert(
+                    key.to_string(),
+                    Session::new(binding, software_hold, profile_bound),
+                );
             }
             if let Some(session) = self.sessions.get_mut(key) {
                 let outputs = session.gestures.handle(at_ms, input);
@@ -565,6 +662,7 @@ impl Engine {
                 break;
             };
             let action = session.resolve(output, held, now);
+            let profile_bound = session.profile_bound;
             if output.pressed {
                 if matches!(
                     action,
@@ -595,7 +693,7 @@ impl Engine {
                     }
                     return;
                 }
-                self.press(settings, output.at_ms, action, out);
+                self.press(settings, output.at_ms, action, profile_bound, out);
             } else {
                 release(&action, out);
             }
@@ -653,10 +751,7 @@ impl Engine {
             if self.move_at == Some(deadline) {
                 self.update_motion(settings, now, &mut out);
             }
-            while self.pending.front().is_some_and(|(at, _)| *at == deadline) {
-                let (_, action) = self.pending.pop_front().unwrap();
-                self.tap(settings, deadline, action, &mut out);
-            }
+            self.advance_macro(settings, deadline, now, &mut out);
         }
         out
     }
@@ -702,11 +797,52 @@ impl Engine {
     }
 
     fn tap(&mut self, settings: &mut Settings, now: u64, action: Action, out: &mut Vec<Effect>) {
-        self.press(settings, now, action.clone(), out);
+        self.press(settings, now, action.clone(), true, out);
         release(&action, out);
     }
 
-    fn press(&mut self, settings: &mut Settings, now: u64, action: Action, out: &mut Vec<Effect>) {
+    fn advance_macro(
+        &mut self,
+        settings: &mut Settings,
+        deadline: u64,
+        now: u64,
+        out: &mut Vec<Effect>,
+    ) {
+        if self.pending.deadline() != Some(deadline) {
+            return;
+        }
+        if self.pending.opening.is_some() {
+            // The requested app never became the confirmed foreground.
+            self.pending = PendingMacro::default();
+            return;
+        }
+        while let Some((_, step)) = self.pending.steps.pop_front_if(|(at, _)| *at == deadline) {
+            if let Action::OpenApp(exe) = &step
+                && !self.pending.steps.is_empty()
+                && !matches!(&self.foreground, Foreground::App(name) if name.eq_ignore_ascii_case(exe))
+            {
+                // Even a zero-delay step must wait for a fresh foreground
+                // observation. Honour a longer delay selected by the user.
+                self.pending.opening = Some(AppLaunch {
+                    exe: exe.clone(),
+                    timeout_ms: now.saturating_add(2_000),
+                });
+            }
+            self.tap(settings, deadline, step, out);
+            if self.pending.opening.is_some() {
+                break;
+            }
+        }
+    }
+
+    fn press(
+        &mut self,
+        settings: &mut Settings,
+        now: u64,
+        action: Action,
+        profile_bound: bool,
+        out: &mut Vec<Effect>,
+    ) {
         match action {
             Action::Disabled => {}
             Action::Shortcut(keys) => out.push(Effect::Shortcut(keys, true)),
@@ -724,14 +860,12 @@ impl Engine {
                 }
             }
             Action::Macro(id) => {
-                self.pending.clear();
-                if let Ok(plan) = settings.macro_plan(&id, now) {
-                    self.pending = plan.into();
-                    while self.pending.front().is_some_and(|(at, _)| *at == now) {
-                        let (_, step) = self.pending.pop_front().unwrap();
-                        self.tap(settings, now, step, out);
-                    }
-                }
+                self.pending = PendingMacro {
+                    steps: settings.macro_plan(&id, now).unwrap_or_default().into(),
+                    profile_bound,
+                    opening: None,
+                };
+                self.advance_macro(settings, now, now, out);
             }
             Action::OpenApp(exe) => out.push(Effect::OpenApp(exe)),
             // A running-app list needs a physical trigger for navigation.

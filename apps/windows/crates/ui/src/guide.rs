@@ -91,6 +91,7 @@ impl Dashboard {
         self.save_bookmark();
         self.cancel();
         self.guide = None;
+        self.refresh_foreground();
         self.runtime.reconnect(&self.settings, None);
         self.navigate(Page::Settings, w, cx);
     }
@@ -125,6 +126,7 @@ impl Dashboard {
                 self.cancel();
                 self.guide = None;
                 self.settings = next;
+                self.refresh_foreground();
                 self.runtime.reconnect(&self.settings, None);
                 self.navigate(Page::Mapping, w, cx);
                 return;

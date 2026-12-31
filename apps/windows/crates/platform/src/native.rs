@@ -99,13 +99,13 @@ pub(super) fn post(events: &[Event]) -> Result<(), usize> {
     Ok(())
 }
 
-fn process_name(hwnd: HWND) -> Option<String> {
+fn window_process(hwnd: HWND) -> Option<(u32, String)> {
     let mut pid = 0;
     let mut name = [0u16; 4096];
     let mut length = name.len() as u32;
     unsafe {
         GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid == 0 || pid == std::process::id() {
+        if pid == 0 {
             return None;
         }
         let handle = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid).ok()?;
@@ -118,11 +118,17 @@ fn process_name(hwnd: HWND) -> Option<String> {
         let _ = CloseHandle(handle);
         query.ok()?;
     }
-    let path = String::from_utf16_lossy(&name[..length as usize]);
-    Some(path.rsplit('\\').next()?.to_string())
+    let path = String::from_utf16(&name[..length as usize]).ok()?;
+    let exe = path.rsplit('\\').next().filter(|name| !name.is_empty())?;
+    Some((pid, exe.to_string()))
 }
-pub fn foreground() -> Option<String> {
-    process_name(unsafe { GetForegroundWindow() })
+
+/// Match our own dashboard just like any other foreground process. Only the
+/// list of switch targets excludes it. Discard a snapshot that raced a switch.
+pub fn foreground_app() -> Option<(u32, String)> {
+    let hwnd = unsafe { GetForegroundWindow() };
+    let app = window_process(hwnd)?;
+    (hwnd == unsafe { GetForegroundWindow() }).then_some(app)
 }
 
 /// Only substitute physical Alt on the standard Chinese and US layouts.
@@ -137,7 +143,8 @@ pub(super) fn windows() -> Vec<(String, HWND)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // EnumWindows invokes callbacks synchronously on the calling thread.
         if unsafe { IsWindowVisible(hwnd).as_bool() }
-            && let Some(exe) = process_name(hwnd)
+            && let Some((pid, exe)) = window_process(hwnd)
+            && pid != std::process::id()
         {
             let list = unsafe { &mut *(data.0 as *mut Vec<(String, HWND)>) };
             if !list.iter().any(|(name, _)| name.eq_ignore_ascii_case(&exe)) {

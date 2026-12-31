@@ -82,16 +82,21 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     private var voiceStopInputs: Set<ControllerInput> = []
     private lazy var harnessSwitcher = HarnessSwitcherController(
         harnesses: { [weak self] in self?.dashboardModel?.harnesses ?? [] },
-        onSelection: { [weak self] item in
-            self?.dashboardModel?.matchApplication(item.application.applicationPath, bundleIdentifier: item.application.bundleIdentifier)
-        },
+        onSelection: { [weak self] _ in self?.foreground.refresh() },
         onError: { [weak self] message in self?.dashboardModel?.postNotice(message, level: .error) }
     )
     private lazy var phrasePicker = PhrasePickerController { [weak self] text in
         self?.sender.typeText(text)
     }
     private let shortcutOverview = ShortcutOverviewController()
-    private var macroWork: [DispatchWorkItem] = []
+    private lazy var foreground = ForegroundInputRouter(gestures: gestures) { [weak self] in
+        guard let self, !self.sessionInactive, !self.sleeping,
+              let app = NSWorkspace.shared.frontmostApplication, !app.isTerminated else { return nil }
+        return HarnessRunningApplication(processID: app.processIdentifier,
+                                         bundleIdentifier: app.bundleIdentifier, applicationPath: app.bundleURL?.path)
+    } onChange: { [weak self] app in
+        self?.applyForeground(app)
+    }
     private lazy var voiceSession = RemoteVoiceSessionController(output: microphone,
         shouldRouteRemoteAudio: { [weak self] in self?.dashboardModel?.useRemoteMicrophone == true }) { [weak self] mapping, pressed in
             self?.sender.sendVoiceTrigger(mapping, pressed: pressed)
@@ -157,8 +162,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         hid.setVoiceMode(dashboardModel.voiceMode)
         hid.setVoiceTapAllowed(dashboardModel.voiceTapAvailable)
         configureInput()
-        mapping = dashboardModel.effectiveMapping
+        mapping = dashboardModel.runtimeMapping
         dashboardModel.onRemoteProfileChange = { [weak self] profile in
+            self?.foreground.refresh()
             self?.switchRemote(to: profile)
         }
         siriVoice.onAttaching = { [weak self] in self?.dashboardModel.setSiriAttaching($0) }
@@ -178,9 +184,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         dashboardModel.onEndPausedSiriLive = { [weak self] in
             self?.siriVoice.endPausedLive()
         }
-        // Voice sessions and gestures capture their mapping at press time and
-        // release exactly what they pressed. Profile switches (including the
-        // foreground app changing mid-dictation) must not interrupt them.
+        // Changing the execution profile never changes an open draft or a voice session.
         dashboardModel.onMappingChange = { [weak self] mapping in
             self?.mapping = mapping
         }
@@ -259,7 +263,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             self.phrasePicker.model.reset()
             self.shortcutOverview.dismiss()
             self.gestures.cancel()
-            self.cancelMacros()
+            self.foreground.cancelMacros()
             self.heldVoiceInput = nil
             self.voiceStopInputs.removeAll()
             self.cancelVoiceSession()
@@ -288,6 +292,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         workspaceNotifications.addObserver(self, selector: #selector(userSessionBecameActive), name: NSWorkspace.sessionDidBecomeActiveNotification, object: nil)
         workspaceNotifications.addObserver(self, selector: #selector(foregroundApplicationChanged(_:)),
                                            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        foreground.refresh()
         if dashboardModel.openAtLaunch || dashboardModel.setup.isPresented {
             // Finder/login-item launches can finish before AppKit has made the
             // process active. Defer the first presentation until the app is
@@ -343,7 +348,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         harnessSwitcher.model.reset(reason: "remote-changed")
         phrasePicker.model.reset()
         gestures.cancel()
-        cancelMacros()
+        foreground.cancelMacros()
         heldVoiceInput = nil
         voiceStopInputs.removeAll()
         clearSiriVoiceNotice()
@@ -374,6 +379,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     func applicationDidBecomeActive(_ notification: Notification) {
         guard let model = dashboardModel, renderDefaultsSuite == nil else { return }
+        foreground.refresh()
         if model.appLanguage == .system && AppLanguage.system.resolved() != AppLanguage.current {
             AppLanguage.system.apply()
             model.onLanguageChange?()
@@ -414,6 +420,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if renderDefaultsSuite != nil { return .terminateNow }
         sessionInactive = true
+        foreground.refresh()
         if dashboardModel.remoteProfile.adapter == .siriRemote {
             dashboardModel.siriService.cancel()
         }
@@ -437,7 +444,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         NotificationCenter.default.removeObserver(self)
         NSWorkspace.shared.notificationCenter.removeObserver(self)
         gestures.cancel()
-        cancelMacros()
+        foreground.cancelMacros()
         dashboardModel?.stopTestTone()
         dashboardModel?.setStreaming(false)
         heldVoiceInput = nil
@@ -448,14 +455,18 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         if let renderDefaultsSuite { UserDefaults.standard.removePersistentDomain(forName: renderDefaultsSuite) }
     }
 
-    /// Switch to the key profile bound to the newly active application.
     @objc private func foregroundApplicationChanged(_ notification: Notification) {
-        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
-        applicationSwitcher.confirm()
+        // The activating app in a queued notification can already have lost focus.
+        foreground.refresh()
+    }
+
+    private func applyForeground(_ app: HarnessRunningApplication?) {
+        if sleeping || sessionInactive { applicationSwitcher.cancel() }
+        else { applicationSwitcher.confirm() }
         harnessSwitcher.model.dismiss(reason: "foreground-application-changed")
         phrasePicker.model.dismiss()
-        guard app?.bundleIdentifier != Bundle.main.bundleIdentifier else { return }
-        dashboardModel?.matchApplication(app?.bundleURL?.path, bundleIdentifier: app?.bundleIdentifier)
+        remoteMouse.cancelTap()
+        dashboardModel.matchApplication(app?.applicationPath, bundleIdentifier: app?.bundleIdentifier)
     }
 
     private func resumePausedSiriIfNeeded() {
@@ -499,6 +510,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     @objc private func userSessionResigned() {
         sessionInactive = true
+        foreground.refresh()
         cancelSiriCapture()
         guard dashboardModel?.remoteProfile.adapter == .g10sProBT else { return }
         heldVoiceInput = nil
@@ -510,12 +522,14 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     @objc private func userSessionBecameActive() {
         sessionInactive = false
+        foreground.refresh()
         resumePausedSiriIfNeeded()
         warmUpG10IfReady()
     }
 
     @objc private func suspendVoice() {
         sleeping = true
+        foreground.refresh()
         cancelSiriCapture()
         hid.onTouch = nil
         remoteMouse.reset()
@@ -525,7 +539,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         shortcutOverview.dismiss()
         dashboardModel?.flushPendingWrites()
         gestures.cancel()
-        cancelMacros()
+        foreground.cancelMacros()
         heldVoiceInput = nil
         cancelVoiceSession()
         dashboardModel?.stopTestTone()
@@ -541,6 +555,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         hid.rescan()
         configureTouch()
         sleeping = false
+        foreground.refresh()
         resumePausedSiriIfNeeded()
         warmUpG10IfReady()
         AudioDiagnostics.log("[RcHarness] Xiaomi voice reconnecting after wake")
@@ -591,7 +606,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         let shortcutsItem = NSMenuItem(title: RemoteAction.showShortcuts.label, action: #selector(toggleShortcutOverview), keyEquivalent: "")
         shortcutsItem.target = self
         statusMenu.addItem(shortcutsItem)
-        let resetItem = NSMenuItem(title: tr("恢复当前方案的默认映射", "Reset Current Profile"), action: #selector(resetMapping), keyEquivalent: "")
+        let resetItem = NSMenuItem(title: tr("恢复编辑中方案的默认映射", "Reset Profile Being Edited"), action: #selector(resetMapping), keyEquivalent: "")
         resetItem.target = self
         statusMenu.addItem(resetItem)
         statusMenu.addItem(.separator())
@@ -704,7 +719,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 self.harnessSwitcher.model.reset(reason: "remote-disconnected")
                 self.phrasePicker.model.reset()
                 self.gestures.cancel()
-                self.cancelMacros()
+                self.foreground.cancelMacros()
                 self.heldVoiceInput = nil
                 self.voiceStopInputs.removeAll()
                 self.cancelVoiceSession()
@@ -809,6 +824,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             return
         }
         if dashboardModel.setup.consumes(input, pressed: pressed) { return }
+        // A key (including the up that resolves a pending tap) may beat the
+        // workspace notification. Reconcile before selecting a gesture or panel.
+        if mode == .mapping, input != .options { foreground.refresh() }
         let mouseReleased = !pressed && remoteMouse.release(input)
         // G10 emits distinct Back and Home usages from one switcher trigger.
         let switcherInput = dashboardModel.remoteProfile.physicalInput(for: input)
@@ -835,7 +853,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             Log.switcher.notice("Global input=\(input.rawValue, privacy: .public) down=\(pressed) consumed=\(consumed) mapping_mode=\(self.mode == .mapping) single=\(self.mapping[input, .single].action.rawValue, privacy: .public) double=\(self.mapping[input, .double].action.rawValue, privacy: .public) long=\(self.mapping[input, .long].action.rawValue, privacy: .public)")
         }
         if consumed || mouseReleased { return }
-        if pressed, dashboardModel.mouseModeEnabled, !dashboardModel.isGlobalInput(input),
+        let isGlobal = dashboardModel.isGlobalInput(input)
+        if pressed, mode == .mapping, input != .options, !isGlobal, dashboardModel.runtimeProfileID == nil { return }
+        if pressed, dashboardModel.mouseModeEnabled, !isGlobal,
            remoteMouse.press(input, settings: dashboardModel.mouseSettings, mapping: mapping) {
             gestures.cancel(input)
             return
@@ -846,7 +866,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         }
         if heldVoiceInput == input { return }
         if mode == .native || input != .options {
-            gestures.handle(input, pressed: pressed, mapping: mapping)
+            gestures.handle(input, pressed: pressed, mapping: mapping, isGlobal: isGlobal)
             return
         }
         guard !dashboardModel.microphoneOperationInProgress else { return }
@@ -925,7 +945,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
             harnessSwitcher.model.dismiss(reason: "application-switcher-opened")
             phrasePicker.model.dismiss()
             gestures.cancel()
-            cancelMacros()
+            foreground.cancelMacros()
             heldVoiceInput = nil
             cancelVoiceSession()
             voice.cancelActiveStream()
@@ -939,7 +959,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 harnessSwitcher.model.dismiss(reason: "phrases-opened")
                 remoteMouse.reset()
                 gestures.cancel()
-                cancelMacros()
+                foreground.cancelMacros()
                 heldVoiceInput = nil
                 cancelVoiceSession()
                 voice.cancelActiveStream()
@@ -957,7 +977,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 harnessSwitcher.show(input: input.map { dashboardModel.remoteProfile.physicalInput(for: $0) },
                                      colorMode: dashboardModel.colorMode)
                 gestures.cancel()
-                cancelMacros()
+                foreground.cancelMacros()
                 heldVoiceInput = nil
                 cancelVoiceSession()
                 voice.cancelActiveStream()
@@ -976,7 +996,9 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 sender.typeText(phrase.text)
             }
         } else if button.action == .macro {
-            if pressed, let macro = dashboardModel?.macro(for: button.referenceID) { runMacro(macro) }
+            if pressed, let macro = dashboardModel?.macro(for: button.referenceID) {
+                runMacro(macro, isGlobal: input.map(dashboardModel.isGlobalInput) ?? false)
+            }
         } else {
             sender.send(button, pressed: pressed)
         }
@@ -1028,32 +1050,22 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         })
     }
 
-    private func cancelMacros() {
-        for work in macroWork { work.cancel() }
-        macroWork.removeAll()
-    }
-
-    private func runMacro(_ macro: SavedMacro) {
-        cancelMacros()
+    private func runMacro(_ macro: SavedMacro, isGlobal: Bool) {
         let plan: MacroExecutionPlan
         do {
             plan = try dashboardModel.executionPlan(for: macro)
         } catch {
+            foreground.cancelMacros()
             dashboardModel?.postNotice(error.localizedDescription, level: .error, recoveryAction: .macros)
             return
         }
-        let start = DispatchTime.now()
-        for event in plan.events {
-            let work = DispatchWorkItem { [weak self] in
-                guard let self, self.mode == .mapping else { return }
-                if let text = event.text { self.sender.typeText(text) }
-                else {
-                    self.sendAction(event.mapping, pressed: true)
-                    self.sendAction(event.mapping, pressed: false)
-                }
+        foreground.play(plan, isGlobal: isGlobal) { [weak self] event in
+            guard let self, self.mode == .mapping else { return }
+            if let text = event.text { self.sender.typeText(text) }
+            else {
+                self.sendAction(event.mapping, pressed: true)
+                self.sendAction(event.mapping, pressed: false)
             }
-            macroWork.append(work)
-            DispatchQueue.main.asyncAfter(deadline: start + event.offset, execute: work)
         }
     }
 
@@ -1067,6 +1079,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
 
     @objc private func toggleShortcutOverview() {
         guard mode == .mapping, let dashboardModel, !dashboardModel.setup.isPresented else { return }
+        foreground.refresh()
         shortcutOverview.toggle(model: dashboardModel)
     }
 
@@ -1113,11 +1126,12 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
         phrasePicker.model.reset()
         shortcutOverview.dismiss()
         gestures.cancel()
-        cancelMacros()
+        foreground.cancelMacros()
         heldVoiceInput = nil
         voiceStopInputs.removeAll()
         cancelVoiceSession()
         mode = newMode
+        if mode == .mapping { foreground.refresh() }
         gestures.setOperationMode(mode)
         voice.enabled = mode == .mapping
         hid.setOperationMode(mode)
@@ -1307,6 +1321,8 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                   HarnessConfiguration.defaults.contains(where: { $0.id == CommandLine.arguments[flag + 1] }) else { return "chatgpt" }
             return CommandLine.arguments[flag + 1]
         }()
+        let previewApp = HarnessConfiguration.defaults.first { $0.id == previewHarnessID }
+        dashboardModel.matchApplication(nil, bundleIdentifier: previewApp?.bundleIdentifier)
         // Standalone previews do not inherit the dashboard's SwiftUI environment.
         func previewHost<Content: View>(rootView: Content) -> NSHostingView<some View> {
             let host = NSHostingView(rootView: rootView.settingsColors(dashboardModel.colorMode))
@@ -1478,7 +1494,7 @@ final class RcHarnessApp: NSObject, NSApplicationDelegate, NSMenuItemValidation 
                 let isNewProfile = index == pages.count + 3
                 let nameEditor = profileNamePreview ? previewHost(rootView: ProfileNameSheet(
                     title: isNewProfile ? tr("新建按键方案", "New profile") : tr("重命名按键方案", "Rename profile"), symbol: isNewProfile ? "plus" : "pencil",
-                    confirmTitle: isNewProfile ? tr("创建", "Create") : tr("保存", "Save"), name: .constant(isNewProfile ? "" : dashboardModel.activeProfileName),
+                    confirmTitle: isNewProfile ? tr("创建", "Create") : tr("保存", "Save"), name: .constant(isNewProfile ? "" : dashboardModel.editingProfileName),
                     prefix: dashboardModel.profileDisplayPrefix, validateName: { _ in nil }, onCancel: {}, onConfirm: {})
                     .background(Color(nsColor: .windowBackgroundColor))) : nil
                 nameEditor?.frame = NSRect(x: 0, y: 0, width: 420, height: 200)

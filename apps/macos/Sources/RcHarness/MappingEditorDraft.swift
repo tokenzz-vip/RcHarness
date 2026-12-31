@@ -117,7 +117,7 @@ struct MappingEditorDraft {
         isGlobal = model.isGlobalInput(input)
         remoteProfile = model.remoteProfile
         profileID = model.selectedProfileID
-        mappingName = model.activeMappingName
+        mappingName = model.editingMappingName
         originalUseRemoteMicrophone = model.useRemoteMicrophone
         useRemoteMicrophone = originalUseRemoteMicrophone
         originalMapping = model.effectiveMapping

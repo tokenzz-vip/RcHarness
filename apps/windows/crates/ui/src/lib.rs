@@ -139,7 +139,7 @@ pub struct Dashboard {
     backup_task: Option<Task<()>>,
     period: Option<u32>,
     confirm_clear: bool,
-    confirm_reset: bool,
+    confirm_reset: Option<mapping::ProfileTarget>,
     logo: Arc<Image>,
     remote_image: Arc<Image>,
     updates: updates::Updater,
@@ -229,8 +229,8 @@ impl Dashboard {
         })
         .detach();
         cx.observe_window_activation(window, |this, w, cx| {
+            this.runtime.rematch_front = true;
             if w.is_window_active() {
-                this.runtime.rematch_front = true;
                 if this.guide.is_some()
                     || matches!(this.page, Page::Connection | Page::Settings)
                     || this.page == Page::Mapping && this.edit.is_some()
@@ -319,13 +319,14 @@ impl Dashboard {
             backup_task: None,
             period: Some(7),
             confirm_clear: false,
-            confirm_reset: false,
+            confirm_reset: None,
             library: Library::new(window, cx),
             undo: Default::default(),
         };
         if !status.is_empty() {
             dashboard.notices.warn(status);
         }
+        dashboard.refresh_foreground();
         dashboard.refresh_outputs(cx);
         dashboard
     }
@@ -419,7 +420,7 @@ impl Dashboard {
         self.diagram = None;
         self.tools = Default::default();
         self.confirm_clear = false;
-        self.confirm_reset = false;
+        self.confirm_reset = None;
         self.pending = None;
         self.feedback = None;
         self.backup_task = None;
@@ -434,9 +435,7 @@ impl Dashboard {
     }
 
     fn save(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.page == Page::Apps && !self.runtime.front.is_empty() {
-            self.settings.activate_app(&self.runtime.front);
-        }
+        self.refresh_foreground();
         if self.page == Page::Settings {
             theme(&self.settings, cx);
         }
@@ -468,7 +467,7 @@ impl Dashboard {
             }
             Ok(next) => {
                 self.settings = next;
-                self.runtime.front.clear();
+                self.refresh_foreground();
                 self.undo = Default::default();
                 self.remote_image = artwork(self.settings.remote());
                 self.runtime.reconnect(&self.settings, self.guide.as_ref());
@@ -491,9 +490,7 @@ impl Dashboard {
         self.settings.selected_remote = id;
         self.notices.resolve(NoticeSource::Receiver);
         self.notices.resolve(NoticeSource::Voice);
-        if !self.runtime.front.is_empty() {
-            self.settings.activate_app(&self.runtime.front);
-        }
+        self.refresh_foreground();
         self.remote_image = artwork(self.settings.remote());
         if let Some(g) = &mut self.guide {
             g.awaiting_receiver = false;
@@ -502,7 +499,8 @@ impl Dashboard {
         }
         self.runtime.reconnect(&self.settings, self.guide.as_ref());
         if self.guide.is_none() && matches!(self.page, Page::Macros | Page::Phrases) {
-            // These drafts and their filters belong to the shared library.
+            // Preserve shared drafts and filters, but close the model-specific assignment.
+            self.library.dismiss_assignment();
             self.tools = Default::default();
         } else {
             self.navigate(self.page, w, cx);

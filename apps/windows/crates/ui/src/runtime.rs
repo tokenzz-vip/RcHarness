@@ -23,7 +23,8 @@ pub(super) struct Runtime {
     pub(super) input_status: String,
     pub(super) tray: Option<platform::Tray>,
     pub(super) dirty: Option<Instant>,
-    pub(super) front: String,
+    foreground: Foreground,
+    foreground_monitor: platform::ForegroundMonitor,
     pub(super) rematch_front: bool,
     pub(super) running: Vec<String>,
     check_running: Instant,
@@ -55,7 +56,8 @@ impl Runtime {
             input_status: String::new(),
             tray: platform::Tray::start().ok(),
             dirty: None,
-            front: String::new(),
+            foreground: Foreground::default(),
+            foreground_monitor: platform::ForegroundMonitor::new(),
             rematch_front: false,
             running: Vec::new(),
             check_running: now,
@@ -74,6 +76,10 @@ impl Runtime {
         runtime.reconnect(s, guide);
         runtime
     }
+    pub(super) fn front(&self) -> Option<&str> {
+        self.foreground.exe()
+    }
+
     fn elapsed(&self, at: Instant) -> u64 {
         at.saturating_duration_since(self.start).as_millis() as u64
     }
@@ -183,40 +189,69 @@ impl Runtime {
     }
     pub(super) fn refresh_panel(&mut self, s: &Settings) {
         if let Some(p) = &self.panel {
-            self.popup.show(&p.content(s));
+            self.popup.show(&p.content(s, self.front().is_some()));
         }
     }
 }
 
-// The dashboard is excluded from foreground(). Keep the previous executable
-// for the app editor, but match it again on return even if its name is unchanged.
-fn update_front(front: &mut String, rematch: &mut bool, observed: Option<String>) -> bool {
-    let Some(exe) = observed else { return false };
-    if !*rematch && front.eq_ignore_ascii_case(&exe) {
-        return false;
+// Application bindings use filenames, but two processes with the same filename
+// are distinct input destinations. A missing snapshot must suspend ordinary keys.
+#[derive(Default)]
+struct Foreground {
+    app: Option<(u32, String)>,
+    initialized: bool,
+}
+
+impl Foreground {
+    fn exe(&self) -> Option<&str> {
+        self.app.as_ref().map(|(_, exe)| exe.as_str())
     }
-    *front = exe;
-    *rematch = false;
-    true
+
+    fn observe(
+        &mut self,
+        settings: &mut Settings,
+        engine: &mut Engine,
+        observed: Option<(u32, String)>,
+        now: u64,
+    ) -> (bool, Vec<Effect>) {
+        let same_app = match (&self.app, &observed) {
+            (Some((pid, exe)), Some((next_pid, next))) => {
+                pid == next_pid && exe.eq_ignore_ascii_case(next)
+            }
+            (None, None) => true,
+            _ => false,
+        };
+        let changed = !self.initialized || !same_app;
+        let releases = if changed {
+            self.initialized = true;
+            self.app = observed;
+            engine.foreground_changed(self.exe(), now)
+        } else {
+            Vec::new()
+        };
+        // Rematch the same process after an import, a model change or a rebind.
+        let matched = settings.activate_app(self.exe().unwrap_or_default());
+        (changed || matched, releases)
+    }
 }
 
 impl Dashboard {
-    fn refresh_foreground(&mut self) -> bool {
-        if self.guide.is_some() || self.edit.is_some() || self.confirm_reset {
-            return false;
-        }
+    pub(super) fn refresh_foreground(&mut self) -> bool {
         let rt = &mut self.runtime;
-        if !update_front(&mut rt.front, &mut rt.rematch_front, platform::foreground()) {
+        rt.rematch_front = false;
+        let observed = platform::foreground_app();
+        let now = rt.now();
+        let (changed, releases) =
+            rt.foreground
+                .observe(&mut self.settings, &mut rt.engine, observed, now);
+        if !changed {
             return false;
         }
         if rt.input_panel().is_some() {
             rt.close();
         }
-        self.library.active_app = None;
-        if self.settings.activate_app(&rt.front) {
-            rt.dirty.get_or_insert_with(Instant::now);
-            rt.refresh_shortcuts(&self.settings);
-        }
+        rt.refresh_shortcuts(&self.settings);
+        self.effects(releases);
         true
     }
 
@@ -337,6 +372,7 @@ impl Dashboard {
                 {
                     self.notices.error(e);
                 }
+                self.refresh_foreground();
             }
             Response::Execute(action) => {
                 self.runtime.close();
@@ -437,7 +473,7 @@ impl Dashboard {
                     let panel = Panel::switcher(
                         &self.settings,
                         &self.running_apps(),
-                        &self.runtime.front,
+                        self.runtime.front().unwrap_or_default(),
                         trigger,
                         held,
                         at_ms,
@@ -445,15 +481,18 @@ impl Dashboard {
                     self.show_modal_panel(panel);
                 }
                 Effect::OpenApp(exe) => {
-                    if self
+                    let enabled = self
                         .settings
                         .apps
                         .iter()
-                        .any(|a| a.enabled && a.exe.eq_ignore_ascii_case(&exe))
-                        && let Err(e) = platform::open_app(&exe)
-                    {
+                        .any(|a| a.enabled && a.exe.eq_ignore_ascii_case(&exe));
+                    if !enabled {
+                        self.runtime.engine.app_switch_failed(&exe);
+                    } else if let Err(e) = platform::open_app(&exe) {
+                        self.runtime.engine.app_switch_failed(&exe);
                         self.notices.error(e);
                     }
+                    self.refresh_foreground();
                 }
                 Effect::Overview => self.runtime.toggle_overview(&self.settings),
                 Effect::PhrasePad => self.show_modal_panel(Panel::phrases(&self.settings)),
@@ -514,14 +553,17 @@ impl Dashboard {
         if self.tools.recording().is_some() {
             return;
         }
-        // Match before the engine snapshots the first press, even between polls.
-        if input == Input::Down
-            && key != "options"
-            && self.settings.mapping_enabled
-            && !self.runtime.engine.switching()
-            && self.runtime.input_panel().is_none()
-        {
+        // A release can resolve a pending tap. Validate both edges and any
+        // overdue timers, even between notifications or while editing.
+        if self.settings.mapping_enabled {
+            let captured = self.runtime.input_panel().is_some();
             self.refresh_foreground();
+            if captured && self.runtime.input_panel().is_none() {
+                if input != Input::Down {
+                    self.runtime.held.remove(key);
+                }
+                return;
+            }
         }
         let live = self.readiness();
         let rt = &mut self.runtime;
@@ -599,6 +641,8 @@ impl Dashboard {
                 .engine
                 .advance(self.trial.as_deref_mut().unwrap_or(&mut self.settings), ms);
             self.effects(due);
+            // A due action may itself have switched apps.
+            self.refresh_foreground();
         }
         let rt = &mut self.runtime;
         if let Some(p) = rt.input_panel() {
@@ -731,6 +775,7 @@ impl Dashboard {
                     self.effects(releases);
                 }
                 voice::Event::Ended(id, at) => {
+                    self.refresh_foreground();
                     let rt = &mut self.runtime;
                     if id != rt.audio_session || !rt.engine.voice_active() {
                         continue;
@@ -836,6 +881,7 @@ impl Dashboard {
                 }
                 TrayAction::Resume => {
                     self.cancel_input(true);
+                    self.refresh_foreground();
                     self.runtime.reconnect(&self.settings, self.guide.as_ref());
                     cx.notify();
                 }
@@ -859,7 +905,7 @@ impl Dashboard {
                         self.open_guide(window, cx);
                     } else if self.guide.is_none() && !self.feedback_busy(cx) {
                         self.navigate(Page::Mapping, window, cx);
-                        self.confirm_reset = true;
+                        self.confirm_reset = Some(mapping::ProfileTarget::capture(&self.settings));
                         cx.notify();
                     }
                 }
@@ -870,11 +916,19 @@ impl Dashboard {
                 TrayAction::Mapping => self.toggle_mapping(cx),
                 TrayAction::Mouse => self.toggle_mouse(cx),
                 TrayAction::Overview if !self.settings.mapping_enabled => continue,
-                TrayAction::Overview => self.runtime.toggle_overview(&self.settings),
+                TrayAction::Overview => {
+                    self.refresh_foreground();
+                    self.runtime.toggle_overview(&self.settings);
+                    cx.notify();
+                }
             }
         }
         let mut changed = false;
-        if self.runtime.check_app.elapsed() >= Duration::from_millis(250) {
+        let periodic = self.runtime.check_app.elapsed() >= Duration::from_millis(250);
+        if self.runtime.foreground_monitor.changed() || self.runtime.rematch_front || periodic {
+            changed |= self.refresh_foreground();
+        }
+        if periodic {
             self.runtime.check_app = Instant::now();
             changed |= self.notices.expire(self.runtime.check_app);
             self.poll_updates(cx);
@@ -900,7 +954,6 @@ impl Dashboard {
                 let response = panel.refresh_apps(&self.settings, &platform::running());
                 self.respond(response);
             }
-            changed |= self.refresh_foreground();
         }
         if self.runtime.panel.is_some()
             && let Some(action) = self.runtime.popup.poll()
@@ -938,6 +991,8 @@ impl Dashboard {
                 let response = panel.advance(now);
                 self.respond(response);
             } else if rt.engine.next_deadline_ms().is_some_and(|ms| ms <= now) {
+                changed |= self.refresh_foreground();
+                let rt = &mut self.runtime;
                 let was_mouse = rt.engine.mouse_mode();
                 let effects = rt
                     .engine
@@ -987,37 +1042,89 @@ impl Dashboard {
 mod foreground_tests {
     use super::*;
 
-    #[test]
-    fn dashboard_return_rematches_the_same_app_once() {
-        let mut s = Settings::default();
-        let mut front = String::from("Cursor.exe");
-        let mut rematch = true;
-        // The user selected a different profile while the dashboard was active.
-        s.current_mut().active_profile = "claude.exe".into();
-        assert!(!update_front(&mut front, &mut rematch, None));
-        assert_eq!(front, "Cursor.exe");
-        assert!(rematch);
-        assert!(update_front(
-            &mut front,
-            &mut rematch,
-            Some("Cursor.exe".into())
-        ));
-        assert!(s.activate_app(&front));
-        assert_eq!(s.profile().id, "cursor.exe");
-        assert!(!update_front(
-            &mut front,
-            &mut rematch,
-            Some("CURSOR.EXE".into())
-        ));
+    fn app(pid: u32, name: &str) -> Option<(u32, String)> {
+        Some((pid, name.to_owned()))
     }
 
     #[test]
-    fn foreground_change_before_a_press_does_not_rebind_a_held_key() {
+    fn dashboard_focus_and_editing_do_not_override_the_foreground_profile() {
         let mut s = Settings::default();
-        let mut front = String::from("Cursor.exe");
-        let mut rematch = false;
-        s.activate_app(&front);
+        let mut front = Foreground::default();
         let mut engine = Engine::default();
+        s.current_mut().active_profile = "claude.exe".into();
+        front.observe(&mut s, &mut engine, app(10, "Cursor.exe"), 0);
+        assert_eq!(s.profile().id, "cursor.exe");
+        front.observe(&mut s, &mut engine, app(20, "RcHarness.exe"), 10);
+        assert_eq!(s.profile().id, "default");
+        s.current_mut().edited_profile = "chatgpt.exe".into();
+        front.observe(&mut s, &mut engine, app(10, "Cursor.exe"), 20);
+        assert_eq!(s.profile().id, "cursor.exe");
+        assert_eq!(s.edited_profile().id, "chatgpt.exe");
+        for (at, input) in [(20, Input::Down), (30, Input::Up), (40, Input::Down)] {
+            assert!(engine.handle(&mut s, at, "dpadUp", input).is_empty());
+        }
+        assert_eq!(
+            engine.handle(&mut s, 50, "dpadUp", Input::Up),
+            [
+                Effect::Shortcut("Ctrl+I".into(), true),
+                Effect::Shortcut("Ctrl+I".into(), false),
+            ]
+        );
+        s.apps.push(AppBinding {
+            name: "RcHarness".into(),
+            exe: "RcHarness.exe".into(),
+            enabled: true,
+            profiles: [(s.selected_remote.clone(), "claude.exe".into())].into(),
+        });
+        front.observe(&mut s, &mut engine, app(20, "RcHarness.exe"), 60);
+        assert_eq!(s.profile().id, "claude.exe");
+    }
+
+    #[test]
+    fn same_process_rematches_after_rebind_model_change_and_import() {
+        let mut s = Settings::default();
+        let mut front = Foreground::default();
+        let mut engine = Engine::default();
+        let cursor = || app(10, "Cursor.exe");
+        front.observe(&mut s, &mut engine, cursor(), 0);
+        let app = s.apps.iter_mut().find(|a| a.exe == "Cursor.exe").unwrap();
+        app.profiles.remove(&s.selected_remote);
+        s.current_mut().default_profile = "claude.exe".into();
+        assert!(front.observe(&mut s, &mut engine, cursor(), 1).0);
+        assert_eq!(s.profile().id, "claude.exe");
+        s.selected_remote = remotes()[1].id.clone();
+        front.observe(&mut s, &mut engine, cursor(), 2);
+        assert_eq!(s.profile().id, "cursor.exe");
+        s = Settings::default();
+        front.observe(&mut s, &mut engine, cursor(), 3);
+        assert_eq!(s.profile().id, "cursor.exe");
+    }
+
+    #[test]
+    fn unknown_foreground_blocks_ordinary_keys_from_startup_and_cancels_timers() {
+        let mut s = Settings::default();
+        let mut front = Foreground::default();
+        let mut engine = Engine::default();
+        front.observe(&mut s, &mut engine, None, 0);
+        for (at, edge) in [(1, Input::Down), (2, Input::Up)] {
+            assert!(engine.handle(&mut s, at, "buttonA", edge).is_empty());
+        }
+        assert_eq!(engine.next_deadline_ms(), None);
+        front.observe(&mut s, &mut engine, app(10, "Cursor.exe"), 5);
+        engine.handle(&mut s, 10, "buttonA", Input::Down);
+        engine.handle(&mut s, 20, "buttonA", Input::Up);
+        assert_eq!(engine.next_deadline_ms(), Some(320));
+        front.observe(&mut s, &mut engine, None, 320);
+        assert!(engine.advance(&mut s, 320).is_empty());
+        assert_eq!(engine.next_deadline_ms(), None);
+    }
+
+    #[test]
+    fn a_new_process_releases_the_old_hold_even_for_the_same_executable() {
+        let mut s = Settings::default();
+        let mut front = Foreground::default();
+        let mut engine = Engine::default();
+        front.observe(&mut s, &mut engine, app(10, "Cursor.exe"), 0);
         let change = |s: &mut Settings, key: &str, value: &str| {
             *s.profile_mut().bindings.get_mut(key).unwrap() = Binding {
                 single: Action::Shortcut(value.into()),
@@ -1025,27 +1132,26 @@ mod foreground_tests {
             };
         };
         change(&mut s, "dpadUp", "A");
-        change(&mut s, "dpadDown", "B");
         assert_eq!(
             engine.handle(&mut s, 0, "dpadUp", Input::Down),
             [Effect::Shortcut("A".into(), true)]
         );
-        assert!(update_front(
-            &mut front,
-            &mut rematch,
-            Some("Claude.exe".into())
-        ));
-        assert!(s.activate_app(&front));
+        assert_eq!(
+            front.observe(&mut s, &mut engine, app(10, "CURSOR.EXE"), 3),
+            (false, vec![])
+        );
+        assert_eq!(
+            front.observe(&mut s, &mut engine, app(11, "Cursor.exe"), 5),
+            (true, vec![Effect::Shortcut("A".into(), false)])
+        );
+        front.observe(&mut s, &mut engine, app(21, "Claude.exe"), 6);
         change(&mut s, "dpadUp", "C");
         change(&mut s, "dpadDown", "D");
         assert_eq!(
             engine.handle(&mut s, 10, "dpadDown", Input::Down),
             [Effect::Shortcut("D".into(), true)]
         );
-        assert_eq!(
-            engine.handle(&mut s, 20, "dpadUp", Input::Up),
-            [Effect::Shortcut("A".into(), false)]
-        );
+        assert!(engine.handle(&mut s, 20, "dpadUp", Input::Up).is_empty());
         assert_eq!(
             engine.handle(&mut s, 30, "dpadDown", Input::Up),
             [Effect::Shortcut("D".into(), false)]

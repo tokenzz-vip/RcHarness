@@ -62,6 +62,7 @@ final class GlobalButtonTests: XCTestCase {
         model.saveProfile(name: "工作")
         let work = model.selectedProfileID!
         model.bindProfile(work, to: "chatgpt")
+        model.matchApplication(nil, bundleIdentifier: "other.app")
         var output: RemoteMapping?
         model.onMappingChange = { output = $0 }
         model.update(ButtonMapping(action: .copy), for: .power, trigger: .single)
@@ -78,7 +79,7 @@ final class GlobalButtonTests: XCTestCase {
         XCTAssertEqual(output?[.home].action, .copy)
         XCTAssertEqual(output?[.options].action, .fn)
         model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedProfileID, work)
+        XCTAssertEqual(model.runtimeProfileID, work)
         XCTAssertEqual(output?[.power, .long].action, .openHarnessSwitcher)
         XCTAssertEqual(output?[.home].action, .copy)
         model.resetMapping()
@@ -137,6 +138,7 @@ final class GlobalButtonTests: XCTestCase {
         mapping[.power] = ButtonMapping(action: .showAllWindows)
         mapping[.home, .double] = ButtonMapping(action: .copy)
         let model = RemoteDashboardModel(mapping: mapping, defaults: defaults)
+        model.matchApplication(nil, bundleIdentifier: "other.app")
         model.update(ButtonMapping(action: .paste), for: .power, trigger: .single)
         var applied: RemoteMapping?
         model.onMappingChange = { applied = $0 }

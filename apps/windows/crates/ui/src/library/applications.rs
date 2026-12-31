@@ -32,6 +32,18 @@ pub(crate) fn app_icon(exe: &str, size: f32) -> AnyElement {
 }
 
 impl Dashboard {
+    fn edit_app_profile(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(id) = self.settings.apps[i]
+            .profiles
+            .get(&self.settings.selected_remote)
+            .cloned()
+        {
+            self.settings.current_mut().edited_profile = id;
+            self.navigate(Page::Mapping, w, cx);
+            self.save(cx);
+        }
+    }
+
     pub(super) fn applications(&self, cx: &Context<Self>) -> AnyElement {
         let s = &self.settings;
         let colors = dashboard::palette(s.accent, cx.theme().is_dark());
@@ -91,17 +103,16 @@ impl Dashboard {
                 .find(|p| Some(&p.id) == binding)
                 .map(|p| s.profile_label(p))
                 .unwrap_or_else(|| tr("未绑定方案", "No profile").to_owned());
-            let selected = app.enabled
+            let selected = s.mapping_enabled
+                && app.enabled
                 && binding == Some(&s.current().active_profile)
                 && self
-                    .library
-                    .active_app
-                    .as_ref()
-                    .unwrap_or(&self.runtime.front)
-                    .eq_ignore_ascii_case(&app.exe);
+                    .runtime
+                    .front()
+                    .is_some_and(|front| front.eq_ignore_ascii_case(&app.exe));
             let help = tr_format!(
-                "切换到{}绑定的按键方案",
-                "Switch to the profile linked to {}",
+                "编辑{}绑定的按键方案",
+                "Edit the profile linked to {}",
                 app.name
             );
             let toggle_help = tr_format!(
@@ -117,16 +128,9 @@ impl Dashboard {
                 .flex_1()
                 .min_w(px(0.))
                 .when(app.enabled && binding.is_some(), |d| d.cursor_pointer())
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    let app = &this.settings.apps[i];
-                    if app.enabled
-                        && let Some(id) = app.profiles.get(&this.settings.selected_remote)
-                    {
-                        this.library.active_app = Some(app.exe.clone());
-                        this.settings.current_mut().active_profile = id.clone();
-                        this.runtime.refresh_shortcuts(&this.settings);
-                        this.runtime.dirty.get_or_insert_with(Instant::now);
-                        cx.notify();
+                .on_click(cx.listener(move |this, _, w, cx| {
+                    if this.settings.apps[i].enabled {
+                        this.edit_app_profile(i, w, cx);
                     }
                 }))
                 .child(
@@ -196,7 +200,6 @@ impl Dashboard {
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let app = &mut this.settings.apps[i];
                     app.enabled = !app.enabled;
-                    this.library.active_app = None;
                     this.save(cx);
                 }));
             let line = row()
@@ -218,7 +221,6 @@ impl Dashboard {
                         } else {
                             app.profiles.remove(key);
                         }
-                        this.library.active_app = None;
                         this.save(cx);
                     },
                 )))
@@ -229,17 +231,9 @@ impl Dashboard {
                         .min_w(px(57.))
                         .sized_label(tr("编辑方案", "Edit profile"), 11.)
                         .disabled(binding.is_none())
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            if let Some(id) = this.settings.apps[i]
-                                .profiles
-                                .get(&this.settings.selected_remote)
-                                .cloned()
-                            {
-                                this.settings.current_mut().active_profile = id;
-                                this.navigate(Page::Mapping, w, cx);
-                                this.save(cx);
-                            }
-                        })),
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| this.edit_app_profile(i, w, cx)),
+                        ),
                 )
                 .child(toggle)
                 .child({

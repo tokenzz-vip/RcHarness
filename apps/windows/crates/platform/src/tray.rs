@@ -142,7 +142,7 @@ fn menu(hwnd: HWND) -> Option<TrayAction> {
                 (3, tr("查看快捷键", "Show shortcuts"), MF_STRING),
                 (
                     7,
-                    tr("恢复当前方案的默认映射", "Reset current profile"),
+                    tr("恢复编辑中方案的默认映射", "Reset selected profile"),
                     MF_STRING,
                 ),
                 (0, "", MF_SEPARATOR),

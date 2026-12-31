@@ -284,12 +284,13 @@ impl Settings {
             for required in [
                 "default",
                 config.active_profile.as_str(),
+                config.edited_profile.as_str(),
                 config.default_profile.as_str(),
             ] {
                 if !ids.contains(required) {
                     return Err(tr_format!(
-                        "{} 的初始、默认或当前方案不存在",
-                        "Initial, default or current profile missing for {}.",
+                        "{} 的初始、默认、编辑或当前方案不存在",
+                        "Initial, default, edited or current profile missing for {}.",
                         remote.display_name()
                     ));
                 }
@@ -435,6 +436,13 @@ impl Settings {
         }
         let mut settings: Self =
             serde_json::from_str(json).map_err(|err| LoadError::InvalidJson(err.to_string()))?;
+
+        // Older v1 files shared one profile ID for editing and dispatch.
+        for config in settings.remotes.values_mut() {
+            if config.edited_profile.is_empty() {
+                config.edited_profile.clone_from(&config.active_profile);
+            }
+        }
 
         // Three-model v1 files need a new G10 configuration, built only
         // from still-existing macros. Earlier four-model files keep edits.

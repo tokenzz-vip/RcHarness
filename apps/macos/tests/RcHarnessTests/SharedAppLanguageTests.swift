@@ -45,7 +45,7 @@ final class SharedAppLanguageTests: XCTestCase {
             XCTAssertEqual(RemoteDashboardModel(mapping: .defaults, defaults: defaults).appLanguage, language)
             XCTAssertEqual(defaults.string(forKey: SettingsKeys.appLanguage), language.rawValue)
             XCTAssertEqual(SettingsPage.about.title, language.resolved() == .english ? "Settings" : "设置")
-            XCTAssertEqual(model.activeMappingName, "工作")
+            XCTAssertEqual(model.editingMappingName, "工作")
             XCTAssertEqual(model.configurationBackup().remoteKeyConfigurations, backup.remoteKeyConfigurations)
             XCTAssertEqual(model.macros, backup.macros)
             XCTAssertEqual(model.phrases, backup.phrases)

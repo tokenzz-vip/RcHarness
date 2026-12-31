@@ -615,7 +615,10 @@ impl Dashboard {
                     })
                     .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _, cx| {
                         let key = hover(e.position);
-                        if this.edit.is_none() && !this.confirm_reset && this.diagram != key {
+                        if this.edit.is_none()
+                            && this.confirm_reset.is_none()
+                            && this.diagram != key
+                        {
                             this.diagram = key;
                             cx.notify();
                         }

@@ -80,11 +80,27 @@ struct MappingPage: View {
     @ObservedObject var model: RemoteDashboardModel
     let onRenameProfile: () -> Void
 
+    private var runtimeStatus: some View {
+        let enabled = model.operationMode == .mapping
+        let active = enabled && model.runtimeProfileID != nil
+        let current = model.runtimeProfileID == model.selectedProfileID
+        let name = model.runtimeMappingName
+        let title = !enabled ? tr("映射已暂停", "Paused")
+            : !active ? name
+            : current ? tr("当前生效", "Active") : tr("生效中 · \(name)", "Active · \(name)")
+        return Label(title, systemImage: active ? "checkmark.circle.fill" : "pause.circle")
+            .font(SettingsStyle.Typography.body.weight(.semibold))
+            .help(enabled ? name : tr("遥控器按原生方式工作", "The remote uses its default behavior"))
+            .foregroundStyle(active ? model.colorMode.tint : .secondary)
+            .lineLimit(1)
+            .truncationMode(.middle)
+    }
+
     var body: some View {
         let canRename = model.selectedProfileID.map { model.canRenameProfile($0) } ?? false
         VStack(spacing: SettingsStyle.Spacing.controls) {
             HStack(spacing: SettingsStyle.Spacing.controls) {
-                Picker(tr("编辑方案", "Profile"), selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
+                Picker(tr("编辑方案", "Editing"), selection: Binding(get: { model.selectedProfileID }, set: { model.activateProfile($0) })) {
                     ForEach(model.profiles) { profile in Text(model.profileDisplayName(profile)).tag(Optional(profile.id)) }
                 }
                 .font(SettingsStyle.Typography.body)
@@ -92,17 +108,11 @@ struct MappingPage: View {
                 .frame(minWidth: 195, idealWidth: 270, maxWidth: 300)
                 .help(tr("仅显示「\(model.remoteProfile.localizedShortName)」的按键方案", "Profiles for \(model.remoteProfile.localizedShortName) only"))
                 Button(action: onRenameProfile) { Image(systemName: "pencil") }
-                    .accessibilityLabel(tr("重命名当前按键方案", "Rename current profile"))
-                    .help(tr("重命名当前按键方案", "Rename current profile"))
+                    .accessibilityLabel(tr("重命名编辑中的方案", "Rename selected profile"))
+                    .help(tr("重命名编辑中的方案", "Rename selected profile"))
                     .disabled(!canRename)
                 Divider().frame(height: 20)
-                let enabled = model.operationMode == .mapping
-                Label(enabled ? tr("当前生效", "Active") : tr("映射已暂停", "Paused"),
-                      systemImage: enabled ? "checkmark.circle.fill" : "pause.circle")
-                    .font(SettingsStyle.Typography.body.weight(.semibold))
-                    .help(enabled ? model.activeMappingName : tr("遥控器按原生方式工作", "The remote uses its default behavior"))
-                    .foregroundStyle(enabled ? model.colorMode.tint : .secondary)
-                    .fixedSize()
+                runtimeStatus
                 Spacer(minLength: 0)
                 ProfileBindingStatus(harnesses: model.selectedProfileID.map { model.boundHarnesses(for: $0) } ?? [])
                 Button(tr("管理绑定", "Manage apps")) { model.page = .harness }
@@ -133,6 +143,10 @@ struct MappingCanvas: View {
     @FocusState private var focusedArtworkInput: ControllerInput?
     @State private var hoveredCardInput: ControllerInput?
     @State private var hoveredArtworkInput: ControllerInput?
+
+    private var displayedMapping: RemoteMapping {
+        readOnly ? model.runtimeMapping : model.effectiveMapping
+    }
 
     private var previewInput: ControllerInput? {
         if !readOnly, model.editorVisible { return model.selectedInput }
@@ -243,8 +257,8 @@ struct MappingCanvas: View {
     }
 
     private func pointerAction(for input: ControllerInput) -> RemoteAction? {
-        guard readOnly, model.mouseModeEnabled, !model.isGlobalInput(input) else { return nil }
-        return model.mouseSettings.pointerAction(for: input, mapping: model.effectiveMapping)
+        guard readOnly, model.runtimeProfileID != nil, model.mouseModeEnabled, !model.isGlobalInput(input) else { return nil }
+        return model.mouseSettings.pointerAction(for: input, mapping: displayedMapping)
     }
 
     private func mappingCard(_ input: ControllerInput, height: CGFloat) -> some View {
@@ -255,7 +269,7 @@ struct MappingCanvas: View {
         let border = emphasized ? Color.accentColor.opacity(pressed ? 0.82 : 0.5) : SettingsStyle.workspaceDivider
         return Group {
             if input == .options {
-                let title = model.mappingTitle(model.effectiveMapping[.options])
+                let title = model.mappingTitle(displayedMapping[.options])
                 summaryCard(input, title: model.remoteProfile.adapter == .siriRemote
                             ? (model.voiceTarget == .siri ? tr("唤起 Siri", "Ask Siri") : tr("语音输入 · ", "Dictation · ") + title) : title,
                             badge: tr("全局", "Global"), height: height)
@@ -356,7 +370,7 @@ struct MappingCanvas: View {
         let shared = model.remoteProfile.hasDualLegends(input)
         let hardwareAction = model.remoteProfile.hardwareAction(for: target)
         let pointer = shared && target.trigger == .single ? pointerAction(for: input) : nil
-        let mapping = pointer.map { ButtonMapping(action: $0) } ?? model.effectiveMapping[input, target.trigger]
+        let mapping = pointer.map { ButtonMapping(action: $0) } ?? displayedMapping[input, target.trigger]
         let inputLabel = model.remoteProfile.mappingLabel(for: input)
         let triggerTitle = model.remoteProfile.triggerTitle(for: target)
         let title = hardwareAction ?? model.mappingTitle(mapping)
@@ -549,7 +563,7 @@ struct MappingFooter: View {
             Spacer(minLength: SettingsStyle.Spacing.inline)
             Button(tr("设置全局按键", "Global buttons"), action: onGlobalButtons)
             Button(tr("恢复默认", "Reset"), role: .destructive) { SettingsDialogs.resetMapping(model) }
-                .help(tr("恢复当前方案的默认映射", "Restore default mappings for this profile"))
+                .help(tr("恢复编辑中方案的默认映射", "Reset the selected profile to its default mappings"))
         }
         .buttonStyle(SettingsActionButtonStyle(tint: model.colorMode.actionTint, prominent: false))
         .frame(maxWidth: MappingLayout.maximumWidth)

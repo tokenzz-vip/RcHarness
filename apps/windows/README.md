@@ -38,8 +38,9 @@ Windows 源码已适配，实体按键、飞鼠、电量及听写效果仍待实
 - **调整窗口**　主窗口默认内容尺寸为 1120 × 820，最小为 1020 × 772。按键映射图在宽窗口内居中显示。选键面板空间不足时只滚动键区，底部的预览和确认按钮始终可见。
 - **界面字号**　沿用 Mac 版的字号层级，页面标题 20、弹窗标题 18、面板标题 15、正文 13、说明 12、紧凑标记 11。以上为逻辑尺寸，实际显示随 Windows 屏幕缩放比例变化。
 - **选择动作目标**　在按键或组合动作步骤的「执行动作」中选「执行组合动作」「输入常用语」或「打开应用」，再在下方选择具体内容。「筛选标签」只过滤组合动作列表，保留当前绑定。
-- **新建与复制方案**　在「键位方案」点加号创建方案，沿用当前生效方案的键位。「复制方案」会复制预览中的方案，切到按键映射并打开重命名窗口。取消重命名仍会保留副本。
-- **切换方案**　首次配置带有[六套内置应用方案](https://github.com/tokenzz-vip/RcHarness/blob/main/docs/features/windows-presets.md)。在「键位方案」预览方案不会改变映射。点「编辑按键」切换方案。到「应用绑定」选择应用和方案，可查看运行状态，点「编辑方案」进入对应的按键页。可从运行中的应用选择、从文件提取文件名或手填 `Code.exe` 等进程名。同名进程共用绑定。未匹配或已停用的应用使用当前型号的默认方案，初始键位与 ChatGPT 方案一致。
+- **新建与复制方案**　在「键位方案」点加号创建方案，沿用当前编辑方案的键位。「复制方案」会复制预览中的方案，切到按键映射并打开重命名窗口。取消重命名仍会保留副本。
+- **切换方案**　首次配置带有[六套内置应用方案](https://github.com/tokenzz-vip/RcHarness/blob/main/docs/features/windows-presets.md)。预览、新建、复制和「编辑按键」只选择编辑对象。按键映射页单独显示生效方案，快捷键总览也随前台更新。到「应用绑定」选择应用和方案，可查看运行状态，点应用名称或「编辑方案」进入对应的按键页。可从运行中的应用选择、从文件提取文件名或手填 `Code.exe` 等进程名。同名进程共用绑定。未匹配或已停用的应用使用当前型号的默认方案，初始键位与 ChatGPT 方案一致。
+- **前台匹配**　逍遥控自己的窗口也按前台进程匹配。编辑、重命名和恢复默认时仍会自动切换，保存只影响打开弹窗时选中的方案。前台无法确认时暂停普通映射，继续处理全局按键和语音。切换进程会释放普通映射已按住的输出，停止连删，取消普通按键待判定的手势和延迟步骤。组合动作明确要求打开应用时，会核对实际前台后再继续。
 - **打开应用**　在「应用绑定」中点应用右侧的「… → 选择程序」，指定同名的 `.exe` 启动文件后，可用按键启动应用。若应用已经打开，按键会请求切换到它的窗口。启动路径仅保存在本机，点「解除启动」可以移除路径。
 - **编辑动作**　在「按键映射」点遥控器图上的按键、两侧卡片或下方方向键，分别配置单击、双击和长按。可录制快捷键、用屏幕键盘选键或手动输入 `Ctrl+C` 等组合。按住「快速删除」可连续退格。全局按键覆盖同一型号的全部方案。点「设置全局按键」会跳到「连接与语音」页的全局按键区，可改绑整组全局动作。第一项必选，其余项清空按键后仍保留动作。
 - **键盘选键**　在「执行动作」选择「录制的快捷键」，点「键盘选键」。选择一个主键，可搭配 Ctrl、Alt、Shift、Win。要单独使用左键或右键，请在「单独修饰键」中选择。点「使用快捷键」或按 Enter 将预览结果填回编辑器，按 Esc 或点「取消」保留原值。按键映射还需点「保存」才生效。
@@ -130,6 +131,7 @@ CI 仅在形如 `windows-v0.1.0-preview.1` 的标签构建中设置 `RC_HARNESS_
 
 | macOS 测试 | Windows 用例 | 核对内容 |
 | --- | --- | --- |
+| [SharedApplicationBindingTests](../macos/tests/RcHarnessTests/SharedApplicationBindingTests.swift)、[ForegroundInputRouterTests](../macos/tests/RcHarnessTests/ForegroundInputRouterTests.swift) | [运行时回放](crates/ui/src/runtime.rs)、[foreground.rs](crates/core/tests/foreground.rs) | 编辑目标与生效方案独立、前台变化时释放输出和停止连删、确认组合动作的目标应用 |
 | [ConfigurationImportTests](../macos/tests/RcHarnessTests/ConfigurationImportTests.swift) | [configuration_import.rs](crates/core/tests/configuration_import.rs) | 确认时使用预览快照、跨型号恢复、失败后保留旧恢复点 |
 | [GlobalButtonTests](../macos/tests/RcHarnessTests/GlobalButtonTests.swift)、[HarnessActivationTests](../macos/tests/RcHarnessTests/HarnessActivationTests.swift) | [mapping.rs](crates/core/tests/mapping.rs) | 全局键、切换应用时待执行的单击、解绑和方案删除保护 |
 | [G10SProBTTests](../macos/tests/RcHarnessTests/G10SProBTTests.swift) | [g10.rs](crates/core/tests/g10.rs)、[输入解析](crates/platform/src/input/decode.rs)、[语音协议](crates/platform/src/voice/codec/g10/tests.rs)、[快捷键选择](crates/ui/src/mapping/voice/picker.rs) | 实体键与手势、全局按键、旧配置迁移、设备筛选、点按收音与取消 |

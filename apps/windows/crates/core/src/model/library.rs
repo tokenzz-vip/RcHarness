@@ -288,6 +288,7 @@ enum Deleted {
         remote: String,
         item: Profile,
         fallback: Option<String>,
+        edit_fallback: Option<String>,
     },
     App {
         index: usize,
@@ -370,11 +371,17 @@ impl UndoHistory {
                 if let Some(id) = &fallback {
                     current.active_profile = id.clone();
                 }
+                let edit_fallback =
+                    (item.id == current.edited_profile).then(|| current.default_profile.clone());
+                if let Some(id) = &edit_fallback {
+                    current.edited_profile.clone_from(id);
+                }
                 Deleted::Profile {
                     index,
                     remote: next.selected_remote.clone(),
                     item,
                     fallback,
+                    edit_fallback,
                 }
             }
             LibraryItem::App(index) => {
@@ -444,6 +451,7 @@ impl UndoHistory {
                 remote,
                 item,
                 fallback,
+                edit_fallback,
             } => {
                 let current = next
                     .remotes
@@ -453,6 +461,9 @@ impl UndoHistory {
                     && current.active_profile == current.default_profile
                 {
                     current.active_profile = item.id.clone();
+                }
+                if edit_fallback.as_ref() == Some(&current.edited_profile) {
+                    current.edited_profile.clone_from(&item.id);
                 }
                 current
                     .profiles

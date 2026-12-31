@@ -217,6 +217,8 @@ final class ProjectAuditRegressionTests: XCTestCase {
         var mappings: [RemoteMapping] = []
         model.onMappingChange = { mappings.append($0) }
         model.activateHarness("chatgpt")
+        XCTAssertTrue(mappings.isEmpty)
+        model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
         let profileID = try XCTUnwrap(model.harnesses.first { $0.id == "chatgpt" }?.profileID)
         XCTAssertEqual(mappings.count, 1)
         let snapshot = try XCTUnwrap(SettingsStorage.load([String: RemoteKeyConfiguration].self,
@@ -224,6 +226,7 @@ final class ProjectAuditRegressionTests: XCTestCase {
         XCTAssertEqual(snapshot.selectedHarnessID, "chatgpt")
         XCTAssertEqual(snapshot.selectedProfileID, profileID)
         model.activateHarness("chatgpt")
+        model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
         XCTAssertEqual(mappings.count, 1)
         model.update(ButtonMapping(action: .paste), for: .buttonA, trigger: .single)
         XCTAssertEqual(mappings.last?[.buttonA].action, .paste)

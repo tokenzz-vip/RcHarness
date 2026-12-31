@@ -3,7 +3,7 @@ use super::*;
 
 pub(super) struct Assignment {
     action: Action,
-    profile: String,
+    target: mapping::ProfileTarget,
     key: String,
     slot: usize,
 }
@@ -18,7 +18,7 @@ pub(super) fn button(i: usize, action: Action, cx: &Context<Dashboard>) -> Butto
             this.library.deleting = None;
             this.library.binding = Some(Assignment {
                 action: action.clone(),
-                profile: this.settings.current().active_profile.clone(),
+                target: mapping::ProfileTarget::capture(&this.settings),
                 key: "buttonA".into(),
                 slot: 0,
             });
@@ -28,13 +28,24 @@ pub(super) fn button(i: usize, action: Action, cx: &Context<Dashboard>) -> Butto
 
 impl Assignment {
     fn apply(&self, s: &mut Settings) -> Result<(), &'static str> {
-        s.set_binding_action(&self.profile, &self.key, self.slot, self.action.clone())
+        if !self.target.matches(s) {
+            return Err(tr(
+                "型号或编辑方案已变更，请重新选择",
+                "The remote or selected profile changed. Select it again.",
+            ));
+        }
+        s.set_binding_action(
+            &self.target.profile,
+            &self.key,
+            self.slot,
+            self.action.clone(),
+        )
     }
 
     pub(super) fn render(&self, s: &Settings, cx: &Context<Dashboard>) -> Div {
         let config = s.current();
         let key = &self.key;
-        let profile = config.profiles.iter().find(|p| p.id == self.profile);
+        let profile = config.profiles.iter().find(|p| p.id == self.target.profile);
         let global = config.globals.get(key);
         let current = profile.map(|p| s.profile_binding(p, key));
         let previous = current
@@ -470,7 +481,7 @@ mod tests {
             };
             let mut draft = Assignment {
                 action: Action::Phrase(s.phrases[0].id.clone()),
-                profile: s.current().active_profile.clone(),
+                target: mapping::ProfileTarget::capture(&s),
                 key: "buttonA".into(),
                 slot: 1,
             };
@@ -494,6 +505,19 @@ mod tests {
                 assert!(draft.apply(&mut s).is_err());
                 assert_eq!(s, original);
             }
+            draft.key = "buttonA".into();
+            draft.slot = 0;
+            let active = s.selected_remote.clone();
+            s.selected_remote = remotes()
+                .iter()
+                .find(|r| r.id != active)
+                .unwrap()
+                .id
+                .clone();
+            let original = s.clone();
+            assert!(draft.apply(&mut s).is_err());
+            assert_eq!(s, original);
+            s.selected_remote = active;
             draft.key = "options".into();
             let original = s.clone();
             for slot in 0..3 {

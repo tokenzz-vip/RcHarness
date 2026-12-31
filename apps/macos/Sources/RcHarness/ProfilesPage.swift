@@ -120,7 +120,7 @@ struct ProfilesPage: View {
         let name = model.profileDisplayName(profile)
         let bindingSummary = bindings.isEmpty ? tr("未绑定应用", "No apps") : bindings.map(\.name).joined(separator: tr("、", ", "))
         let isDefault = profile.id == model.defaultProfileID
-        let isActive = profile.id == model.selectedProfileID
+        let isActive = profile.id == model.runtimeProfileID
         return Button {
             previewedID = profile.id
         } label: {
@@ -179,7 +179,7 @@ struct ProfilesPage: View {
 
     private func profileHeader(_ profile: SavedKeyProfile, iconHarness: HarnessConfiguration?) -> some View {
         let isDefault = profile.id == model.defaultProfileID
-        let isActive = profile.id == model.selectedProfileID
+        let isActive = profile.id == model.runtimeProfileID
         let isMapping = model.operationMode == .mapping
         return HStack(spacing: SettingsStyle.Spacing.groups) {
             profileIcon(iconHarness, size: 36)

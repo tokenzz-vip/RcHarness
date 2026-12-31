@@ -112,10 +112,13 @@ pub(crate) struct Library {
     revealed: Option<(usize, usize)>,
     list: gpui_kit::ScrollHandle,
     phrase: Option<phrases::PhraseEditor>,
-    pub(super) active_app: Option<String>,
 }
 
 impl Library {
+    pub(super) fn dismiss_assignment(&mut self) {
+        self.binding = None;
+    }
+
     fn reveal_selection(&mut self, index: usize, row: usize) {
         if self.revealed != Some((index, row)) {
             self.revealed = Some((index, row));
@@ -149,7 +152,6 @@ impl Library {
             revealed: None,
             list: Default::default(),
             phrase: None,
-            active_app: None,
         }
     }
 }
@@ -267,7 +269,7 @@ impl Dashboard {
     pub(super) fn undo_controls(&self, cx: &Context<Self>) -> Option<Div> {
         let name = self.undo.last_name()?.to_owned();
         let blocked = self.edit.is_some()
-            || self.confirm_reset
+            || self.confirm_reset.is_some()
             || self.confirm_clear
             || self.pending.is_some()
             || self.feedback.is_some()
@@ -576,14 +578,20 @@ impl Dashboard {
             Some(LibraryItem::Tag(i)) => self.settings.macro_tags.get(i).map(|t| t.id.clone()),
             _ => None,
         };
+        self.refresh_foreground();
         let persist = |next: &Settings| next.save(&self.path);
         let result = match item {
-            Some(item) => self
-                .undo
-                .delete(&mut self.settings, item, &self.runtime.front, persist),
-            None => self
-                .undo
-                .undo(&mut self.settings, &self.runtime.front, persist),
+            Some(item) => self.undo.delete(
+                &mut self.settings,
+                item,
+                self.runtime.front().unwrap_or_default(),
+                persist,
+            ),
+            None => self.undo.undo(
+                &mut self.settings,
+                self.runtime.front().unwrap_or_default(),
+                persist,
+            ),
         };
         match result {
             Ok(()) => {
@@ -619,9 +627,8 @@ impl Dashboard {
     }
 
     fn save_library(&mut self, mut next: Settings, cx: &mut Context<Self>) {
-        if self.page == Page::Apps && !self.runtime.front.is_empty() {
-            next.activate_app(&self.runtime.front);
-        }
+        self.refresh_foreground();
+        next.activate_app(self.runtime.front().unwrap_or_default());
         if let Err(message) = next.save(&self.path) {
             self.notices.error(message);
             cx.notify();

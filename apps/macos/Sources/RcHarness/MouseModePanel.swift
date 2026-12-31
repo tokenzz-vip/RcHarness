@@ -43,7 +43,7 @@ struct MouseModePanel: View {
         }
         if let region = settings.leftTap ?? settings.rightTap {
             let click = settings.leftTap != nil ? tr("左击", "left-click") : tr("右击", "right-click")
-            let confirm = settings.pointerAction(for: .buttonA, mapping: model.effectiveMapping)
+            let confirm = settings.pointerAction(for: .buttonA, mapping: model.runtimeMapping)
             let hint = confirm == nil ? tr("按下确认键仍执行原有映射。", " Pressing OK still runs its assigned action.") : ""
             return tr("滑动可移动指针。轻触\(region.location)可\(click)，无需按下。\(hint)",
                 "Swipe to move the pointer. Tap \(region.location) to \(click) without pressing down.\(hint)")

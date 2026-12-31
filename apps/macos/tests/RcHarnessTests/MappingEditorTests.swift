@@ -17,6 +17,7 @@ final class MappingEditorTests: XCTestCase {
 
     func testDraftPreservesAllTriggersWithoutChangingRuntimeOrStorageUntilSave() {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
+        model.matchApplication(nil, bundleIdentifier: "other.app")
         for input in [ControllerInput.dpadDown, .power] {
             model.openButtonEditor(input, trigger: .long)
             let original = model.effectiveMapping

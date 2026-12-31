@@ -356,7 +356,10 @@ impl Profile {
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 pub struct RemoteSettings {
     pub profiles: Vec<Profile>,
+    // Recomputed from the foreground on startup, even for imported v1 files.
     pub active_profile: String,
+    #[serde(default)]
+    pub edited_profile: String,
     pub default_profile: String,
     pub globals: Map<Binding>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -484,6 +487,7 @@ impl RemoteSettings {
                 "buttonB".into()
             },
             active_profile: "default".into(),
+            edited_profile: "default".into(),
             default_profile: "default".into(),
             globals,
             global_slots: Vec::new(),
@@ -741,6 +745,28 @@ impl Settings {
             .iter_mut()
             .find(|profile| profile.id == remote.active_profile)
             .expect("方案不存在")
+    }
+
+    pub fn edited_profile(&self) -> &Profile {
+        let remote = self.current();
+        remote
+            .profiles
+            .iter()
+            .find(|profile| profile.id == remote.edited_profile)
+            .expect("编辑方案不存在")
+    }
+
+    pub fn edited_profile_mut(&mut self) -> &mut Profile {
+        let remote = self.current_mut();
+        remote
+            .profiles
+            .iter_mut()
+            .find(|profile| profile.id == remote.edited_profile)
+            .expect("编辑方案不存在")
+    }
+
+    pub fn editing_binding(&self, key: &str) -> Binding {
+        self.profile_binding(self.edited_profile(), key)
     }
 
     pub fn activate_app(&mut self, exe: &str) -> bool {
@@ -1066,5 +1092,118 @@ impl Settings {
                 Ok((offset, resolved))
             })
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod foreground_tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Fixture {
+        version: u32,
+        steps: Vec<Step>,
+    }
+
+    #[derive(Deserialize)]
+    struct Step {
+        front: String,
+        edit: Option<String>,
+        enabled: Option<bool>,
+        bound: Option<bool>,
+        expected: String,
+    }
+
+    #[test]
+    fn shared_foreground_replay_keeps_edits_separate_for_every_remote() {
+        let fixture: Fixture = serde_json::from_str(include_str!(
+            "../../../../../shared/fixtures/application-binding.json"
+        ))
+        .unwrap();
+        assert_eq!(fixture.version, 1);
+        assert!(!fixture.steps.is_empty());
+        for remote in remotes() {
+            let mut s = Settings {
+                selected_remote: remote.id.clone(),
+                ..Settings::default()
+            };
+            let mut edited = s.current().edited_profile.clone();
+            for step in &fixture.steps {
+                let exe = format!("{}.exe", step.front);
+                if let Some(edit) = &step.edit {
+                    edited = format!("{edit}.exe");
+                    s.current_mut().edited_profile.clone_from(&edited);
+                }
+                if step.enabled.is_some() || step.bound.is_some() {
+                    let app = s
+                        .apps
+                        .iter_mut()
+                        .find(|a| a.exe.eq_ignore_ascii_case(&exe))
+                        .unwrap();
+                    if let Some(enabled) = step.enabled {
+                        app.enabled = enabled;
+                    }
+                    match step.bound {
+                        Some(false) => {
+                            app.profiles.remove(&remote.id);
+                        }
+                        Some(true) => {
+                            app.profiles.insert(remote.id.clone(), exe.clone());
+                        }
+                        None => {}
+                    }
+                }
+                s.activate_app(&exe);
+                let expected = if step.expected == "default" {
+                    "default".to_owned()
+                } else {
+                    format!("{}.exe", step.expected)
+                };
+                assert_eq!(s.profile().id, expected, "{} {exe}", remote.id);
+                assert_eq!(s.edited_profile().id, edited);
+            }
+            let restored = Settings::from_json(&s.to_json().unwrap()).unwrap();
+            assert_eq!(restored.edited_profile().id, edited);
+        }
+    }
+
+    #[test]
+    fn legacy_selection_becomes_edit_target_and_reset_does_not_follow_focus() {
+        let mut s = Settings::default();
+        s.activate_app("Cursor.exe");
+        let mut legacy = serde_json::to_value(&s).unwrap();
+        for remote in legacy["remotes"].as_object_mut().unwrap().values_mut() {
+            remote.as_object_mut().unwrap().remove("edited_profile");
+        }
+        let mut s = Settings::from_json(&legacy.to_string()).unwrap();
+        let cursor = s.edited_profile().clone();
+        assert_eq!(cursor.id, "cursor.exe");
+        s.activate_app("Claude.exe");
+        let active = s.profile().clone();
+        s.edited_profile_mut().bindings.clear();
+        s.reset_edited_profile();
+        assert_eq!(s.edited_profile(), &cursor);
+        assert_eq!(s.profile(), &active);
+    }
+
+    #[test]
+    fn deleting_and_undoing_the_edit_target_never_selects_it_for_dispatch() {
+        let mut s = Settings::default();
+        s.activate_app("Cursor.exe");
+        let mut copy = s.profile().clone();
+        copy.id = "copy".into();
+        copy.name = "Copy".into();
+        s.current_mut().edited_profile.clone_from(&copy.id);
+        let i = s.current().profiles.len();
+        s.current_mut().profiles.push(copy);
+        let mut history = UndoHistory::default();
+        history
+            .delete(&mut s, LibraryItem::Profile(i), "Cursor.exe", |_| Ok(()))
+            .unwrap();
+        assert_eq!(s.edited_profile().id, "default");
+        assert_eq!(s.profile().id, "cursor.exe");
+        history.undo(&mut s, "Cursor.exe", |_| Ok(())).unwrap();
+        assert_eq!(s.edited_profile().id, "copy");
+        assert_eq!(s.profile().id, "cursor.exe");
     }
 }

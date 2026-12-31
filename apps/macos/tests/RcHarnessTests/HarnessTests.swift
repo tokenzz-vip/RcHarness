@@ -48,9 +48,9 @@ final class HarnessTests: XCTestCase {
             XCTAssertEqual(generated.mapping, harness.defaultMapping(macros: model.macros, remoteProfile: model.remoteProfile))
             XCTAssertEqual(model.profiles.filter { $0.name == generated.name }.count, 1)
             model.matchApplication("/Applications/OpenCode.app", bundleIdentifier: "AI.OPENCODE.DESKTOP")
-            XCTAssertEqual(model.selectedHarnessID, harness.id)
-            XCTAssertEqual(model.selectedProfileID, generated.id)
-            XCTAssertEqual(model.mapping, harness.defaultMapping(macros: model.macros, remoteProfile: model.remoteProfile))
+            XCTAssertEqual(model.runtimeHarnessID, harness.id)
+            XCTAssertEqual(model.runtimeProfileID, generated.id)
+            XCTAssertEqual(model.runtimeMapping, model.globalButtons.applying(to: generated.mapping, profile: model.remoteProfile))
             XCTAssertFalse(harness.matches(applicationPath: "/Applications/OpenCode.app", bundleIdentifier: "other.app"))
         }
         let generatedID = try XCTUnwrap(model.harnesses.last?.profileID)
@@ -92,16 +92,17 @@ final class HarnessTests: XCTestCase {
         XCTAssertTrue(model.bindProfile(profile, to: harness.id))
         for identifier in ["com.tencent.workbuddy.mac", "COM.WORKBUDDY.WORKBUDDY"] {
             model.matchApplication("/Applications/WorkBuddy.app", bundleIdentifier: identifier)
-            XCTAssertEqual(model.selectedHarnessID, harness.id)
-            XCTAssertEqual(model.selectedProfileID, profile)
-            XCTAssertEqual(model.mapping[.buttonA].action, .copy)
+            XCTAssertEqual(model.runtimeHarnessID, harness.id)
+            XCTAssertEqual(model.runtimeProfileID, profile)
+            XCTAssertEqual(model.runtimeMapping[.buttonA].action, .copy)
         }
         let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         XCTAssertEqual(restored.harnesses, model.harnesses)
-        XCTAssertEqual(restored.selectedHarnessID, harness.id)
+        XCTAssertNil(restored.runtimeHarnessID)
+        XCTAssertNil(restored.runtimeProfileID)
         restored.setHarnessEnabled(harness.id, enabled: false)
         restored.matchApplication(nil, bundleIdentifier: "com.tencent.workbuddy.mac")
-        XCTAssertNil(restored.selectedHarnessID)
+        XCTAssertNil(restored.runtimeHarnessID)
         XCTAssertEqual(restored.harnesses.first { $0.id == harness.id }?.profileID, profile)
         XCTAssertFalse(harness.matches(applicationPath: "/Applications/WorkBuddy.app", bundleIdentifier: "other.app"))
     }
@@ -278,7 +279,7 @@ final class HarnessTests: XCTestCase {
         XCTAssertFalse(harness.isEnabled)
         XCTAssertEqual(model.profiles.first(where: { $0.id == harness.profileID })?.mapping, mapping)
         model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertNil(model.selectedHarnessID)
+        XCTAssertNil(model.runtimeHarnessID)
     }
 
     func testSchemeOwnsMappingsAndBindingRestoresAfterRestart() {
@@ -341,12 +342,12 @@ final class HarnessTests: XCTestCase {
         var applied: RemoteMapping?
         model.onMappingChange = { applied = $0 }
         model.matchApplication(nil, bundleIdentifier: "com.todesktop.230313mzl4w4u92")
-        XCTAssertEqual(model.selectedHarnessID, "cursor")
-        XCTAssertEqual(model.selectedProfileID, profile)
+        XCTAssertEqual(model.runtimeHarnessID, "cursor")
+        XCTAssertEqual(model.runtimeProfileID, profile)
         XCTAssertEqual(applied?[.buttonA, .double].action, .copy)
         model.update(ButtonMapping(action: .paste), for: .power, trigger: .single)
         model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedHarnessID, "chatgpt")
+        XCTAssertEqual(model.runtimeHarnessID, "chatgpt")
         XCTAssertEqual(applied?[.power, .single].action, .paste)
         let restored = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         XCTAssertEqual(restored.boundHarnesses(for: profile).map(\.id), ["chatgpt", "cursor"])
@@ -361,23 +362,23 @@ final class HarnessTests: XCTestCase {
         model.update(ButtonMapping(action: .copy), for: .buttonA, trigger: .single)
         XCTAssertTrue(model.bindProfile(profile, to: "chatgpt"))
         model.matchApplication("/Applications/ChatGPT.app", bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedHarnessID, "chatgpt")
-        XCTAssertEqual(model.selectedProfileID, profile)
-        XCTAssertEqual(model.mapping[.buttonA].action, .copy)
+        XCTAssertEqual(model.runtimeHarnessID, "chatgpt")
+        XCTAssertEqual(model.runtimeProfileID, profile)
+        XCTAssertEqual(model.runtimeMapping[.buttonA].action, .copy)
         XCTAssertTrue(model.bindProfile(nil, to: "cursor"))
         model.matchApplication("/Applications/Cursor.app", bundleIdentifier: "com.todesktop.230313mzl4w4u92")
-        XCTAssertNil(model.selectedHarnessID)
-        XCTAssertEqual(model.selectedProfileID, SavedKeyProfile.defaultID)
+        XCTAssertNil(model.runtimeHarnessID)
+        XCTAssertEqual(model.runtimeProfileID, SavedKeyProfile.defaultID)
         model.activateHarness("chatgpt")
         model.setHarnessEnabled("chatgpt", enabled: false)
         model.matchApplication("/Applications/ChatGPT.app", bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedProfileID, SavedKeyProfile.defaultID)
+        XCTAssertEqual(model.runtimeProfileID, SavedKeyProfile.defaultID)
         XCTAssertEqual(model.boundHarnesses(for: profile).map(\.id).first, "chatgpt")
         model.setHarnessEnabled("chatgpt", enabled: true)
         model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedProfileID, profile)
+        XCTAssertEqual(model.runtimeProfileID, profile)
         model.matchApplication(nil, bundleIdentifier: "other.app")
-        XCTAssertEqual(model.selectedProfileID, SavedKeyProfile.defaultID)
+        XCTAssertEqual(model.runtimeProfileID, SavedKeyProfile.defaultID)
     }
 
     func testMappingEditorKeepsTargetStableWhileReceivingRemoteAndAppEvents() {
@@ -385,24 +386,29 @@ final class HarnessTests: XCTestCase {
         let profile = makeProfile(model)
         model.bindProfile(profile, to: "chatgpt")
         model.activateHarness("chatgpt")
-        model.selectedInput = .power
-        model.selectedTrigger = .single
-        model.editorVisible = true
+        model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
+        model.openButtonEditor(.dpadDown)
+        var draft = MappingEditorDraft(model: model)
+        XCTAssertFalse(draft.isGlobal)
+        draft.mapping[.dpadDown] = ButtonMapping(action: .copy)
         model.setInput(.buttonA, pressed: true)
         model.matchApplication(nil, bundleIdentifier: "other.app")
-        XCTAssertEqual(model.selectedInput, .power)
+        XCTAssertEqual(model.runtimeProfileID, model.defaultProfileID)
+        XCTAssertEqual(model.selectedInput, .dpadDown)
         XCTAssertEqual(model.selectedTrigger, .single)
         XCTAssertTrue(model.pressedInputs.contains(.buttonA))
         XCTAssertEqual(model.selectedProfileID, profile)
-        model.update(ButtonMapping(action: .copy), for: model.selectedInput, trigger: model.selectedTrigger)
+        let foregroundMapping = model.runtimeMapping
+        XCTAssertTrue(model.saveMappingEditor(draft))
+        XCTAssertEqual(model.runtimeMapping, foregroundMapping)
         model.editorVisible = false
         model.setInput(.buttonA, pressed: false)
         model.setInput(.dpadUp, pressed: true)
         XCTAssertEqual(model.selectedInput, .dpadUp)
-        model.matchApplication(nil, bundleIdentifier: "other.app")
-        XCTAssertEqual(model.selectedProfileID, SavedKeyProfile.defaultID)
-        model.activateProfile(profile)
-        XCTAssertEqual(model.effectiveMapping[.power, .single].action, .copy)
+        XCTAssertEqual(model.runtimeProfileID, SavedKeyProfile.defaultID)
+        XCTAssertEqual(model.effectiveMapping[.dpadDown, .single].action, .copy)
+        model.matchApplication(nil, bundleIdentifier: "com.openai.codex")
+        XCTAssertEqual(model.runtimeMapping[.dpadDown, .single].action, .copy)
     }
 
     func testBoundProfileCannotBeDeletedUntilAllHarnessesUnbind() throws {
@@ -520,7 +526,7 @@ final class HarnessTests: XCTestCase {
         XCTAssertEqual(model.profiles.first(where: { $0.id == profile.id })?.applicationPath, "")
         XCTAssertFalse(model.boundHarnesses(for: profile.id).isEmpty)
         model.matchApplication(profile.applicationPath)
-        XCTAssertEqual(model.mapping, mapping)
+        XCTAssertEqual(model.runtimeMapping, model.globalButtons.applying(to: mapping, profile: model.remoteProfile))
     }
 
     func testBackupRoundTripKeepsBindingsAndProfileMappings() throws {
@@ -627,8 +633,8 @@ final class HarnessTests: XCTestCase {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         try model.applyConfiguration(backup)
         model.matchApplication(application.path, bundleIdentifier: "com.openai.codex")
-        XCTAssertEqual(model.selectedProfileID, profile.id)
-        XCTAssertEqual(model.mapping, mapping)
+        XCTAssertEqual(model.runtimeProfileID, profile.id)
+        XCTAssertEqual(model.runtimeMapping, model.globalButtons.applying(to: mapping, profile: model.remoteProfile))
         XCTAssertEqual(model.harnesses.first(where: { $0.id == "chatgpt" })?.profileID, profile.id)
     }
 

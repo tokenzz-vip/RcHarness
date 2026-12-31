@@ -65,7 +65,7 @@ struct HarnessSettingsView: View {
         let status = !harness.isEnabled ? tr("已停用", "Disabled") : running ? tr("运行中", "Running") : url == nil ? tr("未安装", "Not installed") : tr("未运行", "Not running")
         return HStack(spacing: SettingsStyle.Spacing.controls) {
             Button {
-                model.activateHarness(harness.id)
+                model.editHarnessProfile(harness.id)
             } label: {
                 HStack(spacing: SettingsStyle.Spacing.controls) {
                     applicationIcon(url)
@@ -80,8 +80,8 @@ struct HarnessSettingsView: View {
                                 .padding(.horizontal, 6)
                                 .padding(.vertical, 2)
                                 .background(model.colorMode.selectionBackground, in: Capsule())
-                                .opacity(model.selectedHarnessID == harness.id ? 1 : 0)
-                                .accessibilityHidden(model.selectedHarnessID != harness.id)
+                                .opacity(model.runtimeHarnessID == harness.id ? 1 : 0)
+                                .accessibilityHidden(model.runtimeHarnessID != harness.id)
                         }
                         HStack(spacing: 5) {
                             Circle().fill(harness.isEnabled && running ? successColor : Color.secondary).frame(width: 7, height: 7)
@@ -93,9 +93,9 @@ struct HarnessSettingsView: View {
                 }
             }
             .buttonStyle(.plain)
-            .disabled(!harness.isEnabled || harness.profileID == nil)
-            .help(tr("切换到\(harness.name)绑定的按键方案", "Switch to the profile assigned to \(harness.name)"))
-            .accessibilityAddTraits(model.selectedHarnessID == harness.id ? .isSelected : [])
+            .disabled(harness.profileID == nil)
+            .help(tr("编辑\(harness.name)绑定的按键方案", "Edit the profile assigned to \(harness.name)"))
+            .accessibilityAddTraits(model.runtimeHarnessID == harness.id ? .isSelected : [])
             Spacer(minLength: 12)
             Picker(tr("按键方案", "Profile"), selection: Binding(
                 get: { model.harnesses.first(where: { $0.id == harness.id })?.profileID },

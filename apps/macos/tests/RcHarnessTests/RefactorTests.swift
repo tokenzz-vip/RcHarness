@@ -121,7 +121,7 @@ final class RefactorTests: XCTestCase {
         let model = RemoteDashboardModel(mapping: .defaults, defaults: defaults)
         XCTAssertTrue(model.saveProfile(name: "  工作  "))
         let work = model.selectedProfileID!
-        XCTAssertEqual(model.activeMappingName, "工作")
+        XCTAssertEqual(model.editingMappingName, "工作")
         XCTAssertFalse(model.saveProfile(name: "工作"))
         XCTAssertTrue(model.saveProfile(name: "Writing"))
         let writing = model.selectedProfileID!

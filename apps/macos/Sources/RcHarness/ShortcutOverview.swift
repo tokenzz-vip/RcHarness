@@ -61,7 +61,7 @@ private struct ShortcutOverview: View {
                     Text(RemoteAction.showShortcuts.label)
                         .font(SettingsStyle.Typography.dialogTitle)
                         .accessibilityAddTraits(.isHeader)
-                    Text("\(model.activeMappingName) · \(model.remoteProfile.localizedShortName)")
+                    Text("\(model.runtimeMappingName) · \(model.remoteProfile.localizedShortName)")
                         .font(SettingsStyle.Typography.body)
                         .foregroundStyle(.secondary)
                 }

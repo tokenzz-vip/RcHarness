@@ -217,13 +217,13 @@ impl Dashboard {
                 self.notices.success(tr_format!(
                     "已复制按键方案「{}」",
                     "Duplicated profile “{}”",
-                    next.profile_label(next.profile())
+                    next.profile_label(next.edited_profile())
                 ));
                 self.settings = next;
                 self.runtime.refresh_shortcuts(&self.settings);
                 self.runtime.dirty = None;
                 self.navigate(Page::Mapping, w, cx);
-                self.rename_active_profile(w, cx);
+                self.rename_profile(w, cx);
             }
             Err(message) => {
                 self.notices.error(message);
@@ -260,7 +260,7 @@ impl Dashboard {
                 self.notices.success(tr_format!(
                     "已创建按键方案「{}」",
                     "Created profile “{}”",
-                    self.settings.profile_label(self.settings.profile())
+                    self.settings.profile_label(self.settings.edited_profile())
                 ));
                 self.navigate(Page::Mapping, w, cx);
             }
@@ -361,7 +361,7 @@ fn append_profile(s: &mut Settings, source: usize, name: String, undo: &UndoHist
         bindings: profiles[source].bindings.clone(),
     };
     let current = s.current_mut();
-    current.active_profile = id;
+    current.edited_profile = id;
     current.profiles.push(profile);
 }
 
@@ -491,8 +491,11 @@ impl Editor {
                         .current()
                         .profiles
                         .iter()
-                        .position(|p| p.id == settings.current().active_profile)
-                        .ok_or(tr("当前按键方案不存在", "Current profile no longer exists"))?;
+                        .position(|p| p.id == settings.current().edited_profile)
+                        .ok_or(tr(
+                            "编辑中的方案不存在",
+                            "Selected profile no longer exists",
+                        ))?;
                     append_profile(settings, source, name, undo);
                 }
             }
@@ -1206,10 +1209,12 @@ mod tests {
             "的复制",
             s.current().profiles.iter().map(|p| p.name.as_str()),
         );
+        let active = s.profile().clone();
         append_profile(&mut s, 1, name, &UndoHistory::default());
-        assert_eq!(s.profile().bindings, original.bindings);
-        assert_ne!(s.profile().id, original.id);
-        assert_eq!(s.profile().name, format!("{}的复制", original.name));
+        assert_eq!(s.profile(), &active);
+        assert_eq!(s.edited_profile().bindings, original.bindings);
+        assert_ne!(s.edited_profile().id, original.id);
+        assert_eq!(s.edited_profile().name, format!("{}的复制", original.name));
         s.validate().unwrap();
         let long = "长".repeat(128);
         let first = unique_name(&long, "的复制", std::iter::empty());

@@ -306,13 +306,20 @@ pub(crate) fn profile(id: String, name: String, remote: &Remote, macros: &[Macro
 
 impl Settings {
     pub fn reset_active_profile(&mut self) {
-        let current = self.profile();
-        *self.profile_mut() = profile(
+        *self.profile_mut() = self.restored_profile(self.profile());
+    }
+
+    pub fn reset_edited_profile(&mut self) {
+        *self.edited_profile_mut() = self.restored_profile(self.edited_profile());
+    }
+
+    fn restored_profile(&self, current: &Profile) -> Profile {
+        profile(
             current.id.clone(),
             current.name.clone(),
             self.remote(),
             &self.macros,
-        );
+        )
     }
 }
 
