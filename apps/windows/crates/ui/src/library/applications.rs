@@ -124,6 +124,7 @@ impl Dashboard {
                     {
                         this.library.active_app = Some(app.exe.clone());
                         this.settings.current_mut().active_profile = id.clone();
+                        this.runtime.refresh_shortcuts(&this.settings);
                         this.runtime.dirty.get_or_insert_with(Instant::now);
                         cx.notify();
                     }

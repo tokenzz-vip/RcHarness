@@ -443,6 +443,20 @@ impl Engine {
         key: &str,
         input: Input,
     ) -> Vec<Effect> {
+        self.handle_with_native(settings, at_ms, key, input, |_| false)
+    }
+
+    /// A verified remote keyboard can also deliver its key directly to
+    /// Windows. Decide once, alongside the binding, whether its single tap
+    /// has already been sent. Delayed taps and cancellation share that choice.
+    pub fn handle_with_native(
+        &mut self,
+        settings: &mut Settings,
+        at_ms: u64,
+        key: &str,
+        input: Input,
+        already_sent: impl FnOnce(&Action) -> bool,
+    ) -> Vec<Effect> {
         if !settings.mapping_enabled {
             return self.cancel(settings, at_ms);
         }
@@ -521,6 +535,9 @@ impl Engine {
                         },
                         ..Binding::default()
                     };
+                }
+                if already_sent(&binding.single) {
+                    binding.single = Action::Disabled;
                 }
                 let software_hold = settings.remote().supports_software_hold(key);
                 self.sessions

@@ -1,6 +1,9 @@
 //! Resolve logical actions to Windows input. Reference counts are per key, so
 //! ending a second shortcut cannot release a modifier held by the first.
-use rcharness_core::{engine::Effect, model::valid_shortcut};
+use rcharness_core::{
+    engine::Effect,
+    model::{Settings, valid_shortcut},
+};
 use rcharness_core::{language::tr, tr_format};
 use std::collections::BTreeMap;
 
@@ -144,10 +147,30 @@ pub(super) fn key_code(key: &str) -> Option<u16> {
     })
 }
 
+struct Chord {
+    owners: u32,
+    // Release exactly the physical modifiers chosen on the first press.
+    keys: Vec<Key>,
+}
+
+// A dictation hotkey can be global even when another remote is selected.
+// Avoid its left Ctrl+Alt prefix only for ordinary shortcuts with a main key.
+fn use_right_alt(settings: &Settings, keys: &[Key]) -> bool {
+    keys.contains(&Key::Virtual(0x11))
+        && keys.contains(&Key::Virtual(0x12))
+        && keys.iter().any(|key| !key.is_modifier())
+        && settings.remotes.values().any(|r| r.uses_left_ctrl_alt())
+        && !settings.remotes.values().any(|r| {
+            r.voice_shortcut
+                .split('+')
+                .any(|part| part.trim().eq_ignore_ascii_case("RAlt"))
+        })
+}
+
 #[derive(Default)]
 pub struct Sender {
     keys: BTreeMap<Key, u32>,
-    chords: BTreeMap<Vec<Key>, u32>,
+    chords: BTreeMap<Vec<Key>, Chord>,
     // A blocked foreground window can also reject the emergency key-ups.
     // Retry only those releases, never the failed action or its text.
     pending_releases: Vec<Event>,
@@ -178,7 +201,16 @@ impl Sender {
         }
     }
 
+    #[cfg(test)]
     fn plan(&mut self, effect: &Effect) -> Result<Vec<Event>, String> {
+        self.plan_with(effect, |_| false)
+    }
+
+    fn plan_with(
+        &mut self,
+        effect: &Effect,
+        prefer_right_alt: impl FnOnce(&[Key]) -> bool,
+    ) -> Result<Vec<Event>, String> {
         let mut out = Vec::new();
         match effect {
             Effect::Shortcut(binding, down) => {
@@ -200,20 +232,31 @@ impl Sender {
                 let mut id = keys.clone();
                 id.sort_unstable();
                 if *down {
-                    let owners = self.chords.entry(id).or_default();
-                    *owners += 1;
-                    if *owners > 1 {
+                    if let Some(chord) = self.chords.get_mut(&id) {
+                        chord.owners += 1;
                         return Ok(out);
                     }
+                    if prefer_right_alt(&keys)
+                        && let Some(alt) = keys.iter_mut().find(|k| **k == Key::Virtual(0x12))
+                    {
+                        *alt = Key::Virtual(0xa5);
+                    }
+                    self.chords.insert(
+                        id,
+                        Chord {
+                            owners: 1,
+                            keys: keys.clone(),
+                        },
+                    );
                 } else {
-                    let Some(owners) = self.chords.get_mut(&id) else {
+                    let Some(chord) = self.chords.get_mut(&id) else {
                         return Ok(out);
                     };
-                    *owners -= 1;
-                    if *owners != 0 {
+                    chord.owners -= 1;
+                    if chord.owners != 0 {
                         return Ok(out);
                     }
-                    self.chords.remove(&id);
+                    keys = self.chords.remove(&id).unwrap().keys;
                     keys.reverse();
                 }
                 for key in keys {
@@ -236,6 +279,20 @@ impl Sender {
         self.send_with(effect, post)
     }
 
+    pub fn send_mapped(&mut self, effect: &Effect, settings: &Settings) -> Result<(), String> {
+        self.send_routed(
+            effect,
+            || false,
+            |keys| {
+                #[cfg(windows)]
+                return use_right_alt(settings, keys) && super::native::can_use_right_alt();
+                #[cfg(not(windows))]
+                use_right_alt(settings, keys)
+            },
+            post,
+        )
+    }
+
     pub fn send_voice_start(
         &mut self,
         effect: &Effect,
@@ -252,11 +309,21 @@ impl Sender {
         &mut self,
         effect: &Effect,
         protect_f5: impl FnOnce() -> bool,
+        receive: impl Receiver,
+    ) -> Result<(), String> {
+        self.send_routed(effect, protect_f5, |_| false, receive)
+    }
+
+    fn send_routed(
+        &mut self,
+        effect: &Effect,
+        protect_f5: impl FnOnce() -> bool,
+        prefer_right_alt: impl FnOnce(&[Key]) -> bool,
         mut receive: impl Receiver,
     ) -> Result<(), String> {
         self.retry_releases(&mut receive)?;
         let previous = self.keys.clone();
-        let mut events = self.plan(effect)?;
+        let mut events = self.plan_with(effect, prefer_right_alt)?;
         // SendInput does not clear physically held keys. Close the native F5
         // before pressing the dictation chord in the same ordered batch. Never
         // release a key owned by another mapping or by the chord itself.
@@ -354,6 +421,90 @@ impl Drop for Sender {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ordinary_ctrl_alt_shortcuts_avoid_the_other_remotes_voice_pair() {
+        use rcharness_core::{engine::Engine, model::Action};
+        let mut settings = Settings {
+            selected_remote: "xiaomi-rc001".into(),
+            ..Settings::default()
+        };
+        settings.current_mut().voice_shortcut = "RCtrl".into();
+        let mut sender = Sender::default();
+        let mut engine = Engine::default();
+        let mut tested = Vec::new();
+        for item in settings.macros.clone() {
+            let effects = engine.run(&mut settings, 0, Action::Macro(item.id));
+            for effect in effects {
+                let Effect::Shortcut(ref shortcut, down) = effect else {
+                    continue;
+                };
+                if !shortcut.starts_with("Ctrl+Alt+") {
+                    continue;
+                }
+                // The tap hotkey is registered system-wide by the IME, not
+                // necessarily by the selected remote. Change it before Up.
+                settings
+                    .remotes
+                    .get_mut("google-g9n9n")
+                    .unwrap()
+                    .voice_shortcut = if down { "Ctrl+Alt" } else { "F5" }.into();
+                let events = sender
+                    .plan_with(&effect, |keys| use_right_alt(&settings, keys))
+                    .unwrap();
+                let main = Key::from_token(shortcut.rsplit('+').next().unwrap()).unwrap();
+                let mut expected = [Key::Virtual(0x11), Key::Virtual(0xa5), main];
+                if down {
+                    tested.push(shortcut.clone());
+                } else {
+                    expected.reverse();
+                }
+                assert_eq!(
+                    events,
+                    expected.map(|key| Event::Key(key, down)),
+                    "{shortcut}"
+                );
+            }
+        }
+        tested.sort();
+        assert_eq!(
+            tested,
+            [
+                "Ctrl+Alt+1",
+                "Ctrl+Alt+2",
+                "Ctrl+Alt+3",
+                "Ctrl+Alt+4",
+                "Ctrl+Alt+5",
+                "Ctrl+Alt+6",
+                "Ctrl+Alt+B",
+                "Ctrl+Alt+Enter",
+                "Ctrl+Alt+F"
+            ]
+        );
+        assert!(sender.keys.is_empty() && sender.chords.is_empty());
+    }
+
+    #[test]
+    fn voice_shortcuts_and_unrelated_layouts_keep_the_requested_modifiers() {
+        let mut s = Settings::default();
+        let ordinary = [Key::Virtual(0x11), Key::Virtual(0x12), Key::Virtual(0x33)];
+        assert!(!use_right_alt(&s, &ordinary));
+        s.current_mut().voice_shortcut = "LAlt+LCtrl".into();
+        assert!(use_right_alt(&s, &ordinary));
+        assert!(!use_right_alt(&s, &ordinary[..2]));
+        let mut sender = Sender::default();
+        for shortcut in ["Ctrl+Alt", "Ctrl+Alt+V", "RCtrl"] {
+            let planned = sender
+                .plan(&Effect::Shortcut(shortcut.into(), true))
+                .unwrap();
+            assert!(!planned.contains(&Event::Key(Key::Virtual(0xa5), true)));
+            sender
+                .plan(&Effect::Shortcut(shortcut.into(), false))
+                .unwrap();
+        }
+        s.remotes.get_mut("google-g9n9n").unwrap().voice_shortcut = "RAlt".into();
+        assert!(!use_right_alt(&s, &ordinary));
+    }
 
     #[test]
     fn xiaomi_f5_releases_before_the_voice_chord_and_never_owns_its_stop() {

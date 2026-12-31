@@ -124,6 +124,15 @@ fn process_name(hwnd: HWND) -> Option<String> {
 pub fn foreground() -> Option<String> {
     process_name(unsafe { GetForegroundWindow() })
 }
+
+/// Only substitute physical Alt on the standard Chinese and US layouts.
+/// On other layouts Right Alt can be AltGr or select a different character.
+pub(super) fn can_use_right_alt() -> bool {
+    unsafe {
+        let thread = GetWindowThreadProcessId(GetForegroundWindow(), None);
+        thread != 0 && matches!(GetKeyboardLayout(thread).0 as u32, 0x08040804 | 0x04090409)
+    }
+}
 pub(super) fn windows() -> Vec<(String, HWND)> {
     unsafe extern "system" fn collect(hwnd: HWND, data: LPARAM) -> BOOL {
         // EnumWindows invokes callbacks synchronously on the calling thread.

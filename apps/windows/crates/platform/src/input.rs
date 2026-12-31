@@ -34,6 +34,26 @@ impl Readers {
     }
 }
 
+/// Only keyboard packets from a verified remote carry a native Windows key.
+/// HID usages alone don't establish that Windows also delivered a keystroke.
+#[derive(Clone, Copy, Debug)]
+pub struct NativeKey(pub(super) u16);
+
+impl NativeKey {
+    pub fn matches(self, action: &rcharness_core::model::Action) -> bool {
+        use rcharness_core::model::Action;
+        let token = match action {
+            Action::Shortcut(keys) => keys.as_str(),
+            Action::VolumeUp => "VolumeUp",
+            Action::VolumeDown => "VolumeDown",
+            Action::Mute => "Mute",
+            Action::PlayPause => "PlayPause",
+            _ => return false,
+        };
+        super::desktop::key_code(token) == Some(self.0)
+    }
+}
+
 #[derive(Debug)]
 pub enum Event {
     Connected,
@@ -43,6 +63,7 @@ pub enum Event {
         key: &'static str,
         input: Input,
         at: Instant,
+        native: Option<NativeKey>,
     },
     Error(String),
 }
@@ -100,4 +121,67 @@ pub fn listen(remote_id: &str) -> Result<Monitor, String> {
 #[cfg(not(windows))]
 pub fn listen(_: &str) -> Result<Monitor, String> {
     Err("遥控器输入仅在 Windows 上可用".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rcharness_core::{
+        engine::{Effect, Engine},
+        model::{Action, Binding, Settings, remotes},
+    };
+
+    #[test]
+    fn only_skip_identical_native_single_keys_and_keep_custom_shortcuts() {
+        for remote in remotes() {
+            let mut s = Settings {
+                selected_remote: remote.id.clone(),
+                ..Settings::default()
+            };
+            for (key, vk) in [
+                ("dpadLeft", 0x25),
+                ("dpadUp", 0x26),
+                ("dpadRight", 0x27),
+                ("dpadDown", 0x28),
+                ("buttonA", 13),
+                ("rightShoulder", 0xaf),
+                ("leftShoulder", 0xae),
+                ("pageUp", 0x21),
+                ("pageDown", 0x22),
+                ("delete", 8),
+            ] {
+                if !remote.supports(key) {
+                    continue;
+                }
+                let native = NativeKey(vk);
+                let mut engine = Engine::default();
+                assert!(native.matches(&s.effective_binding(key).single));
+                assert!(
+                    engine
+                        .handle_with_native(&mut s, 0, key, Input::Down, |a| native.matches(a))
+                        .is_empty()
+                );
+                assert!(engine.handle(&mut s, 20, key, Input::Up).is_empty());
+                assert!(engine.advance(&mut s, 1000).is_empty());
+                s.profile_mut().bindings.insert(
+                    key.into(),
+                    Binding {
+                        single: Action::Shortcut("Ctrl+Down".into()),
+                        ..Default::default()
+                    },
+                );
+                assert_eq!(
+                    engine
+                        .handle_with_native(&mut s, 1100, key, Input::Down, |a| native.matches(a)),
+                    [Effect::Shortcut("Ctrl+Down".into(), true)]
+                );
+                assert_eq!(
+                    engine.handle(&mut s, 1110, key, Input::Cancel),
+                    [Effect::Shortcut("Ctrl+Down".into(), false)]
+                );
+            }
+        }
+        assert!(!NativeKey(13).matches(&Action::Shortcut("NumEnter".into())));
+        assert!(NativeKey(13).matches(&Action::Shortcut("Return".into())));
+    }
 }

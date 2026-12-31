@@ -98,8 +98,38 @@ impl Family {
         })
     }
 
-    /// Only called for a confirmed remote's keyboard collection. Translate a
-    /// fixed set of virtual keys to HID usages, never to text.
+    /// Only called for a confirmed remote's keyboard collection. Xiaomi's
+    /// physical keys survive layout changes, and Keyboard Power (7:66)
+    /// translates to E0 5E without a corresponding Windows virtual key.
+    pub fn keyboard_key(self, vk: u16, make: u16, e0: bool) -> Option<Key> {
+        if self != Self::Xiaomi {
+            return self.virtual_key(vk);
+        }
+        let usage = match (e0, make) {
+            (true, 0x5e) => 0x66,
+            (true, 0x48) => 0x52,
+            (true, 0x50) => 0x51,
+            (true, 0x4b) => 0x50,
+            (true, 0x4d) => 0x4f,
+            (true, 0x47) => 0x4a,
+            (true, 0x5d) => 0x65,
+            (false, 0x1c) => 0x28,
+            (false, 0x01) => 0x29,
+            (false, 0x0e) => 0x2a,
+            (false, 0x29) => 0x35,
+            (true, 0x6a) => return self.usage(12, 0x224),
+            (true, 0x32) => return self.usage(12, 0x223),
+            (true, 0x30) => return self.usage(12, 0xe9),
+            (true, 0x2e) => return self.usage(12, 0xea),
+            // A conflicting scan code must never start dictation. Keep the
+            // VK-only path for keyboards that provide no make code.
+            _ if vk == 0x74 && (e0 || !matches!(make, 0 | 0x3f)) => return None,
+            _ => return self.virtual_key(vk),
+        };
+        self.usage(7, usage)
+    }
+
+    /// Translate a fixed set of virtual keys to HID usages, never to text.
     pub fn virtual_key(self, vk: u16) -> Option<Key> {
         let usage = match vk {
             0x26 => 0x52,
@@ -115,6 +145,8 @@ impl Family {
             0x24 => 0x4a,
             0x74 => 0x3e,
             0xc0 => 0x35,
+            0xa6 if self == Self::Xiaomi => return self.usage(12, 0x224),
+            0xac if self == Self::Xiaomi => return self.usage(12, 0x223),
             0xaf => 0x80,
             0xae => 0x81,
             _ => return None,
@@ -288,6 +320,68 @@ mod tests {
         assert!(!Family::Xiaomi.matches(first, true, Some(&second.model)));
         assert!(Family::Xiaomi.matches(first, true, Some(&first.model)));
         assert!(Family::Xiaomi.matches(second, true, Some(&second.model)));
+    }
+
+    #[test]
+    fn xiaomi_keyboard_replays_all_thirteen_inputs_and_windows_aliases() {
+        // Windows scan codes for the keyboard usages in XiaomiRC001Tests,
+        // plus Windows Browser Back/Home and Volume aliases if delivered.
+        let cases = [
+            (0x00, 0x5e, true, "power"),
+            (0x26, 0x48, true, "dpadUp"),
+            (0x28, 0x50, true, "dpadDown"),
+            (0x25, 0x4b, true, "dpadLeft"),
+            (0x27, 0x4d, true, "dpadRight"),
+            (0x0d, 0x1c, false, "buttonA"),
+            (0xa6, 0x6a, true, "buttonB"),
+            (0x5d, 0x5d, true, "menu"),
+            (0xaf, 0x30, true, "rightShoulder"),
+            (0xae, 0x2e, true, "leftShoulder"),
+            (0xc0, 0x29, false, "buttonY"),
+            (0x24, 0x47, true, "home"),
+            (0x74, 0x3f, false, "options"),
+            (0xac, 0x32, true, "home"),
+            (0x1b, 0x01, false, "buttonB"),
+            (0x08, 0x0e, false, "buttonB"),
+        ];
+        let family = Family::Xiaomi;
+        let mut seen = Keys::new();
+        for (vk, make, e0, key) in cases {
+            assert_eq!(family.keyboard_key(vk, make, e0), Some(key));
+            if vk != 0 {
+                assert_eq!(family.keyboard_key(vk, 0, false), Some(key));
+            }
+            seen.insert(key);
+        }
+        for id in ["xiaomi-rc001", "xiaomi-rc003-ms"] {
+            assert_eq!(seen, remote(id).inputs.iter().map(String::as_str).collect());
+        }
+    }
+
+    #[test]
+    fn xiaomi_scan_codes_take_precedence_without_arming_spurious_f5() {
+        let family = Family::Xiaomi;
+        for (make, key) in [
+            (0x48, "dpadUp"),
+            (0x50, "dpadDown"),
+            (0x4b, "dpadLeft"),
+            (0x4d, "dpadRight"),
+        ] {
+            assert_eq!(family.keyboard_key(0x74, make, true), Some(key));
+        }
+        assert_eq!(family.keyboard_key(0x26, 0x3f, false), Some("dpadUp"));
+        assert_eq!(family.keyboard_key(0x74, 0x3f, true), None);
+        assert_eq!(family.keyboard_key(0x74, 0x48, false), None);
+        assert_eq!(family.keyboard_key(0xff, 0x5e, true), Some("power"));
+        assert_eq!(family.keyboard_key(0x00, 0x5e, false), None);
+        assert_eq!(family.keyboard_key(0x00, 0x29, false), Some("buttonY"));
+        // The Xiaomi HID usage 7:F1 isn't a Windows virtual key.
+        assert_eq!(family.keyboard_key(0xf1, 0, false), None);
+        for family in [Family::Google, Family::G10] {
+            for (vk, make) in [(0, 0x5e), (0xa6, 0x6a), (0xac, 0x32), (0x74, 0x48)] {
+                assert_eq!(family.keyboard_key(vk, make, true), None);
+            }
+        }
     }
 
     #[test]

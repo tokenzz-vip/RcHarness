@@ -389,22 +389,24 @@ impl RemoteSettings {
         &self.voice_shortcut
     }
 
+    pub fn uses_left_ctrl_alt(&self) -> bool {
+        let keys = self.voice_shortcut.to_ascii_lowercase();
+        let mut parts = keys.split('+').map(str::trim);
+        matches!(
+            (parts.next(), parts.next(), parts.next()),
+            (Some("ctrl" | "control"), Some("alt"), None)
+                | (Some("alt"), Some("ctrl" | "control"), None)
+                | (Some("lctrl"), Some("lalt"), None)
+                | (Some("lalt"), Some("lctrl"), None)
+        )
+    }
+
     pub fn sync_wechat(&self) -> bool {
         self.remote_mic
             && self.voice_toggle
-            && self.wechat_tap_sync.unwrap_or_else(|| {
-                let keys = self.voice_shortcut.to_ascii_lowercase();
-                let mut parts = keys.split('+').map(str::trim);
-                // The Windows sender maps unqualified modifiers to the
-                // same keys as the picker's explicit left-hand choices.
-                matches!(
-                    (parts.next(), parts.next(), parts.next()),
-                    (Some("ctrl" | "control"), Some("alt"), None)
-                        | (Some("alt"), Some("ctrl" | "control"), None)
-                        | (Some("lctrl"), Some("lalt"), None)
-                        | (Some("lalt"), Some("lctrl"), None)
-                )
-            })
+            && self
+                .wechat_tap_sync
+                .unwrap_or_else(|| self.uses_left_ctrl_alt())
     }
 
     pub fn set_voice_toggle(&mut self, toggle: bool) {

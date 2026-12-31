@@ -230,6 +230,7 @@ impl Dashboard {
         .detach();
         cx.observe_window_activation(window, |this, w, cx| {
             if w.is_window_active() {
+                this.runtime.rematch_front = true;
                 if this.guide.is_some()
                     || matches!(this.page, Page::Connection | Page::Settings)
                     || this.page == Page::Mapping && this.edit.is_some()

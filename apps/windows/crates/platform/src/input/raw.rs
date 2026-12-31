@@ -398,13 +398,21 @@ impl Listener {
     }
 
     fn keyboard(&mut self, id: usize, event: RAWKEYBOARD) {
-        let Some(key) = self.family.virtual_key(event.VKey) else {
+        let e0 = event.Flags & RI_KEY_E0 as u16 != 0;
+        let Some(key) = self.family.keyboard_key(event.VKey, event.MakeCode, e0) else {
             return;
         };
         let pressed = event.Flags & RI_KEY_BREAK as u16 == 0;
         let keys = pressed.then_some(key).into_iter().collect();
-        let changes = self.buttons.report(id, event.VKey, keys);
-        if self.family == Family::Xiaomi && event.VKey == VK_F5.0 {
+        // Keep each physical key's press and break together even when the
+        // keyboard layout changes or Windows reports VK 0 for Power.
+        let slot = if (1..=0xff).contains(&event.MakeCode) {
+            0x100 | (u16::from(e0) << 9) | event.MakeCode
+        } else {
+            event.VKey
+        };
+        let changes = self.buttons.report(id, slot, keys);
+        if self.family == Family::Xiaomi && key == "options" && event.VKey == VK_F5.0 {
             if !pressed {
                 self.release_f5(id);
             } else if changes.contains(&("options", Input::Down)) {
@@ -419,14 +427,30 @@ impl Listener {
                 }
             }
         }
-        self.emit(changes);
+        // Extended Enter is the keypad Enter. Never suppress main Enter for it.
+        let native =
+            (pressed && !(e0 && event.VKey == 0x0d)).then_some(super::NativeKey(event.VKey));
+        self.emit_with_native(changes, native);
     }
 
     fn emit(&self, changes: Vec<(&'static str, Input)>) {
+        self.emit_with_native(changes, None);
+    }
+
+    fn emit_with_native(
+        &self,
+        changes: Vec<(&'static str, Input)>,
+        native: Option<super::NativeKey>,
+    ) {
         let at = Instant::now();
         for (key, input) in changes {
             if self.remote.supports(key) {
-                let _ = self.send.send(Event::Button { key, input, at });
+                let _ = self.send.send(Event::Button {
+                    key,
+                    input,
+                    at,
+                    native,
+                });
             }
         }
     }
@@ -568,6 +592,62 @@ impl Listener {
 mod tests {
     use super::*;
     use rcharness_core::model::remotes;
+
+    #[test]
+    fn xiaomi_down_replays_single_double_and_hold_without_triggering_voice() {
+        use rcharness_core::{
+            engine::{Effect, Engine},
+            model::Settings,
+        };
+        let mut settings = Settings {
+            selected_remote: "xiaomi-rc001".into(),
+            ..Settings::default()
+        };
+        settings.current_mut().voice_shortcut = "RCtrl".into();
+        settings.activate_app("ChatGPT.exe");
+        let (send, events) = mpsc::channel();
+        let mut listener =
+            Listener::new(settings.remote(), Family::Xiaomi, send, Readers::default());
+        let mut engine = Engine::default();
+        let mut replay = |times: &[u64]| {
+            let mut effects = vec![];
+            for (i, &ms) in times.iter().enumerate() {
+                listener.keyboard(
+                    1,
+                    RAWKEYBOARD {
+                        VKey: 0x28,
+                        MakeCode: 0x50,
+                        Flags: (RI_KEY_E0 | if i % 2 == 0 { 0 } else { RI_KEY_BREAK }) as u16,
+                        ..Default::default()
+                    },
+                );
+                let Event::Button {
+                    key, input, native, ..
+                } = events.try_recv().unwrap()
+                else {
+                    panic!()
+                };
+                assert_eq!(key, "dpadDown");
+                assert!(listener.f5_filter.is_none());
+                effects.extend(engine.handle_with_native(
+                    &mut settings,
+                    ms,
+                    key,
+                    input,
+                    |action| native.is_some_and(|vk| vk.matches(action)),
+                ));
+                assert!(events.try_recv().is_err());
+            }
+            effects.extend(engine.advance(&mut settings, times.last().unwrap() + 1000));
+            effects
+        };
+        // Two isolated taps, then a pair with an 88 ms gap, as observed on RC001.
+        assert!(replay(&[0, 138, 3174, 3252]).is_empty());
+        let tap = |s: &str| [true, false].map(|down| Effect::Shortcut(s.into(), down));
+        assert_eq!(replay(&[4289, 4427, 4515, 4627]), tap("Ctrl+Alt+3"));
+        assert_eq!(replay(&[6000, 6560]), tap("Ctrl+Tab"));
+        assert!(!engine.voice_busy());
+    }
 
     #[test]
     fn xiaomi_f5_ownership_follows_the_verified_keyboard_until_break_or_removal() {
