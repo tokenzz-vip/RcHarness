@@ -125,6 +125,11 @@ impl Macro {
     }
 
     fn english_name(&self) -> &str {
+        self.preset_labels()
+            .map_or(self.name.as_str(), |(_, translated)| translated)
+    }
+
+    fn preset_labels(&self) -> Option<&'static (String, String)> {
         static LABELS: LazyLock<Map<(String, String)>> = LazyLock::new(|| {
             let mut labels = Map::new();
             for &(id, original, translated, _) in GENERAL {
@@ -141,10 +146,9 @@ impl Macro {
             }
             labels
         });
-        match LABELS.get(&self.id) {
-            Some((original, translated)) if *original == self.name => translated,
-            _ => &self.name,
-        }
+        LABELS
+            .get(&self.id)
+            .filter(|(original, _)| *original == self.name)
     }
 }
 
@@ -305,6 +309,27 @@ pub(crate) fn profile(id: String, name: String, remote: &Remote, macros: &[Macro
 }
 
 impl Settings {
+    /// Only compact an unrenamed application preset. The editor, tooltips and
+    /// accessibility labels keep the full, disambiguated name.
+    pub fn macro_card_title(&self, id: &str) -> Option<&str> {
+        let item = self.macros.iter().find(|m| m.id == id)?;
+        let name = self.macro_name(item);
+        if item.preset_labels().is_none() {
+            return Some(name);
+        }
+        let Some((_, title)) = name.split_once('-') else {
+            return Some(name);
+        };
+        let title = if title.starts_with("转到最近聊天") {
+            title.trim_start_matches("转到")
+        } else if title.starts_with("转到会话标签页") {
+            title.trim_start_matches("转到会话")
+        } else {
+            title.strip_suffix("或标签页").unwrap_or(title)
+        };
+        Some(title)
+    }
+
     pub fn reset_active_profile(&mut self) {
         *self.profile_mut() = self.restored_profile(self.profile());
     }

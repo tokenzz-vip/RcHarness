@@ -40,6 +40,8 @@ fn alt_tab_repeats_then_commits_after_idle() {
     assert!(engine.advance(&mut s, 2849).is_empty());
     assert_eq!(engine.advance(&mut s, 2850), [shortcut("Alt", false)]);
     assert!(!engine.switching());
+    assert_eq!(s.stats.presses, 2);
+    assert_eq!(s.stats.by_key[key], 2);
 }
 
 #[test]
@@ -76,6 +78,9 @@ fn incoming_press_at_switch_deadline_navigates_instead_of_starting_a_second_gest
         [shortcut("Alt", false)]
     );
     assert!(engine.advance(&mut s, 1000).is_empty());
+    assert_eq!(s.stats.presses, 3);
+    assert_eq!(s.stats.by_key["dpadLeft"], 1);
+    assert_eq!(s.stats.by_key["buttonA"], 1);
 }
 
 #[test]
@@ -133,4 +138,5 @@ fn unrelated_directions_cannot_take_over_trigger_repeat_or_leak_after_confirm() 
     }
     assert_eq!(engine.next_deadline_ms(), None);
     assert!(!engine.switching());
+    assert_eq!(s.stats.presses, 3);
 }

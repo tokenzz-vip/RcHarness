@@ -51,10 +51,7 @@ impl Assignment {
         let previous = current
             .map(|b| {
                 let action = [&b.single, &b.double, &b.long][self.slot];
-                match action {
-                    Action::Shortcut(_) | Action::OpenApp(_) => mapping::card_title(s, action),
-                    _ => s.action_label(action),
-                }
+                mapping::binding_label(s, action)
             })
             .unwrap_or_else(|| Action::Disabled.label());
         let scope = if global.is_some() {
@@ -215,10 +212,8 @@ impl Dashboard {
                         Some((gesture, tr("切换背光", "Backlight").to_string()))
                     } else if *action != Action::Disabled {
                         let label = match action {
-                            Action::Shortcut(_) | Action::OpenApp(_) => {
-                                mapping::card_title(s, action)
-                            }
-                            _ => s.action_label(action),
+                            Action::Macro(_) => mapping::card_title(s, action),
+                            _ => mapping::binding_label(s, action),
                         };
                         Some((gesture, label))
                     } else {
@@ -336,7 +331,7 @@ impl Dashboard {
         let impact = self.settings.library_impact(&target);
         let blocked = impact.requires_unbinding();
         let title = match &target {
-            Action::Phrase(_) => self.settings.phrases[i].title.clone(),
+            Action::Phrase(_) => self.settings.phrases[i].display_title().to_owned(),
             Action::Macro(_) => self
                 .settings
                 .macro_name(&self.settings.macros[i])

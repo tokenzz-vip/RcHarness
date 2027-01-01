@@ -574,6 +574,9 @@ impl Engine {
             }
         }
         if let Some(switcher) = &mut self.switcher {
+            if input == Input::Down && !switcher.is_held(key) {
+                settings.stats.press(self.day, key);
+            }
             if !switcher.handle(key, input, at_ms, &mut out) {
                 self.held = self.switcher.take().unwrap().into_held();
             }

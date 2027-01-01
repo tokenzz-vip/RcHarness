@@ -538,6 +538,46 @@ pub struct Phrase {
     pub english_text: String,
 }
 
+static DEFAULT_PHRASES: LazyLock<Vec<Phrase>> = LazyLock::new(|| {
+    #[derive(Deserialize)]
+    struct Presets {
+        version: u32,
+        phrases: Vec<Phrase>,
+    }
+    let data = include_str!("../../../../../shared/presets/phrases.json");
+    let presets: Presets = serde_json::from_str(data).expect("常用语目录格式错误");
+    assert_eq!(presets.version, 1);
+    presets.phrases
+});
+
+impl Phrase {
+    // The second field is a translation only for untouched catalog entries.
+    // Custom phrases can store any two messages, in any language.
+    fn show_english_preset(&self) -> bool {
+        english() && !self.english_title.is_empty() && DEFAULT_PHRASES.contains(self)
+    }
+
+    pub fn display_title(&self) -> &str {
+        if self.show_english_preset() {
+            &self.english_title
+        } else if !self.title.trim().is_empty() {
+            &self.title
+        } else if !self.english_title.trim().is_empty() {
+            &self.english_title
+        } else {
+            tr("未命名常用语", "Untitled phrase")
+        }
+    }
+
+    pub fn preview_text(&self) -> &str {
+        if self.show_english_preset() || self.text.trim().is_empty() {
+            &self.english_text
+        } else {
+            &self.text
+        }
+    }
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize, Eq, PartialEq)]
 pub struct Step {
     pub action: Action,
@@ -604,14 +644,6 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        #[derive(Deserialize)]
-        struct Presets {
-            version: u32,
-            phrases: Vec<Phrase>,
-        }
-        let data = include_str!("../../../../../shared/presets/phrases.json");
-        let presets: Presets = serde_json::from_str(data).expect("常用语目录格式错误");
-        assert_eq!(presets.version, 1);
         let macros = crate::presets::macros();
         let apps = BUILTINS
             .iter()
@@ -650,7 +682,7 @@ impl Default for Settings {
                     )
                 })
                 .collect(),
-            phrases: presets.phrases,
+            phrases: DEFAULT_PHRASES.clone(),
             macros,
             stats: Stats::default(),
         }
@@ -905,7 +937,7 @@ impl Settings {
                     if matches!(action, Action::PhraseEnglish(_)) && !p.english_title.is_empty() {
                         p.english_title.clone()
                     } else {
-                        p.title.clone()
+                        p.display_title().to_owned()
                     }
                 })
             }

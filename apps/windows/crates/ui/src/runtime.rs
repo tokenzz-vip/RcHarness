@@ -9,14 +9,42 @@ mod panel;
 mod tap_sync;
 mod voice_key;
 use panel::{Panel, Response};
+use std::collections::BTreeSet;
 use voice_key::{Source, VoiceKey};
+
+// The engine counts mapped presses, including Alt+Tab. Native mode and
+// interactive panels bypass it, but still share the live physical key state.
+fn track_button(
+    held: &mut BTreeSet<&'static str>,
+    key: &'static str,
+    input: Input,
+    day: u32,
+    settings: Option<&mut Settings>,
+    captured: bool,
+) -> bool {
+    if input != Input::Down {
+        held.remove(key);
+        return false;
+    }
+    if !held.insert(key) {
+        return false;
+    }
+    let Some(s) = settings else { return false };
+    if !s.remote().supports(key) {
+        return false;
+    }
+    if captured || !s.mapping_enabled {
+        s.stats.press(day, key);
+    }
+    true
+}
 
 pub(super) struct Runtime {
     pub(super) engine: Engine,
     pub(super) connected: bool,
     pub(super) voice_ready: bool,
     audio_session: u64,
-    pub(super) held: std::collections::BTreeSet<&'static str>,
+    pub(super) held: BTreeSet<&'static str>,
     pub(super) battery: Option<u8>,
     pub(super) pcm_received: bool,
     pub(super) voice_status: String,
@@ -628,29 +656,18 @@ impl Dashboard {
                 return;
             }
         }
-        if input == Input::Down {
-            rt.held.insert(key);
-            rt.last_key = Some((key, Instant::now()));
-        } else {
-            rt.held.remove(key);
-        }
-        if !self.settings.mapping_enabled {
-            return;
-        }
-        if let Some(g) = &mut self.guide {
-            if input == Input::Cancel && key == "options" {
-                g.reset_trial();
-            }
-            if !g.observe_key(key, input == Input::Down, live) || self.trial.is_none() {
-                return;
-            }
-        }
-        rt.engine.set_day(platform::local_day());
+        let day = platform::local_day();
+        let route = self.settings.mapping_enabled
+            && self.guide.as_mut().is_none_or(|g| {
+                if input == Input::Cancel && key == "options" {
+                    g.reset_trial();
+                }
+                g.observe_key(key, input == Input::Down, live) && self.trial.is_some()
+            });
+        rt.engine.set_day(day);
         let ms = rt.elapsed(at);
-        if input == Input::Down && self.guide.is_none() {
-            rt.dirty.get_or_insert_with(Instant::now);
-        }
-        if rt.input_panel().is_none()
+        if route
+            && rt.input_panel().is_none()
             && input != Input::Cancel
             && rt.engine.next_deadline_ms().is_some_and(|t| t <= ms)
         {
@@ -662,6 +679,24 @@ impl Dashboard {
             self.refresh_foreground();
         }
         let rt = &mut self.runtime;
+        // An overdue gesture may have just opened a panel or paused mapping.
+        let captured = rt.input_panel().is_some();
+        if track_button(
+            &mut rt.held,
+            key,
+            input,
+            day,
+            self.guide.is_none().then_some(&mut self.settings),
+            captured,
+        ) {
+            rt.dirty.get_or_insert_with(Instant::now);
+        }
+        if input == Input::Down {
+            rt.last_key = Some((key, Instant::now()));
+        }
+        if !route || !self.settings.mapping_enabled {
+            return;
+        }
         if let Some(p) = rt.input_panel() {
             let response = p.handle(key, input, ms);
             self.respond(response);
@@ -1078,6 +1113,78 @@ impl Dashboard {
         } else {
             100
         }
+    }
+}
+
+#[cfg(test)]
+mod button_tests {
+    use super::*;
+    use Input::{Cancel, Down, Up};
+
+    #[test]
+    fn paused_presses_count_once_per_physical_press_and_setup_stays_isolated() {
+        let mut s = Settings {
+            mapping_enabled: false,
+            ..Settings::default()
+        };
+        let mut held = BTreeSet::new();
+        for (day, release) in [(10, Cancel), (11, Up)] {
+            for (input, dirty) in [(Down, true), (Down, false), (release, false), (Up, false)] {
+                assert_eq!(
+                    track_button(&mut held, "dpadUp", input, day, Some(&mut s), false),
+                    dirty
+                );
+            }
+            assert!(held.is_empty());
+            assert_eq!(s.stats.days[&day].by_key["dpadUp"], 1);
+        }
+        for edge in [Down, Up] {
+            assert!(!track_button(&mut held, "options", edge, 12, None, false));
+            assert_eq!(held.contains("options"), edge == Down);
+        }
+        assert_eq!(s.stats.presses, 2);
+        assert!(!s.stats.days.contains_key(&12));
+    }
+
+    #[test]
+    fn interactive_panels_count_navigation_but_overview_leaves_counting_to_engine() {
+        let mut s = Settings::default();
+        let mut held = BTreeSet::new();
+        let running: Vec<_> = s.apps.iter().take(2).map(|a| a.exe.clone()).collect();
+        let mut apps = Panel::switcher(&s, &running, &running[0], "power".into(), false, 0);
+        let mut phrases = Panel::phrases(&s);
+        for (panel, day) in [(&mut apps, 20), (&mut phrases, 21)] {
+            for (at, edge) in [(0, Down), (1, Down), (2, Up)] {
+                let dirty = track_button(
+                    &mut held,
+                    "dpadRight",
+                    edge,
+                    day,
+                    Some(&mut s),
+                    panel.captures_input(),
+                );
+                assert_eq!(dirty, at == 0);
+                let _ = panel.handle("dpadRight", edge, at);
+            }
+            assert_eq!(s.stats.days[&day].presses, 1);
+        }
+        let overview = Panel::overview(false, &held);
+        let mut engine = Engine::default();
+        engine.set_day(22);
+        for (at, edge) in [(0, Down), (1, Down), (2, Up)] {
+            track_button(
+                &mut held,
+                "dpadRight",
+                edge,
+                22,
+                Some(&mut s),
+                overview.captures_input(),
+            );
+            engine.handle(&mut s, at, "dpadRight", edge);
+        }
+        assert_eq!(s.stats.days[&22].presses, 1);
+        assert_eq!(s.stats.presses, 3);
+        assert_eq!(s.stats.by_key["dpadRight"], 3);
     }
 }
 

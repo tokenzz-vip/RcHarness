@@ -145,6 +145,22 @@ pub(crate) fn action_menu(
             .map(|a| (action_title(&a), a))
             .filter(|(_, a)| filter == 0 || a == selected || category(a) == filter),
     );
+    // These are shortcuts into the existing Open app editor. Keep its
+    // selected target on the generic row, including across category changes.
+    if filter == 0 || filter == 2 {
+        for app in &settings.apps {
+            if !app.enabled
+                || !is_builtin_app(&app.exe)
+                || matches!(selected, Action::OpenApp(exe) if exe.eq_ignore_ascii_case(&app.exe))
+            {
+                continue;
+            }
+            menu.push((
+                tr_format!("打开或切换到 {}", "Open or switch to {}", app.name),
+                Action::OpenApp(app.exe.clone()),
+            ));
+        }
+    }
     menu
 }
 
@@ -985,7 +1001,7 @@ mod tests {
     }
 
     #[test]
-    fn an_action_type_has_one_row_and_keeps_the_current_reference_across_filters() {
+    fn the_generic_action_row_keeps_the_current_reference_across_filters() {
         let settings = Settings::default();
         for action in [
             Action::Macro(settings.macros[0].id.clone()),
@@ -997,11 +1013,41 @@ mod tests {
                 let menu = action_menu(&settings, &action, filter);
                 let targets: Vec<_> = menu
                     .iter()
-                    .filter(|(_, a)| reference(a) == reference(&action))
+                    .filter(|(name, _)| name == &action_title(&action))
                     .collect();
                 assert_eq!(targets.len(), 1);
                 assert_eq!(targets[0].1, action);
                 assert!(!needs_reference(&targets[0].1));
+            }
+        }
+    }
+
+    #[test]
+    fn app_shortcuts_use_enabled_presets_and_never_duplicate_the_selected_target() {
+        let mut settings = Settings::default();
+        settings.apps[0].enabled = false;
+        settings.apps.push(AppBinding {
+            exe: "Other.exe".into(),
+            name: "Other".into(),
+            enabled: true,
+            profiles: Default::default(),
+        });
+        let selected = Action::OpenApp("Cursor.exe".into());
+        for filter in 0..4 {
+            let menu = action_menu(&settings, &selected, filter);
+            assert_eq!(menu.iter().filter(|(_, a)| a == &selected).count(), 1);
+            let quick: Vec<_> = menu
+                .iter()
+                .filter(|(_, a)| matches!(a, Action::OpenApp(_)) && *a != selected)
+                .collect();
+            assert_eq!(quick.len(), if matches!(filter, 0 | 2) { 4 } else { 0 });
+            for (label, action) in quick {
+                let Action::OpenApp(exe) = action else {
+                    unreachable!()
+                };
+                assert!(is_builtin_app(exe));
+                assert_ne!(exe, &settings.apps[0].exe);
+                assert_eq!(label, &format!("打开或切换到 {}", app_name(&settings, exe)));
             }
         }
     }

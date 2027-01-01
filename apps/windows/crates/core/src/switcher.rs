@@ -135,6 +135,10 @@ impl Switcher {
         self.0.deadline
     }
 
+    pub fn is_held(&self, key: &str) -> bool {
+        self.0.held.contains(key)
+    }
+
     pub fn into_held(self) -> BTreeSet<String> {
         self.0.held
     }

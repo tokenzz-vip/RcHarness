@@ -329,7 +329,7 @@ impl UndoHistory {
         Some(match self.0.last()? {
             Deleted::Profile { item, .. } => &item.name,
             Deleted::App { item, .. } => &item.name,
-            Deleted::Phrase { item, .. } => &item.title,
+            Deleted::Phrase { item, .. } => item.display_title(),
             Deleted::Macro { item, .. } => item.display_name(),
             Deleted::Tag { item, .. } => &item.name,
         })

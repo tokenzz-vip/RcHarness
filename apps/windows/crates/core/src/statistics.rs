@@ -82,7 +82,8 @@ fn rank(list: &mut Vec<u64>, n: u64) {
 }
 
 impl Stats {
-    pub(crate) fn press(&mut self, day: u32, key: &str) {
+    /// Record one verified remote press after filtering duplicate reports.
+    pub fn press(&mut self, day: u32, key: &str) {
         let daily = self.days.entry(day).or_default();
         self.presses = self.presses.saturating_add(1);
         daily.presses = daily.presses.saturating_add(1);

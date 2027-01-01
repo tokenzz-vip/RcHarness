@@ -419,11 +419,7 @@ impl Dashboard {
                 if fixed {
                     tr("切换背光", "Backlight").to_string()
                 } else {
-                    match action {
-                        Action::Shortcut(_) => action_title(action),
-                        Action::OpenApp(exe) => app_name(s, exe),
-                        _ => s.action_label(action),
-                    }
+                    binding_label(s, action)
                 }
             );
             let live = shared
@@ -780,6 +776,29 @@ pub(super) fn symbol(key: &str) -> Icon {
         _ => Icon::new(Glyph::Circle),
     }
 }
+
+/// The target picker already distinguishes texts 1 and 2. A standalone
+/// binding needs the same distinction when both titles read identically.
+pub(crate) fn binding_label(s: &Settings, action: &Action) -> String {
+    match action {
+        Action::Shortcut(_) => action_title(action),
+        Action::OpenApp(exe) => app_name(s, exe),
+        Action::Phrase(id) | Action::PhraseEnglish(id)
+            if let Some(p) = s.phrases.iter().find(|p| &p.id == id)
+                && !p.english_text.is_empty()
+                && (p.english_title.is_empty() || p.display_title() == p.english_title) =>
+        {
+            let number = if matches!(action, Action::Phrase(_)) {
+                1
+            } else {
+                2
+            };
+            format!("{number} · {}", p.display_title())
+        }
+        _ => s.action_label(action),
+    }
+}
+
 pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
     use Action::*;
     match a {
@@ -792,22 +811,12 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
         Overview if english() => "Shortcuts",
         ShowDesktop if english() => "Desktop",
         PhrasePad if english() => "Phrases",
-        Shortcut(_) => return action_title(a),
-        OpenApp(exe) => return app_name(s, exe),
-        Macro(_) => {
-            let name = s.action_label(a);
-            let label = name
-                .split_once('-')
-                .filter(|(app, _)| s.apps.iter().any(|a| a.name == *app))
-                .map_or(name.as_str(), |(_, rest)| rest);
-            if english() {
-                return label.to_owned();
-            }
-            return label
-                .replace("转到最近聊天", "最近聊天 ")
-                .replace("会话或标签页", "会话");
+        Macro(id) => {
+            return s
+                .macro_card_title(id)
+                .map_or_else(|| a.label(), str::to_owned);
         }
-        _ => return s.action_label(a),
+        _ => return binding_label(s, a),
     }
     .to_owned()
 }
@@ -815,6 +824,23 @@ pub(crate) fn card_title(s: &Settings, a: &Action) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn identical_phrase_titles_still_identify_the_bound_text() {
+        let mut s = Settings::default();
+        let p = &mut s.phrases[0];
+        p.title = "Continue".into();
+        p.english_title = p.title.clone();
+        let first = Action::Phrase(p.id.clone());
+        let second = Action::PhraseEnglish(p.id.clone());
+        for (action, label) in [(&first, "1 · Continue"), (&second, "2 · Continue")] {
+            assert_eq!(binding_label(&s, action), label);
+            assert_eq!(card_title(&s, action), label);
+        }
+        s.phrases[0].english_title = "Next".into();
+        assert_eq!(binding_label(&s, &first), "Continue");
+        assert_eq!(binding_label(&s, &second), "Next");
+    }
 
     #[test]
     fn mapping_status_distinguishes_the_editor_from_the_live_profile() {

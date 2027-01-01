@@ -1,6 +1,7 @@
 use rcharness_core::{
+    engine::{Effect, Engine},
     language::{AppLanguage, tr},
-    model::{Action, MacroTag, Settings, gesture_titles},
+    model::{Action, MacroTag, Phrase, Settings, gesture_titles},
     tr_format,
 };
 
@@ -16,6 +17,74 @@ fn shared_preferences_fallback_and_system_language() {
         let system = case["system"].as_str().unwrap();
         assert_eq!(choice.resolve(system).value(), case["resolved"], "{case}");
     }
+}
+
+fn check_phrase_presentation(settings: &Settings, chinese: bool) {
+    for p in &settings.phrases {
+        let (title, preview) = if chinese {
+            (p.title.as_str(), p.text.as_str())
+        } else {
+            (p.english_title.as_str(), p.english_text.as_str())
+        };
+        assert_eq!(p.display_title(), title);
+        assert_eq!(p.preview_text(), preview);
+        assert_eq!(settings.action_label(&Action::Phrase(p.id.clone())), title);
+    }
+    let phrase = &settings.phrases[0];
+    let edits: [fn(&mut Phrase); 5] = [
+        |p| p.id.push('x'),
+        |p| p.title.push('x'),
+        |p| p.text.push('x'),
+        |p| p.english_title.push('x'),
+        |p| p.english_text.push('x'),
+    ];
+    for edit in edits {
+        let mut changed = phrase.clone();
+        edit(&mut changed);
+        assert_eq!(changed.display_title(), changed.title);
+        assert_eq!(changed.preview_text(), changed.text);
+    }
+    let mut runtime = settings.clone();
+    let mut engine = Engine::default();
+    let first = Action::Phrase(phrase.id.clone());
+    let second = Action::PhraseEnglish(phrase.id.clone());
+    assert_eq!(settings.action_label(&second), phrase.english_title);
+    assert_eq!(
+        engine.run(&mut runtime, 0, first),
+        [Effect::Text(phrase.text.clone())]
+    );
+    assert_eq!(
+        engine.run(&mut runtime, 1, second),
+        [Effect::Text(phrase.english_text.clone())]
+    );
+}
+
+fn check_macro_cards(settings: &Settings, chinese: bool) {
+    for (id, zh, en) in [
+        ("win-chatgpt-recent1", "最近聊天1", "Recent 1"),
+        ("win-opencode-tab6", "标签页6", "Tab 6"),
+        ("win-chatgpt-next", "下一个会话", "Next chat"),
+        ("select-copy", "全选并复制", "Select all and copy"),
+    ] {
+        assert_eq!(
+            settings.macro_card_title(id),
+            Some(if chinese { zh } else { en })
+        );
+    }
+    let mut s = settings.clone();
+    let id = "win-chatgpt-recent1";
+    let index = s.macros.iter().position(|m| m.id == id).unwrap();
+    let mut custom = s.macros[index].clone();
+    custom.id = "user".into();
+    custom.name = "ChatGPT-Recent 1".into();
+    s.macros.push(custom);
+    assert_eq!(s.macro_card_title("user"), Some("ChatGPT-Recent 1"));
+    assert_eq!(s.macro_card_title(id), Some("最近聊天1"));
+    s.macros[index].name = "ChatGPT-转到最近聊天测试".into();
+    assert_eq!(s.macro_card_title(id), Some("ChatGPT-转到最近聊天测试"));
+    s.macros.last_mut().unwrap().name = "ChatGPT-转到最近聊天1".into();
+    assert_eq!(s.macro_card_title("user"), Some("ChatGPT-转到最近聊天1"));
+    assert_eq!(s.macro_card_title("missing"), None);
 }
 
 #[test]
@@ -35,6 +104,8 @@ fn selecting_a_language_is_local_and_does_not_change_the_configuration() {
         assert_eq!(saved, language);
         saved.apply("en-US");
         let chinese = language == AppLanguage::Chinese;
+        check_phrase_presentation(&settings, chinese);
+        check_macro_cards(&settings, chinese);
         assert_eq!(
             tr("设置", "Settings"),
             if chinese { "设置" } else { "Settings" }

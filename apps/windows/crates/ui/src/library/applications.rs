@@ -31,14 +31,22 @@ pub(crate) fn app_icon(exe: &str, size: f32) -> AnyElement {
     img(image).size(px(size)).into_any_element()
 }
 
+// Turning off automatic switching leaves the profile available for editing.
+fn select_bound_profile(settings: &mut Settings, index: usize) -> bool {
+    let Some(id) = settings
+        .apps
+        .get(index)
+        .and_then(|app| app.profiles.get(&settings.selected_remote))
+    else {
+        return false;
+    };
+    settings.current_mut().edited_profile = id.clone();
+    true
+}
+
 impl Dashboard {
     fn edit_app_profile(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(id) = self.settings.apps[i]
-            .profiles
-            .get(&self.settings.selected_remote)
-            .cloned()
-        {
-            self.settings.current_mut().edited_profile = id;
+        if select_bound_profile(&mut self.settings, i) {
             self.navigate(Page::Mapping, w, cx);
             self.save(cx);
         }
@@ -123,16 +131,18 @@ impl Dashboard {
             let name = row()
                 .gap_3()
                 .id(("app-name", i))
-                .aria_label(help.clone())
-                .tooltip(move |w, cx| Tooltip::new(help.clone()).build(w, cx))
                 .flex_1()
                 .min_w(px(0.))
-                .when(app.enabled && binding.is_some(), |d| d.cursor_pointer())
-                .on_click(cx.listener(move |this, _, w, cx| {
-                    if this.settings.apps[i].enabled {
-                        this.edit_app_profile(i, w, cx);
-                    }
-                }))
+                .when(binding.is_some(), |d| {
+                    d.cursor_pointer()
+                        .role(gpui_kit::Role::Button)
+                        .tab_index(0)
+                        .aria_label(help.clone())
+                        .tooltip(move |w, cx| Tooltip::new(help.clone()).build(w, cx))
+                        .on_click(
+                            cx.listener(move |this, _, w, cx| this.edit_app_profile(i, w, cx)),
+                        )
+                })
                 .child(
                     div()
                         .size(px(40.))
@@ -309,5 +319,31 @@ impl Dashboard {
                     )),
             ),
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn editing_a_disabled_app_keeps_the_live_profile_and_respects_the_remote() {
+        let mut s = Settings::default();
+        let i = s.apps.iter().position(|a| a.exe == "Claude.exe").unwrap();
+        s.apps[i].enabled = false;
+        s.activate_app("Cursor.exe");
+        assert!(select_bound_profile(&mut s, i));
+        assert_eq!(s.edited_profile().id, "claude.exe");
+        assert_eq!(s.profile().id, "cursor.exe");
+        assert!(!s.apps[i].enabled);
+        s.activate_app("Claude.exe");
+        assert_eq!(s.profile().id, "default");
+        s.apps[i].profiles.remove(&s.selected_remote);
+        s.current_mut().edited_profile = "default".into();
+        assert!(!select_bound_profile(&mut s, i));
+        assert_eq!(s.edited_profile().id, "default");
+        s.selected_remote = remotes()[1].id.clone();
+        assert!(select_bound_profile(&mut s, i));
+        assert_eq!(s.edited_profile().id, "claude.exe");
     }
 }

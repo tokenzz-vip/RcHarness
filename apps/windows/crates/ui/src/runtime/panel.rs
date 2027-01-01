@@ -351,16 +351,11 @@ impl Panel {
                 body: PopupBody::Phrases(Box::new(std::array::from_fn(|i| {
                     let label = ["↑", "↓", "←", "→", "OK"][i].to_owned();
                     match items.get(PAD_KEYS[i]) {
-                        Some(phrase) => {
-                            let title = [&phrase.title, &phrase.english_title]
-                                .into_iter()
-                                .find(|s| !s.trim().is_empty())
-                                .cloned()
-                                .unwrap_or_else(|| {
-                                    tr("未命名常用语", "Untitled phrase").to_owned()
-                                });
-                            [label, title, phrase.english_title.clone()]
-                        }
+                        Some(phrase) => [
+                            label,
+                            phrase.display_title().to_owned(),
+                            phrase.english_title.clone(),
+                        ],
                         None => [label, String::new(), String::new()],
                     }
                 }))),

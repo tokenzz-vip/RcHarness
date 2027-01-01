@@ -96,7 +96,7 @@ impl Dashboard {
                 .phrase_pad
                 .get(PAD_KEYS[i])
                 .and_then(|id| self.settings.phrases.iter().find(|p| &p.id == id));
-            let title = assigned.map_or(tr("未分配", "Empty"), |p| p.title.as_str());
+            let title = assigned.map_or(tr("未分配", "Empty"), Phrase::display_title);
             content = content.child(
                 div()
                     .absolute()

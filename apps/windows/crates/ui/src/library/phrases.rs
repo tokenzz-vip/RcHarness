@@ -135,12 +135,8 @@ fn reorder(settings: &mut Settings, query: &str, source: &str, target: &str) -> 
 }
 
 fn preview(phrase: &Phrase) -> String {
-    let source = if phrase.text.trim().is_empty() {
-        &phrase.english_text
-    } else {
-        &phrase.text
-    };
-    source
+    phrase
+        .preview_text()
         .lines()
         .find(|line| !line.is_empty())
         .unwrap_or_default()
@@ -219,12 +215,20 @@ impl PhraseEditor {
     }
 
     fn render(&self, dashboard: &Dashboard, cx: &Context<Dashboard>) -> Div {
-        let title = self
-            .titles
+        let index = dashboard
+            .settings
+            .phrases
             .iter()
-            .map(|field| field.read(cx).value().to_string())
-            .find(|t| !t.trim().is_empty())
-            .unwrap_or_else(|| tr("未命名常用语", "Untitled phrase").to_owned());
+            .position(|p| p.id == self.id);
+        let title = if let Some(i) = index.filter(|_| self.error.is_none()) {
+            dashboard.settings.phrases[i].display_title().to_owned()
+        } else {
+            self.titles
+                .iter()
+                .map(|field| field.read(cx).value().to_string())
+                .find(|t| !t.trim().is_empty())
+                .unwrap_or_else(|| tr("未命名常用语", "Untitled phrase").to_owned())
+        };
         let mut body = column().gap_4();
         for i in 0..2 {
             let text = self.texts[i].clone();
@@ -336,12 +340,7 @@ impl PhraseEditor {
                     .min_h(px(0.))
                     .child(body),
             );
-        if let Some(i) = dashboard
-            .settings
-            .phrases
-            .iter()
-            .position(|p| p.id == self.id)
-        {
+        if let Some(i) = index {
             panel = panel.child(
                 dashboard.library_row(
                     i,
@@ -481,7 +480,8 @@ impl Dashboard {
         for i in ordered {
             let p = &self.settings.phrases[i];
             let selected = self.settings.phrase_pad.get(key) == Some(&p.id);
-            let hint = p.title.clone();
+            let title = p.display_title().to_owned();
+            let hint = title.clone();
             list = list.child(
                 row()
                     .id(("assign", i))
@@ -491,7 +491,7 @@ impl Dashboard {
                     .when(selected, |d| d.bg(colors.selection))
                     .when(!selected, |d| d.hover(|d| d.bg(cx.theme().muted)))
                     .tooltip(move |w, cx| Tooltip::new(hint.clone()).build(w, cx))
-                    .child(details(p.title.clone(), preview(p), cx).gap_1())
+                    .child(details(title, preview(p), cx).gap_1())
                     .when(selected, |d| {
                         d.child(
                             Icon::new(Symbol::Check)
@@ -659,6 +659,7 @@ impl Dashboard {
             let phrase = &self.settings.phrases[i];
             let markers = slots(&self.settings, &phrase.id).collect::<Vec<_>>();
             let id = phrase.id.clone();
+            let title = phrase.display_title();
             let drag = markers.is_empty();
             let entry = row()
                 .id(("phrase", i))
@@ -678,7 +679,7 @@ impl Dashboard {
                             .text_color(cx.theme().muted_foreground),
                     )
                 })
-                .child(details(phrase.title.clone(), preview(phrase), cx))
+                .child(details(title.to_owned(), preview(phrase), cx))
                 .children(
                     markers
                         .into_iter()
@@ -701,7 +702,7 @@ impl Dashboard {
                     .on_drag(
                         DragPhrase {
                             id: id.clone(),
-                            title: phrase.title.clone(),
+                            title: title.to_owned(),
                         },
                         |item, _, _, cx| cx.new(|_| item.clone()),
                     )
@@ -839,6 +840,7 @@ mod tests {
     #[test]
     fn search_can_match_both_sets_of_fields() {
         let mut s = Settings::default();
+        assert_eq!(phrase_order(&s, "继续执行 Continue"), vec![0]);
         let first = &mut s.phrases[0];
         first.title = "自定义".into();
         first.english_text = "Test the second message".into();
