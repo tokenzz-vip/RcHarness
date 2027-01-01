@@ -158,7 +158,7 @@ fn open(remote: &Remote, path: &[u16]) -> Option<Owned<HANDLE>> {
             Size: size_of::<HIDD_ATTRIBUTES>() as u32,
             ..Default::default()
         };
-        (HidD_GetAttributes(*file, &mut attrs)
+        (HidD_GetAttributes(*file, &mut attrs) != 0
             && attrs.VendorID == remote.vendor_id
             && attrs.ProductID == remote.product_id)
             .then_some(file)
@@ -170,7 +170,7 @@ fn sample(handle: HANDLE) -> Option<Report> {
     // the padding so a normal three-byte reply cannot enable this path.
     let mut bytes = [0xff; 9];
     bytes[0] = 1;
-    if !unsafe { HidD_GetInputReport(handle, bytes.as_mut_ptr().cast(), bytes.len() as u32) } {
+    if unsafe { HidD_GetInputReport(handle, bytes.as_mut_ptr().cast(), bytes.len() as u32) } == 0 {
         return None;
     }
     indexed(&bytes)

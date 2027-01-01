@@ -114,7 +114,9 @@ Chromecast 收到点按开麦请求后，若拒绝开麦、1 秒内没有完整�
 
 ## 从源码构建
 
-准备 Windows x64、Rust stable MSVC、Visual Studio 的「使用 C++ 的桌面开发」工作负载、Windows SDK 和 CMake。应用图标由 Windows PowerShell 和 Windows SDK 的 `rc.exe` 从仓库品牌图生成。发布构建需能找到 SDK 的 `fxc.exe`。如自动查找失败，可将 `GPUI_FXC_PATH` 设为该文件的完整路径。
+准备 Windows x64、Rust stable MSVC、Visual Studio 的「使用 C++ 的桌面开发」工作负载、Windows SDK 和 CMake。当前依赖已在 Rust 1.101.0 上验证。若编译 `gpui-macros` 时遇到 `trim_prefix_suffix` 不稳定的错误，请用 `rustup update stable` 更新工具链。
+
+应用图标由 Windows PowerShell 和 Windows SDK 的 `rc.exe` 从仓库品牌图生成。发布构建需能找到 SDK 的 `fxc.exe`。如自动查找失败，可将 `GPUI_FXC_PATH` 设为该文件的完整路径。
 
 从仓库根目录执行以下 PowerShell 命令。
 

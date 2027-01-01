@@ -35,7 +35,7 @@ fn check(pid: u32) -> MicPermission {
     use windows::Security::Authorization::AppCapabilityAccess::{
         AppCapability, AppCapabilityAccessStatus as Status, IAppCapabilityStatics,
     };
-    use windows::core::{Interface, Type, factory, h};
+    use windows::core::{Interface, factory, h};
 
     // A background scan may be the last user of the MTA. The generated
     // static method caches its factory across RoUninitialize, which can
@@ -44,8 +44,8 @@ fn check(pid: u32) -> MicPermission {
         let api = factory::<AppCapability, IAppCapabilityStatics>()?;
         let mut result = std::ptr::null_mut();
         // Same ABI as CreateWithProcessIdForUser(None, ...). The static
-        // HSTRING is borrowed and from_abi takes ownership of the result.
-        let capability: AppCapability = unsafe {
+        // HSTRING is borrowed and from_raw takes ownership of the non-null result.
+        let capability = unsafe {
             (api.vtable().CreateWithProcessIdForUser)(
                 api.as_raw(),
                 std::ptr::null_mut(),
@@ -54,7 +54,10 @@ fn check(pid: u32) -> MicPermission {
                 &mut result,
             )
             .ok()?;
-            Type::from_abi(result)?
+            if result.is_null() {
+                return Err(windows::core::Error::empty());
+            }
+            AppCapability::from_raw(result)
         };
         capability.CheckAccess()
     }

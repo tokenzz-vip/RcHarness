@@ -4,6 +4,12 @@ use gpui_kit::{TitlebarOptions, WindowBounds, WindowOptions, component::text::Te
 
 struct About(Arc<Image>);
 
+pub(super) enum AboutWindow {
+    Closed,
+    Opening,
+    Open(gpui_kit::AnyWindowHandle),
+}
+
 fn title() -> &'static str {
     tr("关于逍遥控", "About RcHarness")
 }
@@ -42,15 +48,19 @@ impl Render for About {
 
 impl Dashboard {
     pub(super) fn show_about(&mut self, cx: &mut Context<Self>) {
-        if self
-            .about_window
-            .is_some_and(|handle| handle.update(cx, |_, w, _| w.activate_window()).is_ok())
-        {
-            return;
+        match self.about_window {
+            AboutWindow::Opening => return,
+            AboutWindow::Open(handle)
+                if handle.update(cx, |_, w, _| w.activate_window()).is_ok() =>
+            {
+                return;
+            }
+            _ => {}
         }
+        let initial_title = title();
         let options = WindowOptions {
             titlebar: Some(TitlebarOptions {
-                title: Some(title().into()),
+                title: Some(initial_title.into()),
                 ..Default::default()
             }),
             window_bounds: Some(WindowBounds::centered(None, size(px(284.), px(208.)), cx)),
@@ -58,21 +68,33 @@ impl Dashboard {
             is_minimizable: false,
             ..Default::default()
         };
-        match gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| About(self.logo.clone()))) {
-            Ok((handle, _)) => self.about_window = Some(handle),
-            Err(error) => {
-                self.about_window = None;
-                self.notices.error(tr_format!(
-                    "无法打开关于窗口 · {error}",
-                    "Could not open About · {error}"
-                ));
-                cx.notify();
-            }
-        }
+        let logo = self.logo.clone();
+        let opening = gpui_kit::open_window(options, cx, move |_, cx| cx.new(|_| About(logo)));
+        self.about_window = AboutWindow::Opening;
+        cx.spawn(async move |view, cx| {
+            let result = opening.await;
+            let _ = view.update(cx, |this, cx| match result {
+                Ok((handle, _)) => {
+                    this.about_window = AboutWindow::Open(handle);
+                    if title() != initial_title {
+                        this.refresh_about(cx);
+                    }
+                }
+                Err(error) => {
+                    this.about_window = AboutWindow::Closed;
+                    this.notices.error(tr_format!(
+                        "无法打开关于窗口 · {error}",
+                        "Could not open About · {error}"
+                    ));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
     }
 
     pub(super) fn refresh_about(&self, cx: &mut Context<Self>) {
-        if let Some(handle) = self.about_window {
+        if let AboutWindow::Open(handle) = self.about_window {
             let _ = handle.update(cx, |_, w, _| {
                 w.set_window_title(title());
                 w.refresh();

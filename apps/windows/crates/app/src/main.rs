@@ -27,12 +27,17 @@ fn main() {
             }
         })
         .detach();
-        gpui_kit::open_window(options, cx, |window, cx| {
+        let opening = gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| Dashboard::new(window, cx))
+        });
+        cx.spawn(async move |cx| {
+            opening
+                .await
+                .unwrap_or_else(|error| panic!("无法打开{DISPLAY_NAME}窗口：{error:?}"));
+            if !std::env::args().any(|a| a == "--background") {
+                cx.update(|cx| cx.activate(true));
+            }
         })
-        .unwrap_or_else(|error| panic!("无法打开{DISPLAY_NAME}窗口：{error:?}"));
-        if !std::env::args().any(|a| a == "--background") {
-            cx.activate(true);
-        }
+        .detach();
     });
 }

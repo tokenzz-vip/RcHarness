@@ -143,7 +143,7 @@ pub struct Dashboard {
     confirm_clear: bool,
     confirm_reset: Option<mapping::ProfileTarget>,
     logo: Arc<Image>,
-    about_window: Option<gpui_kit::AnyWindowHandle>,
+    about_window: about::AboutWindow,
     remote_image: Arc<Image>,
     updates: updates::Updater,
     focus: FocusHandle,
@@ -294,7 +294,7 @@ impl Dashboard {
         cx.on_release(|this, _| this.shutdown()).detach();
         let mut dashboard = Self {
             language,
-            about_window: None,
+            about_window: about::AboutWindow::Closed,
             page: if settings.setup_done {
                 Page::Mapping
             } else {

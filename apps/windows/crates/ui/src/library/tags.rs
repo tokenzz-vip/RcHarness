@@ -185,7 +185,7 @@ impl Dashboard {
             .children(items.enumerate().map(|(i, (name, tag))| {
                 let checked = tag
                     .as_ref()
-                    .map_or_else(|| selected.is_empty(), |id| selected.contains(id));
+                    .map_or(selected.is_empty(), |id| selected.contains(id));
                 let title = name.to_owned();
                 row()
                     .id((id, i * (MAX_MACRO_STEPS + 1) + instance))
