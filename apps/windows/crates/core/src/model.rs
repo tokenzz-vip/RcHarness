@@ -24,6 +24,7 @@ pub struct Remote {
     pub vendor_id: u16,
     pub product_id: u16,
     pub inputs: Vec<String>,
+    pub pairing_buttons: [String; 2],
     pub artwork: String,
     pub bluetooth_names: Vec<String>,
     pub bluetooth_name_fragments: Vec<String>,

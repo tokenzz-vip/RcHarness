@@ -9,7 +9,7 @@ final class SharedCatalogTests: XCTestCase {
         let id, model, shortName: String
         let vendorID, productID: Int?
         let bluetoothNames, bluetoothNameFragments, voiceModelNumbers: [String]
-        let inputs: [String]
+        let inputs, pairingButtons: [String]
         let artwork: String
     }
 
@@ -24,9 +24,32 @@ final class SharedCatalogTests: XCTestCase {
                    bluetoothNames: profile.bluetoothNames.sorted(),
                    bluetoothNameFragments: profile.bluetoothNameFragments,
                    voiceModelNumbers: profile.voiceModelNumbers.sorted(),
-                   inputs: profile.inputs.map(\.rawValue), artwork: profile.artwork.assetName)
+                   inputs: profile.inputs.map(\.rawValue),
+                   pairingButtons: profile.pairingButtons.map(\.rawValue),
+                   artwork: profile.artwork.assetName)
         }
         try check(Catalog(remotes: remotes), at: "shared/devices/remotes.json")
+    }
+
+    func testPairingButtonsForEveryRemote() throws {
+        struct Fixture: Decodable {
+            struct Pair: Decodable {
+                let id: String
+                let buttons: [ControllerInput]
+            }
+            let version: Int
+            let cases: [Pair]
+        }
+        let url = TestPaths.repository.appendingPathComponent("shared/fixtures/remote-pairing.json")
+        let fixture = try JSONDecoder().decode(Fixture.self, from: Data(contentsOf: url))
+        XCTAssertEqual(fixture.version, 1)
+        XCTAssertEqual(fixture.cases.map(\.id).sorted(), RemoteProfiles.all.map(\.id).sorted())
+        for example in fixture.cases {
+            let profile = try XCTUnwrap(RemoteProfiles.all.first { $0.id == example.id })
+            XCTAssertEqual(profile.pairingButtons, example.buttons, profile.id)
+            XCTAssertEqual(Set(profile.pairingButtons).count, 2, profile.id)
+            XCTAssertTrue(profile.pairingButtons.allSatisfy(profile.inputs.contains), profile.id)
+        }
     }
 
     func testPhrasePresets() throws {

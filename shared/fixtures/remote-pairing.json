@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "cases": [
+    { "id": "xiaomi-rc001", "buttons": ["home", "menu"] },
+    { "id": "xiaomi-rc003-ms", "buttons": ["home", "menu"] },
+    { "id": "google-g9n9n", "buttons": ["buttonB", "home"] },
+    { "id": "g10s-pro-bt", "buttons": ["buttonA", "buttonB"] },
+    { "id": "apple-siri-remote-2", "buttons": ["buttonB", "rightShoulder"] },
+    { "id": "apple-siri-remote-3", "buttons": ["buttonB", "rightShoulder"] },
+    { "id": "apple-siri-remote-4", "buttons": ["buttonB", "rightShoulder"] }
+  ]
+}

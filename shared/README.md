@@ -7,7 +7,8 @@
 | [前台应用匹配](fixtures/application-binding.json) | 按[绑定规则](../docs/features/application-binding.md)直接编辑 | 核对运行与编辑方案、启用与解绑回退 |
 | [手势回放](fixtures/gestures.json) | 按[格式](schemas/gestures.schema.json)直接编辑 | Swift 和 Rust 各自回放事件，逐项核对输出，详见[手势规则](../docs/features/gestures.md) |
 | [应用语言](fixtures/app-language.json) | 按[语言规则](../docs/features/app-language.md)直接编辑 | 核对两端的默认值、系统语言匹配与手动选择 |
-| [设备目录](devices/remotes.json) | [RemoteProfiles](../apps/macos/Sources/RcHarness/Core.swift) | 稳定型号 ID、标识符、名称、逻辑按键与[图片文件名](../assets/remotes) |
+| [蓝牙配对](fixtures/remote-pairing.json) | 按[配对提示规则](../docs/features/remote-pairing.md)直接编辑 | 核对各型号配对组合键及显示顺序 |
+| [设备目录](devices/remotes.json) | [RemoteProfiles](../apps/macos/Sources/RcHarness/Core.swift) | 稳定型号 ID、标识符、名称、逻辑按键、配对组合键与[图片文件名](../assets/remotes) |
 | [内置常用语](presets/phrases.json) | [DefaultPhrases](../apps/macos/Sources/RcHarness/DefaultPhrases.swift) | 有序的中英文标题和正文，按稳定 UUID 引用 |
 
 设备目录与内置常用语由 Swift 导出。Windows 的 [core 模型](../apps/windows/crates/core/src/model.rs)在编译时嵌入这两份 JSON，只列出已有 Windows 输入适配的型号，并用内置常用语初始化新配置。编辑来源后，在仓库根目录执行以下命令并检查 JSON 差异。常规测试只读。

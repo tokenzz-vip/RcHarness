@@ -24,6 +24,35 @@ pub(super) fn g10_pairing() -> &'static str {
 const REMOTE_PANEL_WIDTH: f32 = 224.;
 const SCROLLBAR_WIDTH: f32 = 15.;
 
+fn pairing_hint(remote: &'static Remote, cx: &App) -> Div {
+    let [first, second] = &remote.pairing_buttons;
+    let chip = |key: &'static str| {
+        div()
+            .rounded(px(4.))
+            .px(px(4.))
+            .py(px(2.))
+            .bg(cx.theme().foreground.opacity(0.06))
+            .text_color(cx.theme().foreground)
+            .font_weight(FontWeight::SEMIBOLD)
+            .child(if key == "buttonA" {
+                "OK"
+            } else {
+                key_name(key)
+            })
+    };
+    row()
+        .gap(px(3.))
+        .text_size(px(11.))
+        .line_height(px(14.))
+        .text_color(cx.theme().muted_foreground)
+        .whitespace_nowrap()
+        .child(tr("长按", "Hold"))
+        .child(chip(first))
+        .child("+")
+        .child(chip(second))
+        .child(tr("进行蓝牙配对", "to pair"))
+}
+
 fn heading(symbol: Symbol, name: &'static str, cx: &App) -> Div {
     row().gap(px(8.)).child(symbol.icon(cx)).child(
         div()
@@ -637,6 +666,7 @@ impl Dashboard {
                     }),
             )
             .child(self.remote_art(REMOTE_PANEL_WIDTH - 2. * PANEL_INSET, 400., cx))
+            .child(pairing_hint(remote, cx))
             .child(div().w_full().h(px(36.)).child(self.remote_picker(cx)));
         let scroll = window.use_state(cx, |_, _| gpui_kit::ScrollHandle::new());
         let before_globals = [

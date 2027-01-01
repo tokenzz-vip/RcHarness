@@ -41,6 +41,34 @@ fn remote_ids_and_artwork_are_usable() {
     }
 }
 
+#[test]
+fn pairing_buttons_match_the_shared_examples_for_every_windows_remote() {
+    #[derive(Deserialize)]
+    struct Examples {
+        version: u32,
+        cases: Vec<Case>,
+    }
+    #[derive(Deserialize)]
+    struct Case {
+        id: String,
+        buttons: [String; 2],
+    }
+    let data = include_str!("../../../../../shared/fixtures/remote-pairing.json");
+    let examples: Examples = serde_json::from_str(data).unwrap();
+    assert_eq!(examples.version, 1);
+    for remote in rcharness_core::model::remotes() {
+        let case = examples.cases.iter().find(|c| c.id == remote.id).unwrap();
+        assert_eq!(remote.pairing_buttons, case.buttons, "{}", remote.id);
+        for key in &remote.pairing_buttons {
+            assert!(
+                remote.physical_inputs().any(|k| k == key),
+                "{} {key}",
+                remote.id
+            );
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct Presets {
     version: u32,

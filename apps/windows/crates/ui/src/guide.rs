@@ -233,25 +233,18 @@ impl Dashboard {
 
     fn check_remote(&self, g: &Setup, cx: &Context<Self>) -> Div {
         let remote = self.settings.remote();
-        let (first, second, hint) = if remote.is_g10() {
-            ("buttonA", "buttonB", connection::g10_pairing())
+        let [first, second] = &remote.pairing_buttons;
+        let hint = if remote.is_g10() {
+            connection::g10_pairing()
         } else if remote.supports("inputSource") {
-            (
-                "buttonB",
-                "home",
-                tr(
-                    "同时长按约 3 秒，直到指示灯开始闪烁，再在蓝牙设置中选择遥控器并点击“连接”。",
-                    "Hold both for about 3 seconds until the light flashes. Select the remote in Bluetooth settings and click Connect.",
-                ),
+            tr(
+                "同时长按约 3 秒，直到指示灯开始闪烁，再在蓝牙设置中选择遥控器并点击“连接”。",
+                "Hold both for about 3 seconds until the light flashes. Select the remote in Bluetooth settings and click Connect.",
             )
         } else {
-            (
-                "home",
-                "menu",
-                tr(
-                    "保持同时长按，直到遥控器出现在蓝牙设置的设备列表中，再松开并选择对应设备。",
-                    "Hold both until the remote appears in Bluetooth settings, then release and select it.",
-                ),
+            tr(
+                "保持同时长按，直到遥控器出现在蓝牙设置的设备列表中，再松开并选择对应设备。",
+                "Hold both until the remote appears in Bluetooth settings, then release and select it.",
             )
         };
         let chip = |key: &'static str| {

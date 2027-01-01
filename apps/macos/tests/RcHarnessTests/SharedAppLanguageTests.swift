@@ -115,6 +115,22 @@ final class SharedAppLanguageTests: XCTestCase {
         XCTAssertTrue(model.voiceReady)
     }
 
+    func testPairingHintFitsRemotePanelInBothLanguages() {
+        _ = NSApplication.shared
+        let original = AppLanguage.current
+        defer { original.apply() }
+        let available = ConnectionPage.remotePanelWidth - 2 * SettingsStyle.panelPadding
+        for language in [AppLanguage.simplifiedChinese, .english] {
+            language.apply()
+            for profile in RemoteProfiles.all {
+                let hint = RemotePairingHint(buttons: profile.pairingButtons).fixedSize()
+                let width = NSHostingView(rootView: hint).fittingSize.width
+                XCTAssertGreaterThan(width, 0, profile.id)
+                XCTAssertLessThanOrEqual(width, available, "\(profile.id) \(language)")
+            }
+        }
+    }
+
     func testLiveSwitchAtMinimumWidth() async throws {
         _ = NSApplication.shared
         let suite = "RcHarness.LanguageLayout." + UUID().uuidString

@@ -1,6 +1,7 @@
 import SwiftUI
 
 struct ConnectionPage: View {
+    static let remotePanelWidth: CGFloat = 224
     @Environment(\.settingsSuccessColor) private var successColor
     private enum Section: Hashable { case audio, globalButtons }
     @ObservedObject var model: RemoteDashboardModel
@@ -11,7 +12,7 @@ struct ConnectionPage: View {
     var body: some View {
         HStack(alignment: .top, spacing: SettingsStyle.Spacing.groups) {
             remotePanel
-                .frame(width: 224)
+                .frame(width: Self.remotePanelWidth)
                 .padding([.leading, .vertical], SettingsStyle.pagePadding)
             ScrollViewReader { proxy in
                 ScrollView {
@@ -93,6 +94,7 @@ struct ConnectionPage: View {
                 }
                 LiveRemoteArtwork(live: model.live, profile: model.remoteProfile)
                     .frame(height: 400)
+                RemotePairingHint(buttons: model.remoteProfile.pairingButtons)
                 RemoteProfileMenu(model: model) {
                     HStack(spacing: SettingsStyle.Spacing.inline) {
                         Text(model.remoteProfile.localizedShortName)
@@ -311,6 +313,32 @@ struct ConnectionPage: View {
         case .preparing, .draining: SettingsStyle.warningColor
         case .failed: SettingsStyle.errorColor
         case .idle: model.selectedOutputAvailable ? successColor : .secondary
+        }
+    }
+}
+
+struct RemotePairingHint: View {
+    let buttons: [ControllerInput]
+
+    var body: some View {
+        if !buttons.isEmpty {
+            HStack(spacing: 3) {
+                Text(tr("长按", "Hold"))
+                ForEach(buttons, id: \.self) { button in
+                    if button != buttons.first { Text("+") }
+                    Text(button == .buttonA ? "OK" : button.label)
+                        .fontWeight(.semibold)
+                        .foregroundStyle(Color.primary)
+                        .padding(.horizontal, 4)
+                        .padding(.vertical, 2)
+                        .background(SettingsStyle.buttonBackground, in: RoundedRectangle(cornerRadius: SettingsStyle.itemRadius))
+                }
+                Text(tr("进行蓝牙配对", "to pair"))
+            }
+            .font(SettingsStyle.Typography.small)
+            .foregroundStyle(SettingsStyle.secondaryText)
+            .lineLimit(1)
+            .accessibilityElement(children: .combine)
         }
     }
 }
